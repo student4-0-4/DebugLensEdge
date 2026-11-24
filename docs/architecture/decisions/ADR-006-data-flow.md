@@ -1,0 +1,64 @@
+# ADR-006: One-way, validated, idempotent evidence flow
+
+- **Status:** Accepted (the pipeline is planned; Phase 1 implements only the
+  health probe)
+- **Date:** 2026-11-24
+
+## Context
+
+The platform collects evidence from devices it does not control and must stay
+trustworthy even when those devices are misconfigured or compromised. Network
+links at the edge are unreliable. The flow therefore needs to be safe against
+malicious input, tolerant of outages, and impossible to turn into a remote
+control channel.
+
+## Decision
+
+1. **One-way flow.** Evidence flows from devices to the platform only. The
+   platform exposes no mechanism to send commands to devices and performs no
+   automatic remediation. Findings and hypotheses are advice for humans.
+2. **Push-based ingestion.** Producers (the SDK, later collectors) push events.
+   The platform never scans networks or probes devices to discover them.
+3. **Transport.** HTTPS batches to a versioned ingestion endpoint come first.
+   An MQTT bridge is planned for brokers that already exist in many IoT
+   deployments; it converts messages into v1 events before ingestion.
+4. **Validation at the boundary.** Every event is authenticated (per device,
+   planned), validated against the event schema
+   ([ADR-003](ADR-003-event-model.md)), and size-limited before anything is
+   stored. Invalid events are rejected with a reason and never partially stored.
+5. **At-least-once with idempotency.** The SDK retries delivery and buffers
+   locally during outages; the API deduplicates by `event_id`, so retries are
+   safe.
+6. **Staged analysis.** Store, then evaluate deterministic rules, then
+   correlate into hypotheses that reference their evidence, then optionally
+   enrich with AI ([ADR-005](ADR-005-optional-ai.md)). Later stages never
+   modify earlier records.
+7. **Single read path.** The dashboard and other clients read through the
+   versioned query API only, never from storage directly.
+
+The resulting pipeline is described in [data flow](../data-flow.md).
+
+## Consequences
+
+**Positive**
+
+- A compromised platform cannot be used to control devices.
+- Network outages delay evidence instead of losing it; retries cannot create
+  duplicates.
+- Each stage can be tested and replaced independently.
+
+**Negative**
+
+- Remediation stays manual by design.
+- Devices that cannot run the SDK need a collector or bridge to participate.
+- Local buffering consumes storage on devices; buffer limits must be
+  configurable.
+
+## Alternatives considered
+
+- **Agent with remote command support.** Rejected: it would make the platform
+  a high-value attack target and conflicts with the defensive-only principle.
+- **Pull-based polling of devices.** Rejected: requires inbound access to
+  devices and active probing of networks.
+- **Exactly-once delivery.** Rejected as unnecessary complexity:
+  at-least-once delivery with idempotent ingestion gives the same result.

@@ -1,0 +1,166 @@
+# DebugLens Edge
+
+**Open-source, local-first IoT diagnostics and security intelligence.**
+
+DebugLens Edge (working title) helps developers and operators understand what
+is going wrong on IoT devices and why, by correlating telemetry, application
+logs, and security-relevant events into **evidence-backed incident
+hypotheses**. It runs entirely on infrastructure you control. AI assistance is
+optional and never required.
+
+> **Project status: Phase 1, architecture and repository foundation.**
+> DebugLens Edge does **not** collect device data, detect threats, or analyze
+> incidents yet. This release establishes the architecture, the standalone
+> Python SDK package, the API service skeleton, and the dashboard shell. See
+> [Current status](#current-status) and the [roadmap](ROADMAP.md).
+
+## The problem
+
+When an IoT device misbehaves, the evidence is scattered: sensor readings in
+one place, application logs in another, authentication failures and network
+anomalies somewhere else, often on devices with intermittent connectivity.
+Diagnosing an incident means correlating these sources by hand, under time
+pressure, and the conclusions are rarely traceable to evidence.
+
+Existing tools tend to require a cloud service (sending sensitive operational
+data to a third party), cover only one kind of signal, or present conclusions
+without the evidence behind them.
+
+## The approach
+
+- **Evidence-based diagnostics.** Telemetry, logs, and security events share one
+  versioned event model so they can be correlated. Every hypothesis cites the
+  events it is derived from.
+- **SDK first.** A standalone, dependency-free Python SDK is the core of the
+  platform and useful on its own.
+- **Local-first and private.** Everything runs on your gateway, server, or
+  workstation. Nothing leaves the installation unless you configure it to.
+- **Optional AI.** Deterministic rules and correlation work without AI. AI
+  providers can be plugged in behind an adapter, advise only, and are off by
+  default.
+- **Defensive only.** DebugLens Edge observes. It does not scan networks, send
+  commands to devices, or change systems automatically.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    app["IoT application + DebugLens SDK"] -. "events (planned)" .-> api["DebugLens API<br/>(FastAPI)"]
+    api -. "planned" .-> pipeline["Rules, correlation,<br/>incident hypotheses"]
+    dashboard["Web dashboard<br/>(React)"] -- "HTTP /api/v1" --> api
+```
+
+| Component       | Path                   | Description                                                              |
+| --------------- | ---------------------- | ------------------------------------------------------------------------ |
+| Python SDK      | `packages/python-sdk/` | Standalone package `debuglens`. Zero runtime dependencies, typed.        |
+| API service     | `apps/api/`            | FastAPI service `debuglens-api`: configuration, structured logging, health. |
+| Dashboard       | `apps/dashboard/`      | React + TypeScript dashboard with a live API connection indicator.       |
+| Contracts       | `schemas/`, `docs/api/` | Versioned HTTP API and event schema (v1 draft).                          |
+
+Read more in the [architecture overview](docs/architecture/overview.md), the
+[system design](docs/architecture/system-design.md), the
+[data flow](docs/architecture/data-flow.md), and the
+[architecture decision records](docs/architecture/decisions/).
+
+## Technology stack
+
+| Area       | Technologies                                                                          |
+| ---------- | ------------------------------------------------------------------------------------- |
+| SDK        | Python 3.11+, standard library only, Hatchling                                        |
+| API        | Python 3.11+, FastAPI, Pydantic v2, pydantic-settings, uvicorn                        |
+| Dashboard  | React 19, TypeScript 6 (strict), Vite 8, React Router 8, Tailwind CSS 4, lucide-react |
+| Quality    | Ruff, MyPy (strict), Pytest; ESLint 10, Prettier, Vitest, Testing Library             |
+| Tooling    | uv (Python workspace), pnpm (frontend workspace), GitHub Actions, Dependabot, pre-commit |
+
+## Current status
+
+| Capability                                   | Status                          |
+| -------------------------------------------- | ------------------------------- |
+| Python SDK package (`import debuglens`, version metadata, `py.typed`) | Implemented   |
+| API liveness endpoint `GET /api/v1/health/live` | Implemented                  |
+| Environment-based configuration, CORS allowlist, structured logging | Implemented |
+| Dashboard shell, navigation, live API connection state | Implemented             |
+| Event contract v1 (JSON Schema with validated examples) | Draft (finalized in Phase 2) |
+| SDK event model, validation, redaction       | Planned (Phase 2)               |
+| Ingestion over HTTP, MQTT bridge             | Planned                         |
+| Persistence (PostgreSQL)                     | Planned                         |
+| Detection rules                              | Planned                         |
+| Correlation and incident hypotheses (root-cause analysis) | Planned            |
+| Incident Capsule (evidence export)           | Planned                         |
+| Optional AI adapters                         | Planned                         |
+| Authentication                               | Planned. **The API has no authentication yet: do not expose it beyond trusted networks.** |
+
+The dashboard pages for devices, events, incidents, and rules show explicit
+"not available yet" states. They never display sample or fabricated data.
+
+## Installation
+
+Prerequisites: Git, [uv](https://docs.astral.sh/uv/) 0.13+, Python 3.11+ (uv
+can install it), Node.js 24 LTS (22.22.2+ also works), and pnpm 12.23
+(`corepack enable` or `npm install --global pnpm@12.23.0`).
+
+```bash
+git clone <repository-url> debuglens-edge
+cd debuglens-edge
+uv sync --all-packages
+pnpm install
+```
+
+The SDK is not on PyPI yet. To use it in another project, build and install
+the wheel:
+
+```bash
+uv build --package debuglens --out-dir dist/sdk
+python -m pip install dist/sdk/debuglens-0.1.0-py3-none-any.whl
+python -c "import debuglens; print(debuglens.__version__)"
+```
+
+## Development
+
+Run the API and the dashboard in two terminals:
+
+```bash
+uv run debuglens-api     # http://127.0.0.1:8000
+pnpm dev                 # http://localhost:5173
+```
+
+Run the quality checks (one command per line, so they work in PowerShell and
+POSIX shells alike):
+
+```bash
+uv run ruff check .
+uv run ruff format --check .
+uv run mypy
+uv run --directory packages/python-sdk mypy
+uv run --directory apps/api mypy
+uv run pytest
+pnpm check               # Prettier, ESLint, TypeScript, Vitest, production build
+```
+
+The [development guide](docs/development.md) covers every command, the
+configuration variables (all optional, documented in
+[`.env.example`](.env.example)), and troubleshooting.
+
+## Roadmap
+
+1. **Foundation** (current): architecture, repository, SDK package, API and
+   dashboard skeletons, CI.
+2. **Core library and event model**: finalize event v1 and implement it in the
+   SDK.
+3. **Ingestion**, 4. **Persistence**, 5. **Detection rules**,
+   6. **Correlation and incident hypotheses**, 7. **Incident Capsule**,
+   8. **Optional AI adapters**.
+
+Details and non-goals are in [ROADMAP.md](ROADMAP.md).
+
+## Contributing
+
+Contributions are welcome. Please read [CONTRIBUTING.md](CONTRIBUTING.md) and
+the [Code of Conduct](CODE_OF_CONDUCT.md). Report security issues privately as
+described in [SECURITY.md](SECURITY.md), never in public issues. For help, see
+[SUPPORT.md](SUPPORT.md). Coding agents should start with
+[AGENTS.md](AGENTS.md).
+
+## License
+
+Licensed under the [Apache License, Version 2.0](LICENSE).

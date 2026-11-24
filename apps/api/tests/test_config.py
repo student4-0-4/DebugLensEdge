@@ -1,0 +1,133 @@
+"""Environment-based configuration and its safety rules."""
+
+from pathlib import Path
+
+import pytest
+from pydantic import ValidationError
+
+from debuglens_api.config import (
+    DEVELOPMENT_CORS_ALLOWED_ORIGINS,
+    Settings,
+    format_validation_error,
+    normalize_cors_origin,
+)
+
+
+def test_defaults_are_safe_for_local_development() -> None:
+    settings = Settings()
+
+    assert settings.environment == "development"
+    assert settings.host == "127.0.0.1"  # loopback only, never all interfaces
+    assert settings.port == 8000
+    assert settings.log_level == "INFO"
+    assert settings.log_format == "json"
+    assert settings.resolved_cors_allowed_origins == DEVELOPMENT_CORS_ALLOWED_ORIGINS
+    assert settings.resolved_api_docs_enabled is True
+
+
+def test_production_disables_development_conveniences() -> None:
+    settings = Settings(environment="production")
+
+    assert settings.resolved_cors_allowed_origins == ()
+    assert settings.resolved_api_docs_enabled is False
+
+
+def test_values_are_read_from_prefixed_environment_variables(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DEBUGLENS_API_ENVIRONMENT", "Production")
+    monkeypatch.setenv("DEBUGLENS_API_PORT", "9000")
+    monkeypatch.setenv("DEBUGLENS_API_LOG_LEVEL", "debug")
+    monkeypatch.setenv("DEBUGLENS_API_LOG_FORMAT", "console")
+    monkeypatch.setenv(
+        "DEBUGLENS_API_CORS_ALLOWED_ORIGINS", "https://a.example, https://b.example:8443"
+    )
+    monkeypatch.setenv("DEBUGLENS_API_API_DOCS_ENABLED", "true")
+
+    settings = Settings()
+
+    assert settings.environment == "production"
+    assert settings.port == 9000
+    assert settings.log_level == "DEBUG"
+    assert settings.log_format == "console"
+    assert settings.resolved_cors_allowed_origins == (
+        "https://a.example",
+        "https://b.example:8443",
+    )
+    assert settings.resolved_api_docs_enabled is True
+
+
+def test_values_are_read_from_a_dotenv_file_in_the_working_directory() -> None:
+    # The autouse fixture runs every test in an empty temporary directory.
+    Path(".env").write_text("DEBUGLENS_API_PORT=9100\nUNRELATED_SETTING=ignored\n", "utf-8")
+
+    assert Settings().port == 9100
+
+
+def test_an_empty_origin_list_disables_cors(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DEBUGLENS_API_CORS_ALLOWED_ORIGINS", "")
+
+    assert Settings().resolved_cors_allowed_origins == ()
+
+
+@pytest.mark.parametrize("origin", ["*", "http://*.example.com", "https://*"])
+def test_wildcard_origins_are_rejected(origin: str) -> None:
+    with pytest.raises(ValidationError, match="wildcard"):
+        Settings(cors_allowed_origins=(origin,))
+
+
+@pytest.mark.parametrize(
+    "origin",
+    [
+        "localhost:5173",
+        "ftp://example.com",
+        "http://",
+        "http://example.com/",
+        "http://example.com/dashboard",
+        "http://example.com?debug=1",
+        "http://example.com#top",
+        "http://user:secret@example.com",
+        "http://example.com:99999",
+    ],
+)
+def test_malformed_origins_are_rejected(origin: str) -> None:
+    with pytest.raises(ValidationError, match="CORS origin"):
+        Settings(cors_allowed_origins=(origin,))
+
+
+@pytest.mark.parametrize(
+    ("origin", "expected"),
+    [
+        ("HTTP://LocalHost:5173", "http://localhost:5173"),
+        ("https://example.com:443", "https://example.com"),
+        ("http://example.com:80", "http://example.com"),
+        ("http://[::1]:5173", "http://[::1]:5173"),
+    ],
+)
+def test_origins_are_normalized_to_browser_form(origin: str, expected: str) -> None:
+    assert normalize_cors_origin(origin) == expected
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("port", 0),
+        ("port", 65536),
+        ("log_level", "VERBOSE"),
+        ("environment", "staging"),
+        ("log_format", "xml"),
+    ],
+)
+def test_invalid_values_are_rejected(field: str, value: object) -> None:
+    with pytest.raises(ValidationError):
+        Settings.model_validate({field: value})
+
+
+def test_validation_errors_name_the_environment_variable_without_echoing_values() -> None:
+    with pytest.raises(ValidationError) as excinfo:
+        Settings.model_validate({"port": "not-a-port-secret"})
+
+    message = format_validation_error(excinfo.value)
+
+    assert "DEBUGLENS_API_PORT" in message
+    assert "not-a-port-secret" not in message

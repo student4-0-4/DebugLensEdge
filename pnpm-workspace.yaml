@@ -1,0 +1,8 @@
+packages:
+  - apps/dashboard
+
+# Supply-chain hardening: pnpm refuses to install package versions that were
+# published very recently (most malicious releases are caught and removed
+# within hours). Never bypass the gate silently: an exception must be added
+# here deliberately and reviewed.
+minimumReleaseAgeStrict: true

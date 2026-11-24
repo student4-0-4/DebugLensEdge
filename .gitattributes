@@ -1,0 +1,23 @@
+# Normalize line endings: LF in the repository and in working trees on every
+# platform, so formatters (Ruff, Prettier) behave identically on Windows.
+* text=auto eol=lf
+
+# Windows-only scripts keep CRLF.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Binary assets.
+*.png  binary
+*.jpg  binary
+*.jpeg binary
+*.gif  binary
+*.ico  binary
+*.webp binary
+*.woff binary
+*.woff2 binary
+*.pdf  binary
+
+# Generated lockfiles: collapsed in GitHub diffs, but still diffable locally so
+# dependency changes can be reviewed.
+uv.lock        linguist-generated=true
+pnpm-lock.yaml linguist-generated=true

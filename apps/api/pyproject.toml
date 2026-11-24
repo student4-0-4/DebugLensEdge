@@ -1,0 +1,66 @@
+[build-system]
+requires = ["hatchling>=1.27.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "debuglens-api"
+version = "0.1.0"
+description = "HTTP API service of DebugLens Edge (FastAPI)."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+authors = [{ name = "DebugLens Edge contributors" }]
+classifiers = [
+  "Development Status :: 2 - Pre-Alpha",
+  "Framework :: FastAPI",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Typing :: Typed",
+  # The API is an application, not a library: guard against accidental uploads.
+  "Private :: Do Not Upload",
+]
+dependencies = [
+  "fastapi>=0.165.0",
+  "pydantic>=2.14.0,<3",
+  "pydantic-settings>=2.16.0",
+  "uvicorn>=0.54.0",
+]
+
+[project.scripts]
+debuglens-api = "debuglens_api.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/debuglens_api"]
+
+[tool.hatch.build.targets.sdist]
+include = ["/src", "/tests"]
+
+# -----------------------------------------------------------------------------
+# Tool configuration
+# -----------------------------------------------------------------------------
+[tool.ruff]
+extend = "../../pyproject.toml"
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+warn_unreachable = true
+enable_error_code = [
+  "deprecated",
+  "ignore-without-code",
+  "possibly-undefined",
+  "redundant-expr",
+  "truthy-bool",
+]
+files = ["src", "tests"]
+plugins = ["pydantic.mypy"]
+
+[tool.pydantic-mypy]
+init_forbid_extra = true
+init_typed = true
+warn_required_dynamic_aliases = true

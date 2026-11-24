@@ -1,0 +1,60 @@
+name: Bug report
+description: Report something that does not work as documented.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report a problem.
+
+        **Do not report security vulnerabilities here.** Follow SECURITY.md instead.
+        Remove secrets, tokens, and personal data from anything you paste below.
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - Python SDK
+        - API service
+        - Dashboard
+        - Event contract or schemas
+        - Documentation
+        - CI or development tooling
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: Describe the problem.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect to happen?
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Run `uv run debuglens-api`
+        2. Open http://localhost:5173
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Operating system, Python and Node.js versions, and the DebugLens commit or version.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant log output
+      description: Remove secrets and personal data before pasting.
+      render: text

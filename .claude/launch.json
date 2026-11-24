@@ -1,0 +1,23 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "api",
+      "runtimeExecutable": "uv",
+      "runtimeArgs": ["run", "debuglens-api"],
+      "port": 8000
+    },
+    {
+      "name": "dashboard",
+      "runtimeExecutable": "pnpm.cmd",
+      "runtimeArgs": ["--filter", "@debuglens/dashboard", "dev"],
+      "port": 5173
+    },
+    {
+      "name": "dashboard-preview",
+      "runtimeExecutable": "pnpm.cmd",
+      "runtimeArgs": ["--filter", "@debuglens/dashboard", "preview"],
+      "port": 4173
+    }
+  ]
+}

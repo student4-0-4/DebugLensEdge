@@ -1,0 +1,122 @@
+# Architecture overview
+
+DebugLens Edge is an open-source, local-first IoT diagnostics and security
+intelligence platform. Its distinguishing goal is **evidence-based
+diagnostics**: correlating telemetry, application logs, and security-relevant
+events so that every incident hypothesis it produces cites the evidence behind
+it.
+
+This document is the entry point to the architecture documentation. It
+describes the target architecture and states precisely which parts exist
+today.
+
+> **Current phase: Phase 1, architecture and repository foundation.** Only the
+> components marked _Implemented_ below exist. Everything else is a documented
+> plan and may change. See the [roadmap](../../ROADMAP.md).
+
+## Status at a glance
+
+| Component                     | Location               | Status                                                                     |
+| ----------------------------- | ---------------------- | -------------------------------------------------------------------------- |
+| Python SDK (`debuglens`)      | `packages/python-sdk/` | Implemented: package foundation only (version, typing metadata).           |
+| API service (`debuglens-api`) | `apps/api/`            | Implemented: liveness endpoint, configuration, structured logging, CORS.   |
+| Web dashboard                 | `apps/dashboard/`      | Implemented: shell, navigation, live API connection state, empty states.   |
+| Event contract v1             | `schemas/`             | Draft: documented JSON Schema with validated examples; finalized in Phase 2. |
+| Event model in the SDK        | -                      | Planned (Phase 2).                                                         |
+| Ingestion (HTTP, MQTT bridge) | -                      | Planned.                                                                   |
+| Persistence (PostgreSQL)      | -                      | Planned.                                                                   |
+| Detection rules               | -                      | Planned.                                                                   |
+| Correlation and hypotheses    | -                      | Planned.                                                                   |
+| Optional AI adapters          | -                      | Planned; never required (ADR-005).                                         |
+
+## Architectural principles
+
+1. **The SDK is the core.** The standalone Python SDK owns the event model and
+   is useful on its own. It has no runtime dependencies and never depends on the
+   backend ([ADR-002](decisions/ADR-002-core-sdk.md)).
+2. **Evidence over assertions.** Findings and incident hypotheses must reference
+   the events they are derived from. Nothing is presented as a conclusion
+   without its evidence.
+3. **Local-first and private by default.** Everything runs on infrastructure the
+   operator controls. Nothing leaves the installation unless the operator
+   explicitly configures it ([ADR-004](decisions/ADR-004-local-first.md)).
+4. **AI is optional and isolated.** Deterministic rules and correlation work
+   without AI. AI providers, if enabled, sit behind adapters and only advise
+   ([ADR-005](decisions/ADR-005-optional-ai.md)).
+5. **Defensive only.** The platform observes. It does not scan networks, send
+   commands to devices, or remediate automatically
+   ([security baseline](../security/baseline.md)).
+6. **Versioned contracts.** Events and HTTP APIs are versioned explicitly and
+   evolve additively ([ADR-003](decisions/ADR-003-event-model.md),
+   [contracts](../api/contracts.md)).
+7. **Small, tested modules.** Boundaries are enforced by tooling (lint rules,
+   isolation tests, independent packaging), not only by convention.
+
+## Component map
+
+The diagram shows the target system. Solid boxes exist today; dashed boxes are
+planned.
+
+```mermaid
+flowchart LR
+    subgraph edge ["Devices and applications"]
+        app["IoT application"]
+        sdk["DebugLens Python SDK<br/>(debuglens)"]
+        app --> sdk
+    end
+
+    subgraph platform ["DebugLens Edge installation (operator-controlled)"]
+        api["API service<br/>(FastAPI, debuglens-api)"]
+        ingest["Ingestion<br/>(planned)"]
+        store[("Event store<br/>PostgreSQL (planned)")]
+        rules["Rule engine<br/>(planned)"]
+        correlate["Correlation and<br/>hypotheses (planned)"]
+        ai["AI adapter<br/>(optional, planned)"]
+        ingest --> store --> rules --> correlate
+        correlate -.-> ai
+        api --- ingest
+        api --- correlate
+    end
+
+    dashboard["Web dashboard<br/>(React, TypeScript)"]
+
+    sdk -. "events (planned)" .-> ingest
+    dashboard -- "HTTP JSON /api/v1" --> api
+
+    classDef planned stroke-dasharray: 5 5
+    class ingest,store,rules,correlate,ai planned
+```
+
+## Repository layout
+
+```text
+apps/
+  api/              FastAPI service (Python package debuglens_api)
+  dashboard/        React + TypeScript dashboard (Vite, Tailwind CSS)
+packages/
+  python-sdk/       Standalone SDK (Python package debuglens)
+schemas/            Language-neutral contracts (JSON Schema)
+examples/           Runnable examples and sample events
+docs/
+  architecture/     This overview, system design, data flow, ADRs
+  api/              HTTP and event contracts
+  security/         Security baseline
+scripts/            Cross-platform development scripts
+tests/              Repository-level tests (contracts, hygiene)
+.github/            CI workflows, Dependabot, issue and PR templates
+```
+
+Python projects form a [uv workspace](../../pyproject.toml); frontend packages
+form a [pnpm workspace](../../pnpm-workspace.yaml). Each project builds and
+tests independently ([ADR-001](decisions/ADR-001-monorepo.md)).
+
+## Further reading
+
+- [System design](system-design.md): responsibilities, module boundaries,
+  dependency rules, security boundaries, extensibility.
+- [Data flow](data-flow.md): today's flow and the planned evidence pipeline.
+- [Architecture decision records](decisions/): the reasoning behind the
+  structure.
+- [API and event contracts](../api/contracts.md).
+- [Security baseline](../security/baseline.md).
+- [Development guide](../development.md).

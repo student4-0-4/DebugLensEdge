@@ -1,0 +1,160 @@
+# AGENTS.md
+
+Instructions for AI coding agents working in this repository. Humans may find
+it a useful summary too. When this file conflicts with a direct instruction
+from the user, follow the user and point out the conflict.
+
+## Project snapshot
+
+DebugLens Edge is an open-source, local-first IoT diagnostics and security
+intelligence platform. The repository is a monorepo:
+
+| Path                   | What                                                    | Language / tools                         |
+| ---------------------- | ------------------------------------------------------- | ---------------------------------------- |
+| `packages/python-sdk/` | Standalone SDK, distribution and import name `debuglens` | Python 3.11+, stdlib only, Hatchling     |
+| `apps/api/`            | API service `debuglens-api`, import `debuglens_api`     | FastAPI, Pydantic v2, pydantic-settings  |
+| `apps/dashboard/`      | Web dashboard `@debuglens/dashboard`                    | React 19, TypeScript 6, Vite 8, Tailwind 4 |
+| `schemas/`             | Versioned JSON Schema contracts (event v1 is a draft)   | JSON Schema 2020-12                      |
+| `docs/`                | Architecture, ADRs, contracts, security baseline        | Markdown, Mermaid                        |
+| `tests/`               | Repository-level tests (contracts, hygiene)             | Pytest                                   |
+| `scripts/`             | Cross-platform helper scripts                           | Python                                   |
+
+The current phase and plan are in [ROADMAP.md](ROADMAP.md). Read
+[docs/architecture/overview.md](docs/architecture/overview.md) before making
+structural changes.
+
+## Ground rules
+
+1. **Stay within the current phase.** Implement only what the task asks for.
+   Do not start future-phase features (ingestion, persistence, detection rules,
+   correlation, Incident Capsule, AI, device authentication) unless asked.
+2. **No fake functionality.** No placeholder APIs that pretend to work, no
+   decorative controls that do nothing, and no fabricated data in the
+   dashboard (device counts, incidents, scores, traffic). Missing capabilities
+   get an explicit empty state.
+3. **Never claim a check passed without running it**, and report failures
+   honestly. Never weaken, skip, or delete tests to get a green result.
+4. **No publishing.** Do not push, publish packages, create releases, or change
+   Git remotes without explicit authorization from the user.
+5. **Keep documentation true.** If a change makes a document inaccurate, update
+   it in the same change. Clearly separate implemented from planned behavior.
+
+## Architectural boundaries (enforced)
+
+- The SDK has **zero runtime dependencies** and must never import FastAPI,
+  Starlette, Pydantic, SQLAlchemy, database drivers, uvicorn, or
+  `debuglens_api`. Ruff `banned-api` rules and
+  `packages/python-sdk/tests/test_isolation.py` enforce this. Adding an SDK
+  dependency requires an ADR (see ADR-002).
+- Dependency direction: dashboard → API (HTTP only); API → SDK (planned for
+  Phase 2); SDK → nothing.
+- Importing the SDK must not perform I/O or network access.
+- The dashboard talks to the API only through the versioned HTTP contract
+  ([docs/api/contracts.md](docs/api/contracts.md)).
+- Contract changes (`schemas/`, HTTP response shapes, SDK public API) follow the
+  versioning rules in the contracts document.
+- Architectural changes need a new ADR in `docs/architecture/decisions/`.
+
+## Security rules
+
+Follow [docs/security/baseline.md](docs/security/baseline.md). In particular:
+
+- Never commit secrets or real configuration. New settings go into
+  `.env.example` (a test checks that every API setting is documented).
+- No network scanning, device probing, remote device commands, or automatic
+  remediation.
+- Never execute, `eval`, or unsafely deserialize imported content.
+- No telemetry, analytics, or external runtime resources (CDNs, web fonts).
+- Never log client addresses, query strings, headers, bodies, or secrets.
+- CORS origins are always explicit; wildcards are rejected.
+- AI integrations are optional, disabled by default, and advisory only
+  (ADR-005).
+
+## Commands
+
+Run everything from the repository root. Commands work in PowerShell and POSIX
+shells; do not chain with `&&` in documentation (Windows PowerShell 5.1 does not
+support it).
+
+```bash
+# Setup
+uv sync --all-packages
+pnpm install
+
+# Run
+uv run debuglens-api            # API on http://127.0.0.1:8000
+pnpm dev                        # dashboard on http://localhost:5173
+
+# Python checks
+uv run ruff check .
+uv run ruff format --check .
+uv run mypy                                   # scripts/, tests/, examples/
+uv run --directory packages/python-sdk mypy
+uv run --directory apps/api mypy
+uv run pytest
+
+# Packages
+uv build --package debuglens --out-dir dist/sdk
+python scripts/verify_sdk_wheel.py dist/sdk
+uv build --package debuglens-api --out-dir dist/api
+
+# Frontend checks
+pnpm format:check
+pnpm lint
+pnpm typecheck
+pnpm test
+pnpm build
+pnpm check                      # all frontend checks in order
+```
+
+## Coding standards
+
+**Python**
+
+- Python 3.11 compatible; type hints everywhere; MyPy strict must pass.
+- Ruff lint and format must pass. Google-style docstrings on public code.
+- Absolute imports only; timezone-aware datetimes; `pathlib` for paths.
+- API configuration goes through `debuglens_api.config.Settings`; never read
+  `os.environ` directly in application code.
+- Use the logging module with `extra=` for structured context; never `print`
+  in library or service code.
+- Tests: Pytest, hermetic (the API test suite clears `DEBUGLENS_API_*`
+  variables and runs in a temporary directory). Test files need full type
+  annotations.
+
+**TypeScript and React**
+
+- Strict TypeScript (`exactOptionalPropertyTypes`, `noUncheckedIndexedAccess`);
+  no `any`; ESLint (type-aware, accessibility rules) with zero warnings;
+  Prettier formatting.
+- Keep logic framework-independent where possible (see
+  `src/features/api-health/apiHealthMonitor.ts`) and test it with Vitest.
+- Test components through the full app with `src/test/renderApp.tsx` and
+  Testing Library queries by role and accessible name.
+- Use design tokens from `src/styles/index.css`; the default Tailwind palette
+  is disabled on purpose.
+- Accessibility: semantic landmarks, labeled controls, visible focus, keyboard
+  support, status text in addition to color.
+
+## Dependencies
+
+- Add a dependency only with a clear need, and prefer the standard library.
+- Always commit updated lockfiles (`uv.lock`, `pnpm-lock.yaml`).
+- pnpm rejects versions published very recently (`minimumReleaseAgeStrict`);
+  request a version range that allows an older release instead of adding an
+  exception.
+- TypeScript stays on 6.0.x until `typescript-eslint` supports 7.x.
+
+## Environment notes
+
+- On machines whose HTTPS traffic is inspected by antivirus or proxy software,
+  uv needs `UV_SYSTEM_CERTS=true` to use the operating system's trust store.
+- `pnpm dev` uses a strict port (5173) because the API's development CORS
+  allowlist expects it.
+
+## Definition of done for a change
+
+- All checks listed above pass locally, and new behavior has tests.
+- Documentation, `.env.example`, and `CHANGELOG.md` (`Unreleased`) are updated
+  where relevant.
+- No secrets, no fabricated data, no scope creep beyond the task.

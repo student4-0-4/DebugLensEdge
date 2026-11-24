@@ -1,0 +1,25 @@
+{
+  "schema_version": "1.0",
+  "event_id": "0193f0c2-8e21-7f40-a1b2-c3d4e5f6a7b8",
+  "kind": "security",
+  "name": "auth.login_failed",
+  "occurred_at": "2026-11-24T10:17:45Z",
+  "severity": "warning",
+  "source": {
+    "device_id": "gateway-01",
+    "component": "sshd"
+  },
+  "attributes": {
+    "auth.method": "password"
+  },
+  "correlation": {
+    "parent_event_id": "0193f0c2-7d10-7c3e-8a55-6b7c8d9e0f12"
+  },
+  "payload": {
+    "category": "authentication",
+    "action": "login",
+    "outcome": "failure",
+    "actor": "principal:7f3a9c",
+    "target": "ssh"
+  }
+}

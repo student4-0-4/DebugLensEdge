@@ -1,0 +1,239 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:debuglens:schema:event:v1",
+  "title": "DebugLens Edge event, version 1 (DRAFT)",
+  "description": "Versioned envelope for evidence collected from IoT devices and applications: telemetry measurements, application log entries, and security-relevant events. DRAFT: this contract is documented in Phase 1 and finalized in Phase 2 (core library and event model). Until it is marked stable it may change without a version bump. Nothing produces or ingests these events yet. See docs/api/contracts.md and ADR-003.",
+  "$comment": "Status: draft. Limits (maxLength, maxProperties) are deliberate: events are untrusted input and must stay bounded.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "event_id",
+    "kind",
+    "name",
+    "occurred_at",
+    "severity",
+    "source",
+    "payload"
+  ],
+  "properties": {
+    "schema_version": {
+      "description": "Version of this contract. Additive changes keep the major version; breaking changes require event-v2.",
+      "const": "1.0"
+    },
+    "event_id": {
+      "description": "Unique identifier of this event, generated at the source. UUIDv7 (time-ordered) is recommended; any RFC 9562 UUID is accepted.",
+      "$ref": "#/$defs/uuid"
+    },
+    "kind": {
+      "description": "Evidence category. Determines the shape of 'payload'.",
+      "enum": ["telemetry", "log", "security"]
+    },
+    "name": {
+      "description": "Dotted, lowercase event type, for example 'sensor.temperature' or 'auth.login_failed'.",
+      "$ref": "#/$defs/dottedName"
+    },
+    "occurred_at": {
+      "description": "When the event happened at the source (RFC 3339 with an explicit UTC offset).",
+      "$ref": "#/$defs/timestamp"
+    },
+    "observed_at": {
+      "description": "When the SDK or a collector observed the event. Useful to detect clock skew on devices.",
+      "$ref": "#/$defs/timestamp"
+    },
+    "severity": {
+      "description": "Severity at the source, aligned with the RFC 5424 levels used by most logging systems.",
+      "enum": ["debug", "info", "notice", "warning", "error", "critical"]
+    },
+    "source": {
+      "$ref": "#/$defs/source"
+    },
+    "attributes": {
+      "$ref": "#/$defs/attributes"
+    },
+    "correlation": {
+      "$ref": "#/$defs/correlation"
+    },
+    "payload": {
+      "description": "Kind-specific content; see the conditional rules below.",
+      "type": "object"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": { "kind": { "const": "telemetry" } },
+        "required": ["kind"]
+      },
+      "then": {
+        "properties": { "payload": { "$ref": "#/$defs/telemetryPayload" } }
+      }
+    },
+    {
+      "if": {
+        "properties": { "kind": { "const": "log" } },
+        "required": ["kind"]
+      },
+      "then": {
+        "properties": { "payload": { "$ref": "#/$defs/logPayload" } }
+      }
+    },
+    {
+      "if": {
+        "properties": { "kind": { "const": "security" } },
+        "required": ["kind"]
+      },
+      "then": {
+        "properties": { "payload": { "$ref": "#/$defs/securityPayload" } }
+      }
+    }
+  ],
+  "$defs": {
+    "uuid": {
+      "type": "string",
+      "format": "uuid",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    "timestamp": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?(Z|[+-]\\d{2}:\\d{2})$",
+      "maxLength": 40
+    },
+    "dottedName": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "identifier": {
+      "description": "Opaque identifier chosen by the operator (no spaces or control characters).",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@/-]*$",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "source": {
+      "description": "Where the event originated.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["device_id"],
+      "properties": {
+        "device_id": {
+          "description": "Stable, operator-assigned device identifier. Must not be a personal name or contain personal data.",
+          "$ref": "#/$defs/identifier"
+        },
+        "component": {
+          "description": "Software component on the device that produced the event, for example 'firmware' or 'sensor-reader'.",
+          "$ref": "#/$defs/identifier"
+        },
+        "sdk": {
+          "description": "SDK that produced the event, when it was produced by a DebugLens SDK.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "version"],
+          "properties": {
+            "name": { "$ref": "#/$defs/identifier" },
+            "version": { "type": "string", "minLength": 1, "maxLength": 64 }
+          }
+        }
+      }
+    },
+    "attributes": {
+      "description": "Flat, bounded key/value context. Values are scalars only: nested structures belong in a dedicated field of a future contract version.",
+      "type": "object",
+      "maxProperties": 64,
+      "propertyNames": { "$ref": "#/$defs/dottedName" },
+      "additionalProperties": {
+        "type": ["string", "number", "boolean", "null"],
+        "maxLength": 1024
+      }
+    },
+    "correlation": {
+      "description": "Identifiers used to link events into evidence chains. Trace identifiers follow the W3C Trace Context format.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "trace_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}$"
+        },
+        "span_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{16}$"
+        },
+        "parent_event_id": {
+          "$ref": "#/$defs/uuid"
+        }
+      }
+    },
+    "telemetryPayload": {
+      "description": "A single numeric measurement.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["metric", "value"],
+      "properties": {
+        "metric": { "$ref": "#/$defs/dottedName" },
+        "value": { "type": "number" },
+        "unit": {
+          "description": "Unit of measure; UCUM case-sensitive codes are recommended (for example 'Cel', '%', 'ms').",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        }
+      }
+    },
+    "logPayload": {
+      "description": "A single application log entry. Secrets and personal data must be redacted at the source.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["message"],
+      "properties": {
+        "message": { "type": "string", "minLength": 1, "maxLength": 8192 },
+        "logger": { "$ref": "#/$defs/identifier" },
+        "exception": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type"],
+          "properties": {
+            "type": { "type": "string", "minLength": 1, "maxLength": 256 },
+            "message": { "type": "string", "maxLength": 2048 },
+            "stacktrace": { "type": "string", "maxLength": 16384 }
+          }
+        }
+      }
+    },
+    "securityPayload": {
+      "description": "A security-relevant observation. Describes what happened; it is never an instruction to act.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["category", "action", "outcome"],
+      "properties": {
+        "category": {
+          "enum": [
+            "authentication",
+            "authorization",
+            "network",
+            "integrity",
+            "configuration",
+            "malware",
+            "other"
+          ]
+        },
+        "action": {
+          "description": "What was attempted, for example 'login', 'connect', or 'firmware_update'.",
+          "$ref": "#/$defs/dottedName"
+        },
+        "outcome": { "enum": ["success", "failure", "unknown"] },
+        "actor": {
+          "description": "Pseudonymous identifier of the acting principal. Never a raw username, e-mail address, or IP address.",
+          "$ref": "#/$defs/identifier"
+        },
+        "target": {
+          "description": "Resource or service that was acted upon.",
+          "$ref": "#/$defs/identifier"
+        }
+      }
+    }
+  }
+}

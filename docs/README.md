@@ -1,0 +1,20 @@
+# Documentation
+
+| Document                                                       | Purpose                                                         |
+| -------------------------------------------------------------- | --------------------------------------------------------------- |
+| [Architecture overview](architecture/overview.md)              | Start here: principles, component map, implementation status.   |
+| [System design](architecture/system-design.md)                 | Responsibilities, module boundaries, security boundaries.       |
+| [Data flow](architecture/data-flow.md)                         | Today's flow and the planned evidence pipeline.                 |
+| [Architecture decisions](architecture/decisions/)              | ADR-001 to ADR-006: why the system is shaped this way.          |
+| [API and event contracts](api/contracts.md)                    | HTTP API v1, event contract v1 (draft), SDK public API.         |
+| [Security baseline](security/baseline.md)                      | Implemented controls, known gaps, rules for contributors.       |
+| [Development guide](development.md)                            | Setup, commands, troubleshooting (PowerShell and POSIX shells). |
+
+Architecture decision records:
+
+1. [ADR-001: Monorepo with independently buildable packages](architecture/decisions/ADR-001-monorepo.md)
+2. [ADR-002: A standalone, dependency-free core SDK](architecture/decisions/ADR-002-core-sdk.md)
+3. [ADR-003: A versioned event envelope as the core contract](architecture/decisions/ADR-003-event-model.md)
+4. [ADR-004: Local-first architecture](architecture/decisions/ADR-004-local-first.md)
+5. [ADR-005: AI is optional, isolated, and advisory](architecture/decisions/ADR-005-optional-ai.md)
+6. [ADR-006: One-way, validated, idempotent evidence flow](architecture/decisions/ADR-006-data-flow.md)

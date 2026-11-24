@@ -1,0 +1,24 @@
+{
+  "schema_version": "1.0",
+  "event_id": "0193f0c2-7d10-7c3e-8a55-6b7c8d9e0f12",
+  "kind": "log",
+  "name": "app.mqtt.connection_lost",
+  "occurred_at": "2026-11-24T10:16:02.004+01:00",
+  "severity": "warning",
+  "source": {
+    "device_id": "greenhouse-node-07",
+    "component": "telemetry-uplink"
+  },
+  "attributes": {
+    "broker.port": 8883,
+    "retry.attempt": 3
+  },
+  "correlation": {
+    "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+    "span_id": "00f067aa0ba902b7"
+  },
+  "payload": {
+    "message": "MQTT connection lost; reconnecting in 5 s",
+    "logger": "app.mqtt"
+  }
+}

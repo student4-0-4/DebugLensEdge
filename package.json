@@ -1,0 +1,22 @@
+{
+  "name": "debuglens-edge",
+  "version": "0.0.0",
+  "private": true,
+  "description": "DebugLens Edge monorepo: pnpm workspace root for the frontend packages.",
+  "license": "Apache-2.0",
+  "packageManager": "pnpm@12.23.0",
+  "engines": {
+    "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
+  },
+  "scripts": {
+    "dev": "pnpm --filter @debuglens/dashboard dev",
+    "build": "pnpm -r build",
+    "preview": "pnpm --filter @debuglens/dashboard preview",
+    "lint": "pnpm -r lint",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test",
+    "format": "pnpm -r format",
+    "format:check": "pnpm -r format:check",
+    "check": "pnpm -r format:check && pnpm -r lint && pnpm -r typecheck && pnpm -r test && pnpm -r build"
+  }
+}

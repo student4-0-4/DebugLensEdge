@@ -1,0 +1,169 @@
+# Development guide
+
+All commands run from the repository root and work the same in Windows
+PowerShell and in POSIX shells (bash, zsh) unless a section says otherwise.
+
+## Prerequisites
+
+| Tool    | Version                                         | Install                                                       |
+| ------- | ----------------------------------------------- | ------------------------------------------------------------- |
+| Git     | any recent                                      | <https://git-scm.com/>                                        |
+| Python  | 3.11 or newer (3.12 is the default, see `.python-version`) | uv can install it: `uv python install 3.12`          |
+| uv      | 0.13 or newer                                   | <https://docs.astral.sh/uv/getting-started/installation/>     |
+| Node.js | 24 LTS recommended (`.nvmrc`); 22.22.2+ supported | <https://nodejs.org/>                                       |
+| pnpm    | 12.23.0 (pinned in `package.json`)              | `corepack enable` or `npm install --global pnpm@12.23.0`      |
+
+## First-time setup
+
+```bash
+git clone <repository-url> debuglens-edge
+cd debuglens-edge
+uv sync --all-packages    # Python: creates .venv with the SDK, the API, and dev tools
+pnpm install              # Frontend: installs the dashboard workspace
+```
+
+No configuration is needed for local development: the defaults connect the
+dashboard to the API. To override settings, copy `.env.example` to `.env` and
+uncomment what you need:
+
+```bash
+cp .env.example .env              # POSIX shells
+Copy-Item .env.example .env       # Windows PowerShell
+```
+
+## Running the stack
+
+Use two terminals:
+
+```bash
+uv run debuglens-api              # API on http://127.0.0.1:8000 (add --reload while editing)
+pnpm dev                          # Dashboard on http://localhost:5173
+```
+
+Open <http://localhost:5173>. The header shows the live API connection state;
+stop the API and press **Check now** on the Overview page to see the
+_Disconnected_ state.
+
+Useful API URLs in development:
+
+- <http://127.0.0.1:8000/api/v1/health/live>: liveness probe
+- <http://127.0.0.1:8000/api/docs>: Swagger UI (loads its assets from a CDN)
+- <http://127.0.0.1:8000/api/openapi.json>: OpenAPI document
+
+To try the production build of the dashboard against the local API:
+
+```bash
+pnpm build
+pnpm preview                      # http://localhost:4173, proxies /api to 127.0.0.1:8000
+```
+
+## Python checks
+
+```bash
+uv run ruff check .                              # lint
+uv run ruff format --check .                     # formatting (use "ruff format ." to fix)
+uv run mypy                                      # type-check scripts/, tests/, examples/
+uv run --directory packages/python-sdk mypy      # type-check the SDK
+uv run --directory apps/api mypy                 # type-check the API
+uv run pytest                                    # all Python test suites
+```
+
+Each member project is type-checked from its own directory with its own MyPy
+configuration, so the projects stay independent. Run a single suite with, for
+example, `uv run pytest apps/api/tests`.
+
+### Building packages
+
+```bash
+uv build --package debuglens --out-dir dist/sdk          # SDK sdist and wheel
+python scripts/verify_sdk_wheel.py dist/sdk              # isolated install check
+uv build --package debuglens-api --out-dir dist/api      # API sdist and wheel
+```
+
+`verify_sdk_wheel.py` creates a fresh virtual environment with the standard
+library, installs the wheel with `pip --no-index` (which proves it has no
+runtime dependencies), and imports it in isolated mode. Delete `dist/` before
+building if it contains older wheels.
+
+## Frontend checks
+
+```bash
+pnpm format:check     # Prettier (use "pnpm format" to fix)
+pnpm lint             # ESLint, type-aware, zero warnings allowed
+pnpm typecheck        # TypeScript (strict)
+pnpm test             # Vitest
+pnpm build            # type-check and production build
+pnpm check            # all of the above, in order
+```
+
+The root scripts run the same script in every workspace package. Inside
+`apps/dashboard`, `pnpm test:watch` runs Vitest in watch mode.
+
+## Pre-commit hooks (optional)
+
+```bash
+uv tool install pre-commit
+pre-commit install            # run the hooks on every commit
+pre-commit run --all-files    # run them once on the whole repository
+```
+
+The hooks check whitespace, YAML, TOML, and JSON syntax, private keys, large
+files, Ruff, GitHub workflow and Dependabot schemas, and GitHub Actions
+security (zizmor). Frontend formatting and linting run through local hooks that
+use the workspace's own `pnpm` installation.
+
+## Configuration reference
+
+| Variable                             | Used by   | Default                                              |
+| ------------------------------------ | --------- | ---------------------------------------------------- |
+| `DEBUGLENS_API_ENVIRONMENT`          | API       | `development`                                        |
+| `DEBUGLENS_API_HOST`                 | API       | `127.0.0.1`                                          |
+| `DEBUGLENS_API_PORT`                 | API       | `8000`                                               |
+| `DEBUGLENS_API_LOG_LEVEL`            | API       | `INFO`                                               |
+| `DEBUGLENS_API_LOG_FORMAT`           | API       | `json` (`console` is easier to read locally)         |
+| `DEBUGLENS_API_CORS_ALLOWED_ORIGINS` | API       | Vite dev origins in development, none in production  |
+| `DEBUGLENS_API_API_DOCS_ENABLED`     | API       | `true` in development, `false` in production         |
+| `VITE_DEBUGLENS_API_BASE_URL`        | Dashboard | `http://127.0.0.1:8000` (dev server), same origin (builds) |
+
+The API reads `.env` from its working directory; the dashboard reads the
+repository-root `.env` (Vite `envDir`). Starting both from the repository root
+lets one file configure both.
+
+Setting a variable for one command:
+
+```bash
+DEBUGLENS_API_LOG_FORMAT=console uv run debuglens-api                       # POSIX shells
+$env:DEBUGLENS_API_LOG_FORMAT = 'console'; uv run debuglens-api             # Windows PowerShell
+```
+
+## Troubleshooting
+
+**`Port 5173 is already in use`.** The dev server refuses to move to another
+port, because the API's CORS allowlist only knows port 5173. Stop the other
+process, or run the dashboard on another port and add that origin to
+`DEBUGLENS_API_CORS_ALLOWED_ORIGINS`.
+
+**The dashboard shows _Disconnected_ while the API is running.** Check the
+browser console for a CORS error. The dashboard's origin (shown in the
+Overview panel) must be listed in `DEBUGLENS_API_CORS_ALLOWED_ORIGINS`, and
+`DEBUGLENS_API_ENVIRONMENT` must be `development` for the default allowlist to
+apply.
+
+**`invalid peer certificate: UnknownIssuer` from uv.** A proxy or antivirus
+product is intercepting HTTPS with its own root certificate. Let uv use the
+operating system's trust store: set `UV_SYSTEM_CERTS=true` (or pass
+`--system-certs`). Node.js needs `NODE_EXTRA_CA_CERTS` pointing at the same
+root certificate.
+
+**pnpm refuses to install a version.** pnpm is configured to reject versions
+published very recently (`minimumReleaseAgeStrict`). Request a version range
+that allows an older release, or wait. Exceptions must be added deliberately to
+`pnpm-workspace.yaml` and reviewed.
+
+**`Invalid DebugLens API configuration` at startup.** The message names each
+invalid `DEBUGLENS_API_*` variable; `.env.example` documents the accepted
+values.
+
+**PowerShell blocks `pnpm` (`running scripts is disabled on this system`).**
+Allow signed scripts for your user once with
+`Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`, or call `pnpm.cmd`.

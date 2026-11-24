@@ -1,0 +1,23 @@
+{
+  "schema_version": "1.0",
+  "event_id": "0193f0c2-6c4e-7a1b-9b2f-2d4c6e8f0a11",
+  "kind": "telemetry",
+  "name": "sensor.temperature",
+  "occurred_at": "2026-11-24T10:15:30.120Z",
+  "observed_at": "2026-11-24T10:15:30.125Z",
+  "severity": "info",
+  "source": {
+    "device_id": "greenhouse-node-07",
+    "component": "sensor-reader",
+    "sdk": { "name": "debuglens", "version": "0.1.0" }
+  },
+  "attributes": {
+    "zone": "north",
+    "firmware.version": "1.4.2"
+  },
+  "payload": {
+    "metric": "temperature",
+    "value": 21.7,
+    "unit": "Cel"
+  }
+}

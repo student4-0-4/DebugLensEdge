@@ -1,0 +1,74 @@
+# Pre-commit hooks: https://pre-commit.com
+#
+#   uv tool install pre-commit
+#   pre-commit install            # run on every commit
+#   pre-commit run --all-files    # run once on everything
+#
+# Hook revisions are pinned to commit SHAs. Update them with:
+#   pre-commit autoupdate --freeze
+minimum_pre_commit_version: "4.0.0"
+
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: 3e8a8703264a2f4a69428a0aa4dcb512790b2c8c # frozen: v6.0.0
+    hooks:
+      - id: check-added-large-files
+        args: [--maxkb=500]
+      - id: check-case-conflict
+      - id: check-illegal-windows-names
+      - id: check-json
+        # TypeScript configuration files allow comments (JSONC).
+        exclude: ^apps/dashboard/tsconfig.*\.json$
+      - id: check-merge-conflict
+      - id: check-toml
+      - id: check-yaml
+        # pnpm 12 writes its (generated) lockfile as a multi-document YAML stream.
+        exclude: ^pnpm-lock\.yaml$
+      - id: detect-private-key
+      - id: end-of-file-fixer
+      - id: mixed-line-ending
+        args: [--fix=lf]
+      - id: trailing-whitespace
+        args: [--markdown-linebreak-ext=md]
+
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: 9026c9127e153371d7a78dfcb0c45ae2046a3d10 # frozen: v0.17.6
+    hooks:
+      - id: ruff-check
+        args: [--fix]
+      - id: ruff-format
+
+  - repo: https://github.com/python-jsonschema/check-jsonschema
+    rev: a76b92851fc9eede9f9bc4073eb55202f34eb0df # frozen: 0.39.0
+    hooks:
+      - id: check-github-workflows
+      - id: check-github-workflows-require-timeout
+      - id: check-github-issue-forms
+      - id: check-dependabot
+      - id: check-metaschema
+        files: ^schemas/.*\.schema\.json$
+      - id: check-jsonschema
+        name: Validate example events against the event v1 schema
+        files: ^examples/events/v1/.*\.json$
+        args: [--schemafile, schemas/event-v1.schema.json]
+
+  - repo: https://github.com/zizmorcore/zizmor-pre-commit
+    rev: c7d31dc612dffdd4d3b2f2b88b9660d3ab057ee8 # frozen: v1.33.1
+    hooks:
+      - id: zizmor
+
+  # Frontend checks use the workspace's own toolchain (run `pnpm install` first).
+  - repo: local
+    hooks:
+      - id: dashboard-prettier
+        name: Prettier (dashboard)
+        language: system
+        entry: pnpm --filter @debuglens/dashboard format:check
+        files: ^apps/dashboard/
+        pass_filenames: false
+      - id: dashboard-eslint
+        name: ESLint (dashboard)
+        language: system
+        entry: pnpm --filter @debuglens/dashboard lint
+        files: ^apps/dashboard/.*\.(ts|tsx|js)$
+        pass_filenames: false

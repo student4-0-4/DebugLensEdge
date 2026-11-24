@@ -1,0 +1,71 @@
+[build-system]
+requires = ["hatchling>=1.27.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "debuglens"
+version = "0.1.0"
+description = "Python SDK for DebugLens Edge, a local-first IoT diagnostics and security intelligence platform (pre-alpha)."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+authors = [{ name = "DebugLens Edge contributors" }]
+keywords = ["iot", "diagnostics", "observability", "security", "edge", "telemetry"]
+classifiers = [
+  "Development Status :: 2 - Pre-Alpha",
+  "Intended Audience :: Developers",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Topic :: Software Development :: Debuggers",
+  "Topic :: System :: Monitoring",
+  "Typing :: Typed",
+]
+# The SDK has NO runtime dependencies by design (docs/architecture/decisions/ADR-002-core-sdk.md).
+# Adding one requires an ADR update. It must never depend on FastAPI, SQLAlchemy,
+# PostgreSQL drivers, or any frontend tooling.
+dependencies = []
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/debuglens"]
+
+[tool.hatch.build.targets.sdist]
+include = ["/src", "/tests"]
+
+# -----------------------------------------------------------------------------
+# Tool configuration
+# -----------------------------------------------------------------------------
+[tool.ruff]
+extend = "../../pyproject.toml"
+
+# Architectural boundary, enforced by the linter: the SDK must stay importable
+# on a bare Python installation (ADR-002).
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"asyncpg".msg = "The SDK must not depend on database drivers (ADR-002)."
+"debuglens_api".msg = "The SDK must never import the API service (ADR-002)."
+"fastapi".msg = "The SDK must not depend on FastAPI (ADR-002)."
+"psycopg".msg = "The SDK must not depend on database drivers (ADR-002)."
+"psycopg2".msg = "The SDK must not depend on database drivers (ADR-002)."
+"pydantic".msg = "The SDK has no runtime dependencies; use the standard library (ADR-002)."
+"pydantic_settings".msg = "The SDK has no runtime dependencies (ADR-002)."
+"sqlalchemy".msg = "The SDK must not depend on SQLAlchemy (ADR-002)."
+"starlette".msg = "The SDK must not depend on web frameworks (ADR-002)."
+"uvicorn".msg = "The SDK must not depend on web servers (ADR-002)."
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+warn_unreachable = true
+enable_error_code = [
+  "deprecated",
+  "ignore-without-code",
+  "possibly-undefined",
+  "redundant-expr",
+  "truthy-bool",
+]
+files = ["src", "tests"]

@@ -1,0 +1,120 @@
+# Root of the uv workspace for the Python projects in this monorepo.
+#
+# This file is intentionally NOT a package (it has no [project] table). It only
+# declares the workspace members, the shared development tools, and the shared
+# tool configuration. Each member is an independently buildable package:
+#
+#   packages/python-sdk  -> distribution "debuglens"      (import: debuglens)
+#   apps/api             -> distribution "debuglens-api"  (import: debuglens_api)
+#
+# See docs/development.md for the full list of commands.
+
+[tool.uv]
+required-version = ">=0.13.0"
+
+[tool.uv.workspace]
+members = ["packages/python-sdk", "apps/api"]
+
+[dependency-groups]
+dev = [
+  # Starlette's TestClient (used by the API tests) is built on httpx2.
+  "httpx2>=2.16.2",
+  "jsonschema>=4.26.0",
+  "mypy>=2.4.1",
+  "pytest>=9.2.0",
+  "ruff>=0.17.6",
+  "types-jsonschema>=4.26.0.20261006",
+]
+
+# -----------------------------------------------------------------------------
+# Ruff (lint + format). Member projects extend this configuration.
+# -----------------------------------------------------------------------------
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+extend-exclude = ["apps/dashboard"]
+
+[tool.ruff.lint]
+select = [
+  "A",     # flake8-builtins
+  "ARG",   # flake8-unused-arguments
+  "ASYNC", # flake8-async
+  "B",     # flake8-bugbear
+  "BLE",   # flake8-blind-except
+  "C4",    # flake8-comprehensions
+  "D",     # pydocstyle
+  "DTZ",   # flake8-datetimez (timezone-aware datetimes only)
+  "E",     # pycodestyle errors
+  "ERA",   # eradicate (commented-out code)
+  "F",     # Pyflakes
+  "FURB",  # refurb
+  "G",     # flake8-logging-format
+  "I",     # isort
+  "LOG",   # flake8-logging
+  "N",     # pep8-naming
+  "PERF",  # Perflint
+  "PGH",   # pygrep-hooks
+  "PIE",   # flake8-pie
+  "PL",    # Pylint
+  "PT",    # flake8-pytest-style
+  "PTH",   # flake8-use-pathlib
+  "RET",   # flake8-return
+  "RSE",   # flake8-raise
+  "RUF",   # Ruff-specific rules
+  "S",     # flake8-bandit (security)
+  "SIM",   # flake8-simplify
+  "SLF",   # flake8-self
+  "T10",   # flake8-debugger
+  "T20",   # flake8-print
+  "TID",   # flake8-tidy-imports
+  "TRY",   # tryceratops
+  "UP",    # pyupgrade
+  "W",     # pycodestyle warnings
+]
+ignore = [
+  "D105",   # Magic methods are self-describing.
+  "D107",   # __init__ is documented on the class docstring.
+  "TRY003", # Short, specific exception messages are written inline on purpose.
+]
+
+[tool.ruff.lint.per-file-ignores]
+"**/tests/**/*.py" = ["D", "PLR2004", "S101", "S603", "SLF001"]
+"scripts/**/*.py" = ["S603", "T201"]
+"examples/**/*.py" = ["INP001", "T201"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.isort]
+known-first-party = ["debuglens", "debuglens_api"]
+
+[tool.ruff.lint.flake8-tidy-imports]
+ban-relative-imports = "all"
+
+# -----------------------------------------------------------------------------
+# MyPy for repository-level code (scripts/, tests/, examples/). Each member
+# project has its own [tool.mypy] section and is type-checked from its own
+# directory, see docs/development.md.
+# -----------------------------------------------------------------------------
+[tool.mypy]
+python_version = "3.11"
+strict = true
+warn_unreachable = true
+enable_error_code = [
+  "deprecated",
+  "ignore-without-code",
+  "possibly-undefined",
+  "redundant-expr",
+  "truthy-bool",
+]
+files = ["scripts", "tests", "examples"]
+
+# -----------------------------------------------------------------------------
+# Pytest: one invocation from the repository root runs every Python test suite.
+# -----------------------------------------------------------------------------
+[tool.pytest.ini_options]
+minversion = "9.0"
+testpaths = ["packages/python-sdk/tests", "apps/api/tests", "tests"]
+addopts = ["-ra", "--import-mode=importlib", "--strict-config", "--strict-markers"]
+xfail_strict = true
+filterwarnings = ["error"]
