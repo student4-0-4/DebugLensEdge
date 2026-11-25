@@ -11,6 +11,7 @@ change.
 | --------------- | -------------------------------------- | -------------------------------------------------------- | -------------------------------------------------- |
 | HTTP API        | URL prefix `/api/v1`                   | New endpoints; new optional request fields; new response fields | Removing or renaming fields or endpoints; changing types or semantics: new `/api/v2` |
 | Event format    | `schema_version` and schema file name  | New optional members (minor version, e.g. `1.1`)         | Anything else: new `event-v2.schema.json`          |
+| MQTT topics     | Topic prefix `debuglens/v1`            | New topics beside `events`                               | Another layout or payload: new prefix `debuglens/v2` |
 | SDK Python API  | Package version (PEP 440)              | Additions                                                | Removals or signature changes (allowed in 0.x with a CHANGELOG entry) |
 
 Clients must ignore response fields they do not know. Deprecated endpoints
@@ -270,6 +271,35 @@ in `DEBUGLENS_API_CORS_ALLOWED_ORIGINS`:
 - Allowed methods: `GET`. Credentials: not allowed. Preflight results are
   cached for 10 minutes. (The event endpoints are meant for devices and tools:
   browsers on other origins cannot send events.)
+
+## MQTT topics (MQTT bridge)
+
+Devices that publish to an MQTT broker reach the API through the MQTT bridge
+([ADR-009](../architecture/decisions/ADR-009-mqtt-bridge.md),
+[bridge README](../../apps/mqtt-bridge/README.md)).
+
+| Aspect        | Contract                                                                             |
+| ------------- | ------------------------------------------------------------------------------------ |
+| Topic         | `debuglens/v1/<device-id>/events`. The prefix is configurable (`DEBUGLENS_BRIDGE_MQTT_TOPIC_PREFIX`); the device id may contain `/`. |
+| Payload       | Exactly one event of the [event contract v1.0](#event-contract-v10), UTF-8 JSON, at most 65,536 bytes. Its `source.device_id` must be the device id in the topic. |
+| QoS           | Publish with QoS 1 so that the broker keeps events for the bridge. The bridge subscribes with QoS 1 and acknowledges a message only once the API has answered for it. |
+| Identity      | The bridge sends each event with the token of the device named in the topic, from its token file. The broker must allow each device to publish only to its own topic. |
+| Other topics  | Topics below the prefix that do not end in `/events` are ignored.                    |
+
+What happens to a message:
+
+| Message                                                      | Result                                                  |
+| ------------------------------------------------------------ | ------------------------------------------------------- |
+| Valid event of a device with a token                         | Forwarded; stored once per `event_id` (a repeat is a duplicate) |
+| Not a valid v1 event, larger than 64 KiB, or not UTF-8       | Dropped                                                 |
+| Device id in the topic invalid, or no token configured for it | Dropped                                                |
+| `source.device_id` differs from the topic                    | Dropped                                                 |
+| Event rejected or conflicting at the API, or token refused (`401`) | Dropped                                           |
+| API unreachable, `429`, or `5xx`                             | Not acknowledged: retried, and redelivered by the broker after a reconnect |
+
+Dropped messages are acknowledged so that they do not block others; the
+bridge logs a throttled warning with the reason and the device id, never the
+payload.
 
 ## Event contract v1.0
 

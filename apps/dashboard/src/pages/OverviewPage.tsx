@@ -44,6 +44,11 @@ const capabilities: readonly Capability[] = [
     detail: 'Per-device tokens, managed with the debuglens-api devices command.',
   },
   {
+    name: 'MQTT bridge',
+    status: 'available',
+    detail: 'Forwards events that devices publish to an MQTT broker.',
+  },
+  {
     name: 'Browsing devices and events',
     status: 'planned',
     detail: 'Query API and dashboard views, after operator sign-in exists.',
@@ -79,7 +84,7 @@ export function OverviewPage() {
         <ApiHealthPanel className="xl:col-span-3" />
         <Panel
           title="Release capabilities"
-          description="What this release (Phase 3: ingestion) provides."
+          description="What this release (Phase 3b: MQTT bridge) provides."
           className="xl:col-span-2"
         >
           <ul className="divide-y divide-line">

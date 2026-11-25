@@ -44,6 +44,38 @@ Network failures, `429`, and `5xx` answers keep the events in the SDK's
 buffer; they are retried with exponential backoff and the same event ids, so
 the API stores them once.
 
+## Ingestion through MQTT (implemented, Phase 3b)
+
+Devices that already talk to an MQTT broker publish v1 events there; the
+bridge forwards them to the same ingestion endpoint with each device's token
+([ADR-009](decisions/ADR-009-mqtt-bridge.md)).
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant D as Device
+    participant B as MQTT broker
+    participant M as MQTT bridge
+    participant A as API (debuglens-api)
+
+    M->>B: CONNECT (persistent session), SUBSCRIBE debuglens/v1/# (QoS 1)
+    D->>B: PUBLISH debuglens/v1/device-id/events, one v1 event (QoS 1)
+    B->>M: PUBLISH (QoS 1)
+    Note over M: topic gives the device id: is a token configured?<br/>valid v1 event? source.device_id matches?
+    alt cannot succeed (invalid, unknown device, mismatch)
+        M-->>B: PUBACK (dropped, throttled warning)
+    else
+        M->>A: POST /api/v1/events with the device's token<br/>(batched per device)
+        alt stored, duplicate, rejected, conflict, or 401
+            A-->>M: 200 per-event results, or 401
+            M-->>B: PUBACK, in arrival order
+        else API unavailable, 429, or 5xx
+            A-->>M: error
+            Note over M,B: no PUBACK: retried with backoff; the broker<br/>holds further messages and redelivers after a reconnect
+        end
+    end
+```
+
 ## Event validation (implemented, Phase 2)
 
 Producers can check an event against the contract without storing it and

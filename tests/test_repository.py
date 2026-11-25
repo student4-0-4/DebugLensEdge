@@ -8,6 +8,8 @@ from pathlib import Path
 import pytest
 
 from debuglens_api.config import ENV_PREFIX, Settings
+from debuglens_mqtt_bridge.config import ENV_PREFIX as BRIDGE_ENV_PREFIX
+from debuglens_mqtt_bridge.config import BridgeSettings
 
 REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
 _DOCUMENTED_VARIABLE = re.compile(r"^#?\s*([A-Z][A-Z0-9_]*)=", re.MULTILINE)
@@ -26,11 +28,19 @@ def test_every_api_setting_is_documented_in_env_example() -> None:
     assert documented == expected
 
 
+def test_every_bridge_setting_is_documented_in_env_example() -> None:
+    expected = {f"{BRIDGE_ENV_PREFIX}{name.upper()}" for name in BridgeSettings.model_fields}
+
+    documented = {name for name in _documented_variables() if name.startswith(BRIDGE_ENV_PREFIX)}
+
+    assert documented == expected
+
+
 def test_env_example_documents_the_dashboard_api_base_url() -> None:
     assert "VITE_DEBUGLENS_API_BASE_URL" in _documented_variables()
 
 
-@pytest.mark.parametrize("package_dir", ["packages/python-sdk", "apps/api"])
+@pytest.mark.parametrize("package_dir", ["packages/python-sdk", "apps/api", "apps/mqtt-bridge"])
 def test_packaged_license_files_match_the_repository_license(package_dir: str) -> None:
     # Wheels can only include license files from inside each project directory.
     root_license = (REPOSITORY_ROOT / "LICENSE").read_bytes()
@@ -54,7 +64,9 @@ def _tracked_files() -> list[str]:
 
 
 def test_no_environment_or_key_files_are_tracked() -> None:
-    forbidden = re.compile(r"(^|/)\.env($|\.(?!example$))|\.(pem|key|p12|pfx)$")
+    forbidden = re.compile(
+        r"(^|/)\.env($|\.(?!example$))|\.(pem|key|p12|pfx)$|(^|/)mqtt-bridge-tokens\.toml$"
+    )
 
     offending = [name for name in _tracked_files() if forbidden.search(name)]
 

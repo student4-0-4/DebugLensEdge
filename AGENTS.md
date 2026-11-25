@@ -13,6 +13,7 @@ intelligence platform. The repository is a monorepo:
 | ---------------------- | ------------------------------------------------------- | ---------------------------------------- |
 | `packages/python-sdk/` | Standalone SDK `debuglens`: reference implementation of the event contract | Python 3.11+, stdlib only, Hatchling     |
 | `apps/api/`            | API service `debuglens-api`, import `debuglens_api`     | FastAPI, Pydantic v2, pydantic-settings, SQLite (`sqlite3`) |
+| `apps/mqtt-bridge/`    | MQTT bridge `debuglens-mqtt-bridge`, import `debuglens_mqtt_bridge` | paho-mqtt, pydantic-settings |
 | `apps/dashboard/`      | Web dashboard `@debuglens/dashboard`                    | React 19, TypeScript 6, Vite 8, Tailwind 4 |
 | `schemas/`             | Versioned JSON Schema contracts (event v1.0 is stable)  | JSON Schema 2020-12                      |
 | `docs/`                | Architecture, ADRs, contracts, security baseline        | Markdown, Mermaid                        |
@@ -26,9 +27,9 @@ structural changes.
 ## Ground rules
 
 1. **Stay within the current phase.** Implement only what the task asks for.
-   Do not start future-phase features (MQTT bridge, PostgreSQL, retention,
-   query API, operator authentication, detection rules, correlation, Incident
-   Capsule, AI) unless asked.
+   Do not start future-phase features (PostgreSQL, retention, query API,
+   operator authentication, payload mappings in the MQTT bridge, detection
+   rules, correlation, Incident Capsule, AI) unless asked.
 2. **No fake functionality.** No placeholder APIs that pretend to work, no
    decorative controls that do nothing, and no fabricated data in the
    dashboard (device counts, incidents, scores, traffic). Missing capabilities
@@ -49,7 +50,9 @@ structural changes.
   dependency requires an ADR (see ADR-002).
 - Dependency direction: dashboard → API (HTTP only); API → SDK (workspace
   dependency; the API validates events with the SDK, never with its own copy of
-  the rules); SDK → nothing.
+  the rules); MQTT bridge → SDK, and → API over HTTP only (it never imports
+  `debuglens_api` or touches storage; Ruff `banned-api` rules enforce this);
+  SDK → nothing.
 - Importing the SDK must not perform I/O or network access.
 - The dashboard talks to the API only through the versioned HTTP contract
   ([docs/api/contracts.md](docs/api/contracts.md)).
@@ -71,8 +74,9 @@ structural changes.
 
 Follow [docs/security/baseline.md](docs/security/baseline.md). In particular:
 
-- Never commit secrets, real configuration, or database files. New settings go
-  into `.env.example` (a test checks that every API setting is documented).
+- Never commit secrets, real configuration, database files, or bridge token
+  files. New settings go into `.env.example` (a test checks that every API and
+  bridge setting is documented).
 - Device tokens are shown once and stored only as hashes; never log them,
   echo them in responses, or write them anywhere else.
 - Values reach SQL only as bound parameters; never format them into SQL text.
@@ -104,18 +108,23 @@ pnpm dev                        # dashboard on http://localhost:5173
 uv run debuglens-api devices add <device-id>     # prints the token once
 uv run debuglens-api devices list                # also: rotate, revoke
 
+# MQTT bridge (needs DEBUGLENS_BRIDGE_TOKENS_FILE and an MQTT broker)
+uv run debuglens-mqtt-bridge
+
 # Python checks
 uv run ruff check .
 uv run ruff format --check .
 uv run mypy                                   # scripts/, tests/, examples/
 uv run --directory packages/python-sdk mypy
 uv run --directory apps/api mypy
+uv run --directory apps/mqtt-bridge mypy
 uv run pytest
 
 # Packages
 uv build --package debuglens --out-dir dist/sdk
 python scripts/verify_sdk_wheel.py dist/sdk
 uv build --package debuglens-api --out-dir dist/api
+uv build --package debuglens-mqtt-bridge --out-dir dist/mqtt-bridge
 
 # Frontend checks
 pnpm format:check
@@ -133,13 +142,15 @@ pnpm check                      # all frontend checks in order
 - Python 3.11 compatible; type hints everywhere; MyPy strict must pass.
 - Ruff lint and format must pass. Google-style docstrings on public code.
 - Absolute imports only; timezone-aware datetimes; `pathlib` for paths.
-- API configuration goes through `debuglens_api.config.Settings`; never read
-  `os.environ` directly in application code.
+- API configuration goes through `debuglens_api.config.Settings` and bridge
+  configuration through `debuglens_mqtt_bridge.config.BridgeSettings`; never
+  read `os.environ` directly in application code.
 - Use the logging module with `extra=` for structured context; never `print`
   in library or service code.
-- Tests: Pytest, hermetic (the API test suite clears `DEBUGLENS_API_*`
-  variables and runs in a temporary directory). Test files need full type
-  annotations.
+- Tests: Pytest, hermetic (the API and bridge test suites clear their
+  `DEBUGLENS_*` variables and run in a temporary directory). Test files need
+  full type annotations. Bridge tests use the minimal MQTT broker in
+  `apps/mqtt-bridge/tests/mqtt_testing.py`; no external broker is needed.
 
 **TypeScript and React**
 

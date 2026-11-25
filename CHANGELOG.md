@@ -79,6 +79,17 @@ are always listed here). Nothing has been released yet.
 - `examples/sdk/send_events.py`: sending events to a running API.
 - End-to-end test that registers devices with the CLI and delivers events with
   the SDK to a real server process.
+- Phase 3b: MQTT bridge `debuglens-mqtt-bridge` 0.1.0 (`apps/mqtt-bridge`), a
+  separate service that subscribes to `debuglens/v1/#` and forwards v1 events
+  published to `debuglens/v1/<device-id>/events` to `POST /api/v1/events` with
+  each device's token from a TOML token file (ADR-009). QoS 1 in a persistent
+  session, acknowledgements in arrival order only after the API answered,
+  per-device batching and backoff, TLS by default for remote brokers, broker
+  credentials, and throttled warnings for dropped messages. Configured with
+  `DEBUGLENS_BRIDGE_*` variables; depends on `paho-mqtt`.
+- `examples/mqtt/publish_events.py`: publishing events as a device over MQTT.
+- Tests for the bridge, including a minimal MQTT 3.1.1 test broker and an
+  end-to-end test from a publishing device through the bridge to the API.
 
 ### Changed
 
@@ -91,6 +102,7 @@ are always listed here). Nothing has been released yet.
 - Error responses of the API (for example `404`) now use
   `application/problem+json` instead of FastAPI's default `{"detail": ...}`
   body.
-- The dashboard's Overview lists ingestion and device registration as
-  available; the Devices and Events pages explain that stored data cannot be
-  shown before a query API and operator sign-in exist.
+- The dashboard's Overview lists ingestion, device registration, and the MQTT
+  bridge as available; the Devices and Events pages explain that stored data
+  cannot be shown before a query API and operator sign-in exist.
+- The CI workflow type-checks and builds the MQTT bridge package.

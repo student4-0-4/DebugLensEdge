@@ -1,6 +1,6 @@
 # Security baseline
 
-This document lists the security controls in place as of Phase 3, how each is
+This document lists the security controls in place as of Phase 3b, how each is
 enforced, and what is deliberately not implemented yet. It is a living document:
 every phase updates it. To report a vulnerability, follow
 [SECURITY.md](../../SECURITY.md).
@@ -11,11 +11,11 @@ DebugLens Edge is a **defensive** tool. These commitments hold in every phase:
 
 | Commitment                                | How it is upheld today                                                                                 |
 | ----------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| No secrets in source code                 | `.env` and key files are git-ignored; `.env.example` holds names only; the `detect-private-key` pre-commit hook and `tests/test_repository.py` reject tracked `.env`, `.pem`, `.key`, `.p12`, and `.pfx` files. Device tokens are generated at runtime, shown once, and stored only as hashes in the git-ignored data directory. |
+| No secrets in source code                 | `.env`, key files, and `mqtt-bridge-tokens.toml` are git-ignored; `.env.example` holds names only; the `detect-private-key` pre-commit hook and `tests/test_repository.py` reject tracked `.env`, `.pem`, `.key`, `.p12`, `.pfx`, and bridge token files. Device tokens are generated at runtime, shown once, and stored only as hashes in the git-ignored data directory. |
 | No wildcard production CORS               | Wildcard origins are rejected at startup in every environment; production allows no origin unless configured (`apps/api/tests/test_cors.py`, `test_config.py`). |
 | No unnecessary external telemetry         | No analytics or phone-home code. FastAPI's native OpenTelemetry support is switched off, including environment-driven exporter auto-configuration; no telemetry SDK or exporter is installed (`apps/api/tests/test_telemetry.py`). The dashboard loads no external resources. The SDK only contacts the API URL its user configures. |
 | No automatic network scanning             | No discovery or scanning code exists. Ingestion is push-based: devices send events; the platform never connects to them ([ADR-006](../architecture/decisions/ADR-006-data-flow.md)). |
-| No remote device commands                 | Data flows one way, from devices to the platform; no command endpoints exist or are planned. Ingestion responses only report what happened to the submitted events. |
+| No remote device commands                 | Data flows one way, from devices to the platform; no command endpoints exist or are planned. Ingestion responses only report what happened to the submitted events. The MQTT bridge only subscribes and acknowledges; it never publishes to the broker. |
 | No automatic remediation                  | Findings and hypotheses are advisory only ([ADR-005](../architecture/decisions/ADR-005-optional-ai.md), [ADR-006](../architecture/decisions/ADR-006-data-flow.md)). |
 | No execution of imported content          | Imported content is parsed as JSON data only, by the SDK's hardened parser (below), and stored as data. Values reach SQL only as bound parameters. Ruff's `flake8-bandit` rules (`S`) reject `eval`, `exec`, unsafe `pickle`/`yaml` loading, SQL queries assembled with string formatting, and shell execution in Python code. Planned detection rules are declarative data, never code. |
 | No unnecessary data collection            | Request logs record method, path, status, and duration only; client addresses, query strings, headers, and bodies are never logged, and uvicorn's access log is disabled (verified against a real server process in `apps/api/tests/test_server_process.py`). Event validation logs only the outcome and the number of issues; ingestion logs only the device id and counts. Tokens and event content never appear in logs (tested). Configuration errors, validation issues, and problem details never echo input values. The event contract forbids raw personal identifiers, and the SDK redacts common secrets and e-mail addresses before sending. |
@@ -93,6 +93,26 @@ DebugLens Edge is a **defensive** tool. These commitments hold in every phase:
 - `EventSender` holds at most `max_buffered` events (10,000 by default) and
   drops the oldest, counting them, instead of growing without bound.
 
+**MQTT bridge** ([ADR-009](../architecture/decisions/ADR-009-mqtt-bridge.md))
+
+- Reaches the API only through `POST /api/v1/events` with the SDK's
+  `HttpTransport`, so every event passes the API's authentication, validation,
+  device binding, rate limits, and deduplication. Ruff rules keep the API
+  package and `sqlite3` out of the bridge.
+- Sends each event with the token of the device named in the topic, and only if
+  the event's `source.device_id` matches it.
+- Uses TLS with certificate and host name verification for every broker that is
+  not on the same machine, unless explicitly turned off (logged as a warning).
+  Plain HTTP to an API on another machine is refused unless explicitly allowed.
+- Validates every payload with the SDK's hardened parser and drops anything
+  that is not a v1 event of at most 64 KiB, without contacting the API.
+- Holds at most the broker's in-flight window of unacknowledged messages in
+  memory; the broker keeps the rest.
+- Never logs payloads, tokens, or the broker password; warnings about dropped
+  messages are throttled to one per reason and minute (tested). Startup errors
+  never echo tokens or passwords, and the bridge warns when its token file is
+  readable by other users on POSIX systems.
+
 **Dashboard**
 
 - Calls the API with `credentials: 'omit'` and `cache: 'no-store'`, and
@@ -129,12 +149,16 @@ DebugLens Edge is a **defensive** tool. These commitments hold in every phase:
 | Encryption at rest                   | The database is not encrypted. Use full-disk encryption where devices' data is sensitive. |
 | Security headers (CSP, HSTS) for the served dashboard | Configure them at the reverse proxy for now; documented when the API serves the dashboard. |
 | Audit logging                        | Registration, rotation, and revocation times are kept per device in the database; an audit log is planned together with operator authentication. |
+| Broker access control                | The MQTT bridge trusts the topic to identify the device. Configure the broker so that each device can publish only to its own `debuglens/v1/<device-id>/events` topic (for example a Mosquitto `pattern write debuglens/v1/%u/events` ACL); otherwise a device could send events in another device's name. |
+| Bridge token file                    | Holds the plaintext token of every device the bridge serves. Restrict it to the bridge's account (`chmod 600`) and keep it out of backups that others can read. |
+| MQTT client certificates             | The bridge authenticates to the broker with username and password only; client certificates (mutual TLS) are not supported yet. |
 | SBOM and signed releases             | Planned before the first published release.                                       |
 
 ## Rules for contributors and coding agents
 
-- Never commit secrets, tokens, real configuration, or database files; use
-  `.env` and the git-ignored data directory locally.
+- Never commit secrets, tokens, real configuration, database files, or bridge
+  token files; use `.env`, the git-ignored data directory, and
+  `mqtt-bridge-tokens.toml` (git-ignored) locally.
 - Do not add code that scans networks, probes devices, sends commands to
   devices, or changes systems automatically.
 - Never execute, `eval`, or deserialize imported content with unsafe loaders,

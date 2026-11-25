@@ -56,6 +56,9 @@ jobs:
       - name: MyPy (API)
         run: uv run --directory apps/api mypy
 
+      - name: MyPy (MQTT bridge)
+        run: uv run --directory apps/mqtt-bridge mypy
+
   test:
     name: Test (Python ${{ matrix.python-version }}, ${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -120,3 +123,6 @@ jobs:
 
       - name: Build the API package (sdist and wheel)
         run: uv build --package debuglens-api --out-dir dist/api
+
+      - name: Build the MQTT bridge package (sdist and wheel)
+        run: uv build --package debuglens-mqtt-bridge --out-dir dist/mqtt-bridge

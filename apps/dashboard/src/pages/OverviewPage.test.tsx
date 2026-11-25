@@ -21,6 +21,7 @@ describe('OverviewPage', () => {
     expect(statusOf('Event validation endpoint')).toHaveTextContent('Available')
     expect(statusOf('Event ingestion')).toHaveTextContent('Available')
     expect(statusOf('Device registration')).toHaveTextContent('Available')
+    expect(statusOf('MQTT bridge')).toHaveTextContent('Available')
     expect(statusOf('Browsing devices and events')).toHaveTextContent('Planned')
     expect(statusOf('Detection rules')).toHaveTextContent('Planned')
     expect(statusOf('Incident correlation')).toHaveTextContent('Planned')

@@ -10,9 +10,9 @@ This document is the entry point to the architecture documentation. It
 describes the target architecture and states precisely which parts exist
 today.
 
-> **Current phase: Phase 3, ingestion (complete).** Only the components marked
-> _Implemented_ below exist. Everything else is a documented plan and may
-> change. See the [roadmap](../../ROADMAP.md).
+> **Current phase: Phase 3b, MQTT bridge (complete).** Only the components
+> marked _Implemented_ below exist. Everything else is a documented plan and
+> may change. See the [roadmap](../../ROADMAP.md).
 
 ## Status at a glance
 
@@ -23,7 +23,7 @@ today.
 | Event storage                 | `apps/api/` (`storage/`) | Implemented: SQLite database on the API host behind storage ports (ADR-008). |
 | Web dashboard                 | `apps/dashboard/`      | Implemented: shell, navigation, live API connection state, empty states.   |
 | Event contract v1.0           | `schemas/`             | Implemented: stable JSON Schema, kept in sync with the SDK by contract tests. |
-| MQTT bridge                   | -                      | Planned (Phase 3b).                                                        |
+| MQTT bridge (`debuglens-mqtt-bridge`) | `apps/mqtt-bridge/` | Implemented: forwards v1 events from an MQTT broker to the API with per-device tokens, at least once (ADR-009). |
 | PostgreSQL, retention, query API | -                   | Planned (Phase 4).                                                         |
 | Detection rules               | -                      | Planned.                                                                   |
 | Correlation and hypotheses    | -                      | Planned.                                                                   |
@@ -63,9 +63,13 @@ flowchart LR
         app["IoT application"]
         sdk["DebugLens Python SDK<br/>(debuglens)"]
         app --> sdk
+        mqttDevice["MQTT device"]
     end
 
+    broker["MQTT broker<br/>(operator's)"]
+
     subgraph platform ["DebugLens Edge installation (operator-controlled)"]
+        bridge["MQTT bridge<br/>(debuglens-mqtt-bridge)"]
         api["API service<br/>(FastAPI, debuglens-api)"]
         ingest["Ingestion<br/>(device tokens, rate limits)"]
         store[("Event store<br/>SQLite; PostgreSQL planned")]
@@ -81,6 +85,8 @@ flowchart LR
     dashboard["Web dashboard<br/>(React, TypeScript)"]
 
     sdk -- "event batches<br/>POST /api/v1/events" --> ingest
+    mqttDevice -- "v1 events" --> broker --> bridge
+    bridge -- "event batches<br/>POST /api/v1/events" --> ingest
     dashboard -- "HTTP JSON /api/v1" --> api
 
     classDef planned stroke-dasharray: 5 5
@@ -92,6 +98,7 @@ flowchart LR
 ```text
 apps/
   api/              FastAPI service (Python package debuglens_api)
+  mqtt-bridge/      MQTT bridge service (Python package debuglens_mqtt_bridge)
   dashboard/        React + TypeScript dashboard (Vite, Tailwind CSS)
 packages/
   python-sdk/       Standalone SDK (Python package debuglens)
@@ -117,9 +124,10 @@ tests independently ([ADR-001](decisions/ADR-001-monorepo.md)).
 - [Data flow](data-flow.md): today's flow and the planned evidence pipeline.
 - [Architecture decision records](decisions/): the reasoning behind the
   structure, including the event contract v1.0
-  ([ADR-007](decisions/ADR-007-event-contract-v1-implementation.md)) and
+  ([ADR-007](decisions/ADR-007-event-contract-v1-implementation.md)),
   authenticated ingestion
-  ([ADR-008](decisions/ADR-008-authenticated-ingestion.md)).
+  ([ADR-008](decisions/ADR-008-authenticated-ingestion.md)), and the MQTT
+  bridge ([ADR-009](decisions/ADR-009-mqtt-bridge.md)).
 - [API and event contracts](../api/contracts.md).
 - [Security baseline](../security/baseline.md).
 - [Development guide](../development.md).

@@ -8,14 +8,14 @@ logs, and security-relevant events into **evidence-backed incident
 hypotheses**. It runs entirely on infrastructure you control. AI assistance is
 optional and never required.
 
-> **Project status: Phase 3, ingestion.**
-> DebugLens Edge collects events from registered devices and stores them
-> locally, but does **not** detect threats or analyze incidents yet, and the
-> dashboard cannot show stored events yet. It provides a stable event contract
-> (v1.0), a Python SDK that builds, validates, redacts, and delivers events, an
-> API that authenticates devices and stores their events once each, and the
-> dashboard shell. See [Current status](#current-status) and the
-> [roadmap](ROADMAP.md).
+> **Project status: Phase 3b, MQTT bridge.**
+> DebugLens Edge collects events from registered devices, over HTTP or through
+> an MQTT broker, and stores them locally, but does **not** detect threats or
+> analyze incidents yet, and the dashboard cannot show stored events yet. It
+> provides a stable event contract (v1.0), a Python SDK that builds, validates,
+> redacts, and delivers events, an API that authenticates devices and stores
+> their events once each, an MQTT bridge, and the dashboard shell. See
+> [Current status](#current-status) and the [roadmap](ROADMAP.md).
 
 ## The problem
 
@@ -49,6 +49,9 @@ without the evidence behind them.
 ```mermaid
 flowchart LR
     app["IoT application + DebugLens SDK"] -- "event batches<br/>(device token)" --> api["DebugLens API<br/>(FastAPI)"]
+    device["MQTT device"] -- "v1 events" --> broker["MQTT broker"]
+    broker --> bridge["MQTT bridge"]
+    bridge -- "event batches<br/>(device tokens)" --> api
     api --> store[("SQLite<br/>event store")]
     api -. "planned" .-> pipeline["Rules, correlation,<br/>incident hypotheses"]
     dashboard["Web dashboard<br/>(React)"] -- "HTTP /api/v1" --> api
@@ -58,6 +61,7 @@ flowchart LR
 | --------------- | ---------------------- | ------------------------------------------------------------------------ |
 | Python SDK      | `packages/python-sdk/` | Standalone package `debuglens`: event model, validation, JSON, redaction, buffered delivery with retries. Zero runtime dependencies, typed. |
 | API service     | `apps/api/`            | FastAPI service `debuglens-api`: health, authenticated event ingestion into SQLite, event validation, device management commands, problem details, configuration, logging. |
+| MQTT bridge     | `apps/mqtt-bridge/`    | Service `debuglens-mqtt-bridge`: forwards v1 events from an MQTT broker to the API with each device's token, at least once. |
 | Dashboard       | `apps/dashboard/`      | React + TypeScript dashboard with a live API connection indicator.       |
 | Contracts       | `schemas/`, `docs/api/` | Versioned HTTP API and event contract v1.0.                              |
 
@@ -71,7 +75,8 @@ Read more in the [architecture overview](docs/architecture/overview.md), the
 | Area       | Technologies                                                                          |
 | ---------- | ------------------------------------------------------------------------------------- |
 | SDK        | Python 3.11+, standard library only, Hatchling                                        |
-| API        | Python 3.11+, FastAPI, Pydantic v2, pydantic-settings, uvicorn                        |
+| API        | Python 3.11+, FastAPI, Pydantic v2, pydantic-settings, uvicorn, SQLite                |
+| MQTT bridge | Python 3.11+, paho-mqtt, pydantic-settings                                           |
 | Dashboard  | React 19, TypeScript 6 (strict), Vite 8, React Router 8, Tailwind CSS 4, lucide-react |
 | Quality    | Ruff, MyPy (strict), Pytest; ESLint 10, Prettier, Vitest, Testing Library             |
 | Tooling    | uv (Python workspace), pnpm (frontend workspace), GitHub Actions, Dependabot, pre-commit |
@@ -90,7 +95,7 @@ Read more in the [architecture overview](docs/architecture/overview.md), the
 | SDK delivery: `HttpTransport`, `EventSender` (buffer, retries, redaction) | Implemented |
 | RFC 9457 problem details, configuration, CORS allowlist, structured logging | Implemented |
 | Dashboard shell, navigation, live API connection state | Implemented             |
-| MQTT bridge                                  | Planned (Phase 3b)              |
+| MQTT bridge `debuglens-mqtt-bridge` (v1 events, per-device tokens, at-least-once) | Implemented |
 | PostgreSQL, retention, query API, devices and events in the dashboard | Planned (Phase 4) |
 | Detection rules                              | Planned                         |
 | Correlation and incident hypotheses (root-cause analysis) | Planned            |
@@ -162,6 +167,9 @@ uv run debuglens-api     # http://127.0.0.1:8000
 pnpm dev                 # http://localhost:5173
 ```
 
+Devices that publish to an MQTT broker reach the API through the bridge
+(`uv run debuglens-mqtt-bridge`, see the [bridge README](apps/mqtt-bridge/README.md)).
+
 Run the quality checks (one command per line, so they work in PowerShell and
 POSIX shells alike):
 
@@ -186,9 +194,8 @@ configuration variables (all optional, documented in
 2. **Core library and event model** (done): event contract v1.0, SDK event
    model with validation and redaction, API event validation.
 3. **Ingestion** (done): authenticated batch ingestion, per-device tokens and
-   rate limits, SQLite storage, SDK delivery. The MQTT bridge follows as
-   Phase 3b (next).
-4. **Persistence**, 5. **Detection rules**,
+   rate limits, SQLite storage, SDK delivery; **3b. MQTT bridge** (done).
+4. **Persistence** (next), 5. **Detection rules**,
    6. **Correlation and incident hypotheses**, 7. **Incident Capsule**,
    8. **Optional AI adapters**.
 

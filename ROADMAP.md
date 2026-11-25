@@ -46,12 +46,17 @@ only when its acceptance criteria are met and documented.
   buffer, batching, retries with backoff that reuse event ids, and the default
   redactor applied on submit.
 
-## Phase 3b: MQTT bridge (Planned, next)
+## Phase 3b: MQTT bridge (Done)
 
-- MQTT bridge that converts broker messages into v1 events and ingests them
-  under a registered device identity.
+- `debuglens-mqtt-bridge`, a separate service that subscribes to an MQTT broker
+  and forwards v1 events published to `debuglens/v1/<device-id>/events` to
+  `POST /api/v1/events`, with each device's token from a token file (ADR-009).
+- At-least-once delivery: QoS 1 in a persistent session, acknowledgements in
+  arrival order only after the API answered, redelivery after reconnects.
+- TLS by default for remote brokers, broker credentials, throttled logging of
+  dropped messages.
 
-## Phase 4: Persistence (Planned)
+## Phase 4: Persistence (Planned, next)
 
 - PostgreSQL storage adapter with migrations, configurable retention, and
   deletion.

@@ -2,8 +2,8 @@
 
 - **Status:** Accepted (Phase 3 implements push-based HTTP ingestion with
   per-device authentication and idempotent storage, see
-  [ADR-008](ADR-008-authenticated-ingestion.md); the MQTT bridge and the
-  analysis stages are planned)
+  [ADR-008](ADR-008-authenticated-ingestion.md), and Phase 3b the MQTT bridge,
+  see [ADR-009](ADR-009-mqtt-bridge.md); the analysis stages are planned)
 - **Date:** 2026-11-24
 
 ## Context
@@ -22,8 +22,9 @@ control channel.
 2. **Push-based ingestion.** Producers (the SDK, later collectors) push events.
    The platform never scans networks or probes devices to discover them.
 3. **Transport.** HTTPS batches to a versioned ingestion endpoint come first.
-   An MQTT bridge is planned for brokers that already exist in many IoT
-   deployments; it converts messages into v1 events before ingestion.
+   An MQTT bridge serves brokers that already exist in many IoT deployments; it
+   forwards v1 events from the broker to the ingestion endpoint
+   ([ADR-009](ADR-009-mqtt-bridge.md)).
 4. **Validation at the boundary.** Every event is authenticated (per device),
    validated against the event schema
    ([ADR-003](ADR-003-event-model.md)), and size-limited before anything is

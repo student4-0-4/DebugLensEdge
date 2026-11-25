@@ -58,6 +58,19 @@ Then set `DEBUGLENS_TOKEN` to the printed token and run
 `uv run python examples/sdk/send_events.py` (see
 [examples/README.md](../examples/README.md) for both shells).
 
+To try the MQTT bridge, run an MQTT broker on this machine (for example
+[Mosquitto](https://mosquitto.org/) on port 1883; the repository does not
+include one), put the device's token into `mqtt-bridge-tokens.toml`
+(git-ignored), and start the bridge in another terminal:
+
+```bash
+DEBUGLENS_BRIDGE_TOKENS_FILE=mqtt-bridge-tokens.toml uv run debuglens-mqtt-bridge             # POSIX shells
+$env:DEBUGLENS_BRIDGE_TOKENS_FILE = 'mqtt-bridge-tokens.toml'; uv run debuglens-mqtt-bridge   # Windows PowerShell
+```
+
+`uv run python examples/mqtt/publish_events.py` then publishes events as the
+device. The bridge's tests do not need a broker: they bring a minimal one.
+
 Useful API URLs in development:
 
 - <http://127.0.0.1:8000/api/v1/health/live>: liveness probe
@@ -84,6 +97,7 @@ uv run ruff format --check .                     # formatting (use "ruff format 
 uv run mypy                                      # type-check scripts/, tests/, examples/
 uv run --directory packages/python-sdk mypy      # type-check the SDK
 uv run --directory apps/api mypy                 # type-check the API
+uv run --directory apps/mqtt-bridge mypy         # type-check the MQTT bridge
 uv run pytest                                    # all Python test suites
 ```
 
@@ -97,6 +111,7 @@ example, `uv run pytest apps/api/tests`.
 uv build --package debuglens --out-dir dist/sdk          # SDK sdist and wheel
 python scripts/verify_sdk_wheel.py dist/sdk              # isolated install check
 uv build --package debuglens-api --out-dir dist/api      # API sdist and wheel
+uv build --package debuglens-mqtt-bridge --out-dir dist/mqtt-bridge   # bridge sdist and wheel
 ```
 
 `verify_sdk_wheel.py` creates a fresh virtual environment with the standard
@@ -144,6 +159,7 @@ use the workspace's own `pnpm` installation.
 | `DEBUGLENS_API_API_DOCS_ENABLED`     | API       | `true` in development, `false` in production         |
 | `DEBUGLENS_API_DATA_DIR`             | API       | `data` (database directory, relative to the working directory) |
 | `DEBUGLENS_API_INGEST_RATE_LIMIT_PER_MINUTE` | API | `120` ingestion requests per device and minute |
+| `DEBUGLENS_BRIDGE_*`                 | MQTT bridge | Token file (required), API URL, broker host, port, TLS, CA file, credentials, client id, topic prefix, logging: see [`apps/mqtt-bridge/README.md`](../apps/mqtt-bridge/README.md) |
 | `VITE_DEBUGLENS_API_BASE_URL`        | Dashboard | `http://127.0.0.1:8000` (dev server), same origin (builds) |
 
 The API reads `.env` from its working directory; the dashboard reads the

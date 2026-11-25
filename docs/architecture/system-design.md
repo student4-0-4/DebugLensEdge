@@ -92,6 +92,29 @@ the first port and adapter: routers and `devices.py` use the storage ports in
 handling requests run in worker threads, so a busy database does not stall
 the event loop.
 
+### MQTT bridge: `apps/mqtt-bridge` (import `debuglens_mqtt_bridge`)
+
+**Responsibility.** Brings events from devices that publish to an MQTT broker
+into the installation, through the same ingestion endpoint as everyone else
+([ADR-009](decisions/ADR-009-mqtt-bridge.md)). It is a separate process and a
+plain HTTP client of the API.
+
+**Today.**
+
+| Module              | Purpose                                                                                   |
+| ------------------- | ----------------------------------------------------------------------------------------- |
+| `forwarder.py`      | `Forwarder`: classifies messages (topic, device, v1 event), batches per device, retries with backoff, and releases acknowledgements in arrival order. Independent of the MQTT client. |
+| `mqtt.py`           | `MqttBridge`: paho-mqtt client (QoS 1, persistent session, manual acknowledgements, TLS, credentials) and the main loop. |
+| `tokens.py`         | Reads and validates the TOML token file (device id to token).                            |
+| `config.py`         | `BridgeSettings` (pydantic-settings): `DEBUGLENS_BRIDGE_*` variables and their validation. |
+| `logging_config.py` | The API's log formats (JSON or console) for the bridge.                                   |
+| `cli.py`, `__main__.py` | `debuglens-mqtt-bridge` command: validates the configuration and token file, then runs until SIGINT or SIGTERM. |
+
+**Constraints (enforced).** The bridge never imports `debuglens_api`, FastAPI,
+Starlette, uvicorn, or `sqlite3` (Ruff `banned-api` rules in its
+`pyproject.toml`): it reaches the API over HTTP only, with the SDK's
+`HttpTransport`.
+
 ### Web dashboard: `apps/dashboard`
 
 **Responsibility.** The operator's view of an installation. It only talks to
@@ -146,11 +169,14 @@ does not go through code. See [contracts](../api/contracts.md).
 flowchart LR
     dashboard["apps/dashboard"]
     api["apps/api"]
+    bridge["apps/mqtt-bridge"]
     sdk["packages/python-sdk"]
     schemas["schemas/ (contracts)"]
 
     dashboard -- "HTTP only" --> api
+    bridge -- "HTTP only" --> api
     api -- "imports the event model" --> sdk
+    bridge -- "imports the event model<br/>and HttpTransport" --> sdk
     sdk -. "reference implementation of" .-> schemas
 ```
 
@@ -162,7 +188,9 @@ flowchart LR
    contract.
 3. **The dashboard depends on the API's HTTP contract only.** It shares no code
    with the Python projects.
-4. **Contracts change deliberately.** Changes to `schemas/`, to API response
+4. **The MQTT bridge depends on the SDK and on the API's HTTP contract**, never
+   on the API package or its storage.
+5. **Contracts change deliberately.** Changes to `schemas/`, to API response
    shapes, or to `debuglens.__all__` are reviewed as contract changes
    ([contracts](../api/contracts.md)); contract tests keep the schema and the
    SDK in sync.
@@ -174,6 +202,10 @@ flowchart LR
   configuration stops the process with a message naming each offending variable
   (values are not echoed). Every variable is documented in `.env.example`, and
   a repository test fails when a setting is undocumented.
+- **MQTT bridge:** the same mechanism with the `DEBUGLENS_BRIDGE_` prefix, plus
+  the TOML token file named by `DEBUGLENS_BRIDGE_TOKENS_FILE`. Invalid settings
+  or token files stop the bridge with messages that never contain tokens or
+  passwords.
 - **Dashboard:** `VITE_DEBUGLENS_API_BASE_URL`, read at build time from the
   repository-root `.env` (Vite `envDir`). Defaults: `http://127.0.0.1:8000` for
   the dev server, same origin for production builds. Invalid values fall back to
@@ -192,6 +224,10 @@ are off unless configured explicitly.
   bodies are never logged. uvicorn's access log, which records addresses and
   query strings, is disabled unconditionally (verified by an end-to-end test
   against a real server process).
+- The MQTT bridge logs in the same formats (`DEBUGLENS_BRIDGE_LOG_FORMAT`):
+  connection changes, one `events forwarded` record per batch with the device
+  id and counts, and dropped messages, throttled to one record per reason and
+  minute. Payloads, tokens, and passwords are never logged.
 - FastAPI's built-in OpenTelemetry instrumentation is switched off explicitly,
   including environment-driven exporter auto-configuration. No telemetry SDK or
   exporter is installed (tested). Exporting observability data, if it is ever
@@ -206,7 +242,10 @@ flowchart LR
         browsers["Browsers on other origins"]
     end
 
+    broker["MQTT broker<br/>(operator-run; its ACLs bind<br/>devices to their topics)"]
+
     subgraph installation ["Operator-controlled installation"]
+        bridge["MQTT bridge<br/>holds device tokens"]
         api["API process<br/>validates every input"]
         storage[("SQLite database<br/>(data directory)")]
         dash["Dashboard bundle"]
@@ -217,6 +256,9 @@ flowchart LR
     end
 
     devices -- "event batches: device token,<br/>rate limit, schema and size checks" --> api
+    devices -- "v1 events over MQTT" --> broker
+    broker -- "TLS (remote brokers)" --> bridge
+    bridge -- "same checks as devices" --> api
     browsers -- "CORS allowlist,<br/>no credentials" --> api
     dash -- "same origin or<br/>allowlisted origin" --> api
     api --> storage
@@ -236,6 +278,10 @@ flowchart LR
   through a TLS-terminating reverse proxy.
 - Browser access is restricted by an explicit CORS allowlist. Wildcards are
   rejected, credentials are not allowed, and only `GET` is permitted.
+- The MQTT bridge decides from the topic which device a message belongs to, so
+  the broker's access control is part of the boundary: each device may publish
+  only to its own topic ([ADR-009](decisions/ADR-009-mqtt-bridge.md)). The
+  bridge's token file holds every served device's token.
 - Remote AI providers form a separate trust zone that is unreachable unless an
   operator enables it ([ADR-005](decisions/ADR-005-optional-ai.md)).
 
@@ -248,7 +294,7 @@ small:
 
 | Extension point     | Planned mechanism                                                                   |
 | ------------------- | ----------------------------------------------------------------------------------- |
-| Evidence sources    | Ingestion adapters producing v1 events: HTTP batches are implemented; an MQTT bridge (Phase 3b) and syslog follow. |
+| Evidence sources    | Ingestion adapters producing v1 events: HTTP batches and the MQTT bridge are implemented; syslog and payload mappings may follow. |
 | Event kinds         | New kinds are added to the versioned contract, then implemented in the SDK.         |
 | Detection rules     | Declarative rule files evaluated locally. Rules are data, never executable code.    |
 | Storage backends    | Storage ports (`DeviceStore`, `EventStore`); SQLite is implemented, PostgreSQL is planned (Phase 4). |
@@ -264,6 +310,9 @@ small:
 | HTTP (API)             | FastAPI `TestClient`                       | Health contract, CORS policy, OpenAPI exposure; ingestion authentication, rate limits, partial acceptance, idempotency. |
 | Storage (API)          | Pytest with temporary SQLite databases     | Migrations, duplicates and conflicts, rollback, concurrent writers, no plaintext tokens on disk. |
 | Process (API)          | Real `debuglens-api` subprocesses          | Logs contain no client addresses or query strings; devices registered with the CLI deliver events with the SDK exactly once, and logs contain no tokens or event content. |
+| Unit (MQTT bridge)     | Pytest with fake transports and clocks     | Message classification, batching limits, retries and backoff, acknowledgement order, reconnects, throttled logs. |
+| MQTT (bridge)          | Real paho client against a minimal MQTT 3.1.1 test broker | Persistent QoS 1 session, acknowledgements only after delivery, redelivery after lost connections, in-flight window, credentials, TLS verification. |
+| Process (bridge)       | Real API and bridge subprocesses, test broker, paho publisher | Events published by a device are stored once; invalid and unknown-device messages are dropped; logs contain no tokens or event content. |
 | Packaging              | `scripts/verify_sdk_wheel.py`              | Clean-venv install of the SDK wheel with `--no-index`.      |
 | Contracts              | Pytest with `jsonschema`                   | Schema validity; SDK and schema agree on limits, enumerations, patterns, examples, SDK output, and invalid documents. |
 | Unit (SDK)             | Pytest                                     | Construction rules, hostile JSON, redaction, UUIDv7, timestamps. |
@@ -279,6 +328,7 @@ small:
 | Python quality          | Ruff (lint and format), MyPy (strict), Pytest |                                                         |
 | HTTP API                | FastAPI, Pydantic v2, pydantic-settings, uvicorn |                                                      |
 | Storage                 | SQLite through the standard library's `sqlite3` | WAL journal, `synchronous=FULL`; PostgreSQL planned. |
+| MQTT                    | paho-mqtt 2 (Eclipse) in the bridge only | MQTT 3.1.1, manual acknowledgements; the SDK and the API have no MQTT dependency. |
 | Frontend packaging      | pnpm workspace                           | Lockfile `pnpm-lock.yaml`; minimum release age enforced.     |
 | Frontend                | React 19, TypeScript 6 (strict), Vite 8, React Router 8, Tailwind CSS 4 | TypeScript 6.0 because typescript-eslint does not support 7.x yet. |
 | Frontend quality        | ESLint 10 (type-aware), Prettier, Vitest, Testing Library | Accessibility rules via `eslint-plugin-jsx-a11y-x`. |
