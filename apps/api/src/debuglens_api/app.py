@@ -19,7 +19,7 @@ from debuglens_api.middleware import RequestLoggingMiddleware
 from debuglens_api.problems import install_problem_handlers
 from debuglens_api.retention import run_retention
 from debuglens_api.security.rate_limit import TokenBucketLimiter
-from debuglens_api.storage.sqlite import SqliteStore
+from debuglens_api.storage.factory import describe_store, open_store
 
 logger = logging.getLogger(__name__)
 
@@ -55,16 +55,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     if settings is None:
         settings = get_settings()
     configure_logging(level=settings.log_level, log_format=settings.log_format)
-    database_path = settings.database_path
     retention_days = settings.retention_days
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # Opened at startup so that an unusable database stops the server
         # instead of failing requests later.
-        store = SqliteStore.open(database_path)
+        store = open_store(settings)
         app.state.store = store
-        logger.info("event store opened", extra={"database": str(database_path.resolve())})
+        logger.info(
+            "event store opened",
+            extra={"backend": settings.storage_backend, "database": describe_store(settings)},
+        )
         retention: asyncio.Task[None] | None = None
         if retention_days:
             logger.info(

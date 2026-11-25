@@ -24,6 +24,7 @@ describe('OverviewPage', () => {
     expect(statusOf('MQTT bridge')).toHaveTextContent('Available')
     expect(statusOf('Browsing devices and events')).toHaveTextContent('Available')
     expect(statusOf('Event retention')).toHaveTextContent('Available')
+    expect(statusOf('PostgreSQL storage')).toHaveTextContent('Available')
     expect(statusOf('Detection rules')).toHaveTextContent('Planned')
     expect(statusOf('Incident correlation')).toHaveTextContent('Planned')
   })

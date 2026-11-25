@@ -70,7 +70,9 @@ evidence, run analysis, and serve results to the dashboard.
 | `security/tokens.py`       | Device tokens: generation, format check, SHA-256 hashing.                                   |
 | `security/rate_limit.py`   | `TokenBucketLimiter`: per-device, in-process token buckets.                                 |
 | `storage/base.py`          | Storage ports (`DeviceStore`, `OperatorStore`, `EventStore`, `Store`), event queries and pages, errors, and outcomes. |
-| `storage/sqlite.py`        | `SqliteStore`: the SQLite adapter, with schema migrations and idempotent event writes.      |
+| `storage/sqlite.py`        | `SqliteStore`: the SQLite adapter (the default), with schema migrations and idempotent event writes. |
+| `storage/postgresql.py`    | `PostgresqlStore`: the PostgreSQL adapter (optional `postgresql` extra): the same behavior, a connection pool, migrations under an advisory lock, verified TLS for remote servers (ADR-011). |
+| `storage/factory.py`       | Opens the store that the settings select, and describes where it keeps its data.            |
 | `cli.py`, `__main__.py`    | `debuglens-api` command: runs uvicorn with the app factory, or manages devices (`devices add`, `list`, `rotate`, `revoke`, `delete`) and operators (`operators add`, `list`, `rotate`, `revoke`). |
 
 **Planned internal layering.** As capabilities arrive, the service will be
@@ -82,7 +84,7 @@ flowchart TB
     services["Application services<br/>use cases: ingest, query, analyze"]
     domain["Domain<br/>event model from the SDK, findings, hypotheses"]
     ports["Ports<br/>repository, rule source, AI provider interfaces"]
-    adapters["Adapters<br/>SQLite (implemented), PostgreSQL,<br/>MQTT bridge, AI providers"]
+    adapters["Adapters<br/>SQLite and PostgreSQL (implemented),<br/>MQTT bridge, AI providers"]
 
     http --> services --> domain
     services --> ports
@@ -92,9 +94,10 @@ flowchart TB
 The HTTP layer never talks to storage directly, and adapters (databases,
 brokers, AI providers) are replaceable implementations of ports. Phase 3 adds
 the first port and adapter: routers and `devices.py` use the storage ports in
-`storage/base.py`, which `SqliteStore` implements. Storage calls made while
-handling requests run in worker threads, so a busy database does not stall
-the event loop.
+`storage/base.py`, which `SqliteStore` implements, and Phase 4b adds
+`PostgresqlStore` behind the same ports; `storage/factory.py` opens the one
+the settings select. Storage calls made while handling requests run in worker
+threads, so a busy database does not stall the event loop.
 
 ### MQTT bridge: `apps/mqtt-bridge` (import `debuglens_mqtt_bridge`)
 
@@ -115,7 +118,7 @@ plain HTTP client of the API.
 | `cli.py`, `__main__.py` | `debuglens-mqtt-bridge` command: validates the configuration and token file, then runs until SIGINT or SIGTERM. |
 
 **Constraints (enforced).** The bridge never imports `debuglens_api`, FastAPI,
-Starlette, uvicorn, or `sqlite3` (Ruff `banned-api` rules in its
+Starlette, uvicorn, `sqlite3`, or psycopg (Ruff `banned-api` rules in its
 `pyproject.toml`): it reaches the API over HTTP only, with the SDK's
 `HttpTransport`.
 
@@ -257,7 +260,7 @@ flowchart LR
     subgraph installation ["Operator-controlled installation"]
         bridge["MQTT bridge<br/>holds device tokens"]
         api["API process<br/>validates every input"]
-        storage[("SQLite database<br/>(data directory)")]
+        storage[("Database<br/>(SQLite file, or PostgreSQL)")]
         dash["Dashboard bundle"]
     end
 
@@ -271,7 +274,7 @@ flowchart LR
     bridge -- "same checks as devices" --> api
     browsers -- "CORS allowlist,<br/>no credentials" --> api
     dash -- "same origin or<br/>allowlisted origin" --> api
-    api --> storage
+    api -- "verified TLS to a<br/>remote PostgreSQL" --> storage
     api -. "redacted, minimized,<br/>explicit opt-in" .-> aiProvider
 ```
 
@@ -293,6 +296,10 @@ flowchart LR
 - Browser access is restricted by an explicit CORS allowlist. Wildcards are
   rejected, credentials (cookies) are not allowed, only `GET` is permitted,
   and the only allowed request header is `Authorization`.
+- A PostgreSQL server on another machine is reached over TLS that verifies its
+  certificate unless an operator explicitly allows otherwise; the database
+  password is never part of the URL and never logged
+  ([ADR-011](decisions/ADR-011-postgresql-storage.md)).
 - The MQTT bridge decides from the topic which device a message belongs to, so
   the broker's access control is part of the boundary: each device may publish
   only to its own topic ([ADR-009](decisions/ADR-009-mqtt-bridge.md)). The
@@ -312,7 +319,7 @@ small:
 | Evidence sources    | Ingestion adapters producing v1 events: HTTP batches and the MQTT bridge are implemented; syslog and payload mappings may follow. |
 | Event kinds         | New kinds are added to the versioned contract, then implemented in the SDK.         |
 | Detection rules     | Declarative rule files evaluated locally. Rules are data, never executable code.    |
-| Storage backends    | Storage ports (`DeviceStore`, `EventStore`); SQLite is implemented, PostgreSQL is planned (Phase 4). |
+| Storage backends    | Storage ports (`DeviceStore`, `OperatorStore`, `EventStore`); SQLite and PostgreSQL are implemented (ADR-011). |
 | SDK transports      | The `Transport` protocol; `HttpTransport` is implemented.                           |
 | AI providers        | Provider port with local and remote implementations, disabled by default.           |
 | Dashboard features  | One directory per feature under `src/features/`, consuming versioned API endpoints. |
@@ -323,8 +330,8 @@ small:
 | ---------------------- | ------------------------------------------ | ----------------------------------------------------------- |
 | Unit (Python)          | Pytest                                     | Settings validation, formatters, CLI argument handling.     |
 | HTTP (API)             | FastAPI `TestClient`                       | Health and readiness contracts, CORS policy, OpenAPI exposure; ingestion authentication, rate limits, partial acceptance, idempotency; operator authentication, query filters, cursor pagination, retention at startup. |
-| Storage (API)          | Pytest with temporary SQLite databases     | Migrations, duplicates and conflicts, rollback, concurrent writers, no plaintext tokens on disk. |
-| Process (API)          | Real `debuglens-api` subprocesses          | Logs contain no client addresses or query strings; devices registered with the CLI deliver events with the SDK exactly once, and logs contain no tokens or event content. |
+| Storage (API)          | Pytest with temporary SQLite databases and a PostgreSQL test database (a throwaway local cluster or a server; skipped without one) | The same behavior tests on both backends: duplicates and conflicts, rollback, concurrent writers, byte-order listings, queries and paging, retention; SQLite migrations and files; PostgreSQL TLS rules, schema versions, concurrent migrations, time zones, replaced connections. |
+| Process (API)          | Real `debuglens-api` subprocesses          | Logs contain no client addresses or query strings; devices registered with the CLI deliver events with the SDK exactly once, and logs contain no tokens or event content; the same on PostgreSQL. |
 | Unit (MQTT bridge)     | Pytest with fake transports and clocks     | Message classification, batching limits, retries and backoff, acknowledgement order, reconnects, throttled logs. |
 | MQTT (bridge)          | Real paho client against a minimal MQTT 3.1.1 test broker | Persistent QoS 1 session, acknowledgements only after delivery, redelivery after lost connections, in-flight window, credentials, TLS verification. |
 | Process (bridge)       | Real API and bridge subprocesses, test broker, paho publisher | Events published by a device are stored once; invalid and unknown-device messages are dropped; logs contain no tokens or event content. |
@@ -342,7 +349,7 @@ small:
 | Python packaging        | uv workspace, Hatchling build backend    | One lockfile (`uv.lock`); each project builds on its own.    |
 | Python quality          | Ruff (lint and format), MyPy (strict), Pytest |                                                         |
 | HTTP API                | FastAPI, Pydantic v2, pydantic-settings, uvicorn |                                                      |
-| Storage                 | SQLite through the standard library's `sqlite3` | WAL journal, `synchronous=FULL`; PostgreSQL planned. |
+| Storage                 | SQLite through the standard library's `sqlite3` (default); PostgreSQL through psycopg 3 and psycopg-pool (optional extra) | SQLite: WAL journal, `synchronous=FULL`. PostgreSQL: pool of up to 10 connections, verified TLS for remote servers (ADR-011). |
 | MQTT                    | paho-mqtt 2 (Eclipse) in the bridge only | MQTT 3.1.1, manual acknowledgements; the SDK and the API have no MQTT dependency. |
 | Frontend packaging      | pnpm workspace                           | Lockfile `pnpm-lock.yaml`; minimum release age enforced.     |
 | Frontend                | React 19, TypeScript 6 (strict), Vite 8, React Router 8, Tailwind CSS 4 | TypeScript 6.0 because typescript-eslint does not support 7.x yet. |

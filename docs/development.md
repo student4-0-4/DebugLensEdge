@@ -12,6 +12,7 @@ PowerShell and in POSIX shells (bash, zsh) unless a section says otherwise.
 | uv      | 0.13 or newer                                   | <https://docs.astral.sh/uv/getting-started/installation/>     |
 | Node.js | 24 LTS recommended (`.nvmrc`); 22.22.2+ supported | <https://nodejs.org/>                                       |
 | pnpm    | 12.23.0 (pinned in `package.json`)              | `corepack enable` or `npm install --global pnpm@12.23.0`      |
+| PostgreSQL | optional: 15 or newer, for the [PostgreSQL tests](#postgresql-tests) | <https://www.postgresql.org/download/> |
 
 ## First-time setup
 
@@ -45,8 +46,10 @@ stop the API and press **Check now** on the Overview page to see the
 _Disconnected_ state.
 
 The API keeps registered devices and ingested events in
-`data/debuglens.sqlite3` (git-ignored; `DEBUGLENS_API_DATA_DIR` moves it).
-Delete the `data/` directory to start over. To send events locally, register a
+`data/debuglens.sqlite3` (git-ignored; `DEBUGLENS_API_DATA_DIR` moves it), or
+in PostgreSQL when `DEBUGLENS_API_POSTGRESQL_URL` is set (see the
+[API README](../apps/api/README.md#using-postgresql)). Delete the `data/`
+directory to start over. To send events locally, register a
 device and run the SDK example in a third terminal:
 
 ```bash
@@ -115,6 +118,32 @@ Each member project is type-checked from its own directory with its own MyPy
 configuration, so the projects stay independent. Run a single suite with, for
 example, `uv run pytest apps/api/tests`.
 
+### PostgreSQL tests
+
+The API's storage tests run on SQLite and on PostgreSQL. The PostgreSQL ones
+need a server and are skipped without one. Give them either of these:
+
+- The `bin` directory of a PostgreSQL installation. The tests start a
+  throwaway cluster in a temporary directory, reachable from 127.0.0.1 only
+  with a random password, and delete it afterwards; no running server or
+  administrator rights are needed. On Windows, the zip archive of the binaries
+  linked from <https://www.postgresql.org/download/windows/> is enough.
+
+  ```bash
+  DEBUGLENS_TEST_POSTGRESQL_BIN=/usr/lib/postgresql/17/bin uv run pytest apps/api/tests   # POSIX shells
+  $env:DEBUGLENS_TEST_POSTGRESQL_BIN = 'C:\pgsql\bin'; uv run pytest apps/api/tests       # Windows PowerShell
+  ```
+
+- An existing server, as a URL whose user may create databases. The tests
+  create a database of their own, drop it at the end, and touch nothing else.
+
+  ```bash
+  DEBUGLENS_TEST_POSTGRESQL_URL=postgresql://postgres@127.0.0.1:5432/postgres uv run pytest apps/api/tests
+  ```
+
+`DEBUGLENS_TEST_POSTGRESQL_REQUIRED=1` turns the skips into failures; CI sets
+it and runs the tests against PostgreSQL 15 and 19.
+
 ### Building packages
 
 ```bash
@@ -168,6 +197,9 @@ use the workspace's own `pnpm` installation.
 | `DEBUGLENS_API_CORS_ALLOWED_ORIGINS` | API       | Vite dev origins in development, none in production  |
 | `DEBUGLENS_API_API_DOCS_ENABLED`     | API       | `true` in development, `false` in production         |
 | `DEBUGLENS_API_DATA_DIR`             | API       | `data` (database directory, relative to the working directory) |
+| `DEBUGLENS_API_POSTGRESQL_URL`       | API       | unset: SQLite in the data directory; set: that PostgreSQL database (needs the `postgresql` extra) |
+| `DEBUGLENS_API_POSTGRESQL_PASSWORD`  | API       | unset (a PostgreSQL password file may provide it)    |
+| `DEBUGLENS_API_POSTGRESQL_ALLOW_INSECURE` | API  | `false`: a remote PostgreSQL server needs verified TLS |
 | `DEBUGLENS_API_INGEST_RATE_LIMIT_PER_MINUTE` | API | `120` ingestion requests per device and minute |
 | `DEBUGLENS_API_RETENTION_DAYS_TELEMETRY`, `..._LOG`, `..._SECURITY` | API | unset: keep events of that kind |
 | `DEBUGLENS_BRIDGE_*`                 | MQTT bridge | Token file (required), API URL, broker host, port, TLS, CA file, credentials, client id, topic prefix, logging: see [`apps/mqtt-bridge/README.md`](../apps/mqtt-bridge/README.md) |
@@ -216,6 +248,15 @@ values.
 The data directory must be writable (`DEBUGLENS_API_DATA_DIR`). A database
 created by a newer version of `debuglens-api` is refused rather than changed:
 upgrade, or point `DEBUGLENS_API_DATA_DIR` at another directory.
+
+**The API does not start: `cannot use the PostgreSQL database`.** The rest of
+the message is libpq's or the server's reason (possibly in the server's
+language). Check that the server is reachable from the API host, that the
+database exists, and the password (`DEBUGLENS_API_POSTGRESQL_PASSWORD` or a
+password file). For a server on another machine, libpq verifies its
+certificate: name the CA file with `sslrootcert=` in the URL. `PostgreSQL
+support is not installed` means the `postgresql` extra is missing
+(`pip install "debuglens-api[postgresql]"`).
 
 **Events are answered with `401`.** The token is wrong, was rotated, or the
 device was revoked: `uv run debuglens-api devices list` shows the device's

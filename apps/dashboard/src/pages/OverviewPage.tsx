@@ -59,6 +59,11 @@ const capabilities: readonly Capability[] = [
     detail: 'Expired events are deleted per kind, when configured.',
   },
   {
+    name: 'PostgreSQL storage',
+    status: 'available',
+    detail: 'Optional: keeps devices and events in PostgreSQL instead of SQLite.',
+  },
+  {
     name: 'Detection rules',
     status: 'planned',
     detail: 'Locally evaluated rules that turn events into findings.',
@@ -89,7 +94,7 @@ export function OverviewPage() {
         <ApiHealthPanel className="xl:col-span-3" />
         <Panel
           title="Release capabilities"
-          description="What this release (Phase 4: operator access and retention) provides."
+          description="What this release (Phase 4b: PostgreSQL storage) provides."
           className="xl:col-span-2"
         >
           <ul className="divide-y divide-line">

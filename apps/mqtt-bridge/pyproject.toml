@@ -53,6 +53,8 @@ extend = "../../pyproject.toml"
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
 "debuglens_api".msg = "The MQTT bridge reaches the API over HTTP only (ADR-009)."
 "fastapi".msg = "The MQTT bridge reaches the API over HTTP only (ADR-009)."
+"psycopg".msg = "The MQTT bridge never touches the API's storage (ADR-009)."
+"psycopg_pool".msg = "The MQTT bridge never touches the API's storage (ADR-009)."
 "sqlite3".msg = "The MQTT bridge never touches the API's storage (ADR-009)."
 "starlette".msg = "The MQTT bridge reaches the API over HTTP only (ADR-009)."
 "uvicorn".msg = "The MQTT bridge reaches the API over HTTP only (ADR-009)."

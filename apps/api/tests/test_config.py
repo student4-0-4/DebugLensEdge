@@ -131,3 +131,101 @@ def test_validation_errors_name_the_environment_variable_without_echoing_values(
 
     assert "DEBUGLENS_API_PORT" in message
     assert "not-a-port-secret" not in message
+
+
+# -- PostgreSQL storage (ADR-011) ---------------------------------------------
+
+
+def test_sqlite_is_the_default_storage() -> None:
+    settings = Settings()
+
+    assert settings.storage_backend == "sqlite"
+    assert settings.postgresql_url is None
+    assert settings.postgresql_password is None
+
+
+def test_a_postgresql_url_selects_postgresql(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(
+        "DEBUGLENS_API_POSTGRESQL_URL", " postgresql://debuglens@db.example.com:5432/debuglens "
+    )
+    monkeypatch.setenv("DEBUGLENS_API_POSTGRESQL_PASSWORD", "password-canary")
+
+    settings = Settings()
+
+    assert settings.storage_backend == "postgresql"
+    assert settings.postgresql_url == "postgresql://debuglens@db.example.com:5432/debuglens"
+    assert settings.postgresql_password is not None
+    assert settings.postgresql_password.get_secret_value() == "password-canary"
+    assert "password-canary" not in repr(settings)
+
+
+def test_empty_postgresql_settings_keep_sqlite(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DEBUGLENS_API_POSTGRESQL_URL", "")
+    monkeypatch.setenv("DEBUGLENS_API_POSTGRESQL_PASSWORD", " ")
+
+    assert Settings().storage_backend == "sqlite"
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "postgres://debuglens@db.example.com/debuglens",
+        "postgresql:///debuglens?host=/var/run/postgresql",
+        "postgresql://debuglens@%2Fvar%2Frun%2Fpostgresql/debuglens",
+        "postgresql://debuglens@db1.example.com:5432,db2.example.com:5433/debuglens",
+        "postgresql://debuglens@[::1]:5432/debuglens?sslmode=verify-full&sslrootcert=system",
+    ],
+)
+def test_postgresql_urls_are_accepted(url: str) -> None:
+    assert Settings(postgresql_url=url).postgresql_url == url
+
+
+@pytest.mark.parametrize(
+    ("url", "reason"),
+    [
+        ("mysql://debuglens@db.example.com/debuglens", "must be a PostgreSQL URL"),
+        ("db.example.com:5432", "must be a PostgreSQL URL"),
+        (
+            "postgresql://debuglens:password-canary@db.example.com/debuglens",
+            "must not contain a password",
+        ),
+        ("postgresql://debuglens:@db.example.com/debuglens", "must not contain a password"),
+        (
+            "postgresql://debuglens@db.example.com/debuglens?password=password-canary",
+            "must not contain a password",
+        ),
+        (
+            "postgresql://debuglens@db.example.com/debuglens?sslpassword=password-canary",
+            "must not contain a password",
+        ),
+        ("postgresql:///debuglens", "must name the database server"),
+        ("postgresql://debuglens@/debuglens", "must name the database server"),
+        ("postgresql://debuglens@db.example.com/debuglens#password-canary", "fragment"),
+    ],
+)
+def test_unsuitable_postgresql_urls_are_rejected_without_echoing_them(
+    url: str, reason: str
+) -> None:
+    with pytest.raises(ValidationError) as excinfo:
+        Settings(postgresql_url=url)
+
+    message = format_validation_error(excinfo.value)
+
+    assert "DEBUGLENS_API_POSTGRESQL_URL" in message
+    assert reason in message
+    assert "password-canary" not in message
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("postgresql_password", "password-canary"), ("postgresql_allow_insecure", True)],
+)
+def test_postgresql_options_need_a_postgresql_url(field: str, value: object) -> None:
+    with pytest.raises(ValidationError) as excinfo:
+        Settings.model_validate({field: value})
+
+    message = format_validation_error(excinfo.value)
+
+    assert "only apply together with DEBUGLENS_API_POSTGRESQL_URL" in message
+    assert message.splitlines()[1].startswith("  settings: ")
+    assert "password-canary" not in message

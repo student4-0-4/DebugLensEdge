@@ -95,6 +95,56 @@ jobs:
       - name: Pytest
         run: uv run pytest
 
+  test-postgresql:
+    name: Test (PostgreSQL ${{ matrix.postgresql }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest PostgreSQL major version that the PostgreSQL project still
+        # supports, and the newest (ADR-011).
+        postgresql: ["15", "19"]
+    services:
+      postgresql:
+        image: postgres:${{ matrix.postgresql }}
+        env:
+          # A throwaway server that only this job reaches; the tests create
+          # and drop a database of their own on it.
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready --username postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      DEBUGLENS_TEST_POSTGRESQL_URL: postgresql://postgres@127.0.0.1:5432/postgres
+      # Fail instead of skipping when the server cannot be used.
+      DEBUGLENS_TEST_POSTGRESQL_REQUIRED: "1"
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.13.9"
+
+      - name: Install locked dependencies
+        run: uv sync --locked --all-packages
+
+      - name: Pytest (API, on SQLite and PostgreSQL)
+        run: uv run pytest apps/api/tests
+
   build:
     name: Build and verify packages
     runs-on: ubuntu-latest

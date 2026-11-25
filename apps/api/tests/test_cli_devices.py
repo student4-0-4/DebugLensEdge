@@ -1,16 +1,19 @@
 """``debuglens-api devices``: registering and managing the devices allowed to send events."""
 
+import socket
 import subprocess
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from postgresql_testing import PostgresqlDatabase
 
 from debuglens import Event, Source, TelemetryPayload
 from debuglens_api.cli import main
 from debuglens_api.devices import authenticate_device
 from debuglens_api.security.tokens import is_well_formed_token
+from debuglens_api.storage.postgresql import PostgresqlStore
 from debuglens_api.storage.sqlite import SqliteStore
 
 
@@ -249,3 +252,66 @@ def test_the_token_can_be_captured_from_the_module_entry_point(tmp_path: Path) -
     token = token_from(completed.stdout)
     assert token not in completed.stderr
     assert (tmp_path / "data" / "debuglens.sqlite3").is_file()
+
+
+# -- PostgreSQL (ADR-011) -----------------------------------------------------
+
+
+def test_commands_use_postgresql_when_it_is_configured(
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    postgresql: PostgresqlDatabase,
+    database: Path,
+) -> None:
+    monkeypatch.setenv("DEBUGLENS_API_POSTGRESQL_URL", postgresql.url)
+    if postgresql.password is not None:
+        monkeypatch.setenv("DEBUGLENS_API_POSTGRESQL_PASSWORD", postgresql.password)
+
+    code, out, err = devices(capsys, "add", "node-1")
+    token = token_from(out)
+    list_code, listing, list_err = devices(capsys, "list")
+
+    assert (code, list_code) == (0, 0)
+    assert f"Database: {postgresql.url}\n" in err
+    assert listing.splitlines()[1].startswith("node-1 ")
+    assert not database.exists()  # nothing went to SQLite
+    if postgresql.password is not None:
+        assert postgresql.password not in err + listing + list_err
+    store = PostgresqlStore.open(postgresql.url, password=postgresql.password)
+    try:
+        device = authenticate_device(store, token)
+        assert device is not None
+        assert device.device_id == "node-1"
+    finally:
+        store.close()
+
+
+def test_an_unreachable_postgresql_server_is_reported(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    url = f"postgresql://debuglens@127.0.0.1:{port}/debuglens"
+    monkeypatch.setenv("DEBUGLENS_API_POSTGRESQL_URL", url)
+
+    code, out, err = devices(capsys, "list")
+
+    assert code == 1
+    assert out == ""
+    assert f"Database: {url}\n" in err
+    assert "error: cannot use the PostgreSQL database" in err
+
+
+def test_a_password_in_the_postgresql_url_is_refused_without_echoing_it(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(
+        "DEBUGLENS_API_POSTGRESQL_URL", "postgresql://debuglens:password-canary@127.0.0.1/x"
+    )
+
+    code, out, err = devices(capsys, "list")
+
+    assert code == 2
+    assert "DEBUGLENS_API_POSTGRESQL_URL: Value error, must not contain a password" in err
+    assert "password-canary" not in out + err

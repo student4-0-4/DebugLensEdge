@@ -1,6 +1,7 @@
 # ADR-008: Authenticated batch ingestion with local storage
 
-- **Status:** Accepted
+- **Status:** Accepted (the storage ports gained a PostgreSQL adapter in Phase
+  4b, see [ADR-011](ADR-011-postgresql-storage.md); SQLite stays the default)
 - **Date:** 2026-11-25
 
 ## Context

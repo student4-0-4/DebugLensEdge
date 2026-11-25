@@ -70,12 +70,17 @@ only when its acceptance criteria are met and documented.
 - Dashboard sign-in with an operator token, and the first real data in the
   Devices and Events pages.
 
-## Phase 4b: PostgreSQL (Planned, next)
+## Phase 4b: PostgreSQL (Done)
 
-- PostgreSQL storage adapter behind the existing storage ports, with
-  migrations, selected by configuration; SQLite stays the default.
+- PostgreSQL storage adapter behind the existing storage ports, selected with
+  `DEBUGLENS_API_POSTGRESQL_URL`; SQLite stays the default (ADR-011).
+- Optional extra `debuglens-api[postgresql]` (psycopg 3 and psycopg-pool),
+  automatic schema migrations under an advisory lock, and a connection pool.
+- TLS with certificate verification for servers on other machines; the
+  password is kept out of the URL and never logged.
+- Storage tests on both backends, and CI against PostgreSQL 15 and 19.
 
-## Phase 5: Detection rules (Planned)
+## Phase 5: Detection rules (Planned, next)
 
 - Declarative, versioned rule format evaluated locally (rules are data, never
   executable code).

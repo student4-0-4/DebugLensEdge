@@ -109,6 +109,19 @@ are always listed here). Nothing has been released yet.
 - Dashboard: sign-in page for operator tokens (kept in the tab's session
   storage only), sign-out in the top bar, a device table, and an event list
   with filters, "Load more", and the stored JSON of each event.
+- Phase 4b: PostgreSQL storage (ADR-011). Setting `DEBUGLENS_API_POSTGRESQL_URL`
+  stores devices, operators, and events in PostgreSQL instead of SQLite, for
+  the server and the `devices` and `operators` commands; SQLite stays the
+  default. Needs the optional extra `debuglens-api[postgresql]` (psycopg 3 and
+  psycopg-pool). The password comes from `DEBUGLENS_API_POSTGRESQL_PASSWORD` or
+  a PostgreSQL password file, never from the URL; servers on other machines
+  need TLS with certificate verification unless
+  `DEBUGLENS_API_POSTGRESQL_ALLOW_INSECURE=true`. The schema is created and
+  migrated automatically, and requests use a connection pool.
+- The storage tests run against both backends. PostgreSQL tests start a
+  throwaway cluster from a local installation (`DEBUGLENS_TEST_POSTGRESQL_BIN`)
+  or use an existing server (`DEBUGLENS_TEST_POSTGRESQL_URL`); CI runs them
+  against PostgreSQL 15 and 19.
 
 ### Changed
 
@@ -122,7 +135,8 @@ are always listed here). Nothing has been released yet.
   `application/problem+json` instead of FastAPI's default `{"detail": ...}`
   body.
 - The dashboard's Overview lists ingestion, device registration, the MQTT
-  bridge, browsing devices and events, and retention as available; the
+  bridge, browsing devices and events, retention, and PostgreSQL storage as
+  available; the
   Devices and Events pages ask visitors who are not signed in to sign in.
 - The CI workflow type-checks and builds the MQTT bridge package.
 - CORS also allows the `Authorization` header for allowlisted origins (still
@@ -130,3 +144,8 @@ are always listed here). Nothing has been released yet.
   operator tokens.
 - `GET /api/v1/events` now lists stored events for operators, so other methods
   than `GET` and `POST` on that path are answered with `405`.
+- The API's "event store opened" log record names the storage backend, and the
+  `devices` and `operators` commands print the PostgreSQL URL instead of the
+  SQLite path when PostgreSQL is configured.
+- The development environment (`uv sync --all-packages`) installs the API's
+  PostgreSQL extra, and Ruff keeps psycopg out of the SDK and the MQTT bridge.

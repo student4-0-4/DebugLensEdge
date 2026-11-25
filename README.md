@@ -8,15 +8,16 @@ logs, and security-relevant events into **evidence-backed incident
 hypotheses**. It runs entirely on infrastructure you control. AI assistance is
 optional and never required.
 
-> **Project status: Phase 4, operator access and retention.**
+> **Project status: Phase 4b, PostgreSQL storage.**
 > DebugLens Edge collects events from registered devices, over HTTP or through
-> an MQTT broker, stores them locally, and shows them to signed-in operators,
-> but does **not** detect threats or analyze incidents yet. It provides a
-> stable event contract (v1.0), a Python SDK that builds, validates, redacts,
-> and delivers events, an API that authenticates devices and operators, stores
-> each event once, and deletes expired events when configured, an MQTT bridge,
-> and a dashboard that lists devices and events. See
-> [Current status](#current-status) and the [roadmap](ROADMAP.md).
+> an MQTT broker, stores them in SQLite or PostgreSQL on infrastructure you
+> control, and shows them to signed-in operators, but does **not** detect
+> threats or analyze incidents yet. It provides a stable event contract (v1.0),
+> a Python SDK that builds, validates, redacts, and delivers events, an API that
+> authenticates devices and operators, stores each event once, and deletes
+> expired events when configured, an MQTT bridge, and a dashboard that lists
+> devices and events. See [Current status](#current-status) and the
+> [roadmap](ROADMAP.md).
 
 ## The problem
 
@@ -53,7 +54,7 @@ flowchart LR
     device["MQTT device"] -- "v1 events" --> broker["MQTT broker"]
     broker --> bridge["MQTT bridge"]
     bridge -- "event batches<br/>(device tokens)" --> api
-    api --> store[("SQLite<br/>event store")]
+    api --> store[("Event store<br/>SQLite or PostgreSQL")]
     api -. "planned" .-> pipeline["Rules, correlation,<br/>incident hypotheses"]
     dashboard["Web dashboard<br/>(React)"] -- "HTTP /api/v1" --> api
 ```
@@ -61,7 +62,7 @@ flowchart LR
 | Component       | Path                   | Description                                                              |
 | --------------- | ---------------------- | ------------------------------------------------------------------------ |
 | Python SDK      | `packages/python-sdk/` | Standalone package `debuglens`: event model, validation, JSON, redaction, buffered delivery with retries. Zero runtime dependencies, typed. |
-| API service     | `apps/api/`            | FastAPI service `debuglens-api`: health and readiness, authenticated event ingestion into SQLite, a read-only query API for operators, retention, device and operator management commands, problem details, configuration, logging. |
+| API service     | `apps/api/`            | FastAPI service `debuglens-api`: health and readiness, authenticated event ingestion into SQLite or PostgreSQL, a read-only query API for operators, retention, device and operator management commands, problem details, configuration, logging. |
 | MQTT bridge     | `apps/mqtt-bridge/`    | Service `debuglens-mqtt-bridge`: forwards v1 events from an MQTT broker to the API with each device's token, at least once. |
 | Dashboard       | `apps/dashboard/`      | React + TypeScript dashboard: live API connection state, operator sign-in, devices, and stored events. |
 | Contracts       | `schemas/`, `docs/api/` | Versioned HTTP API and event contract v1.0.                              |
@@ -76,7 +77,7 @@ Read more in the [architecture overview](docs/architecture/overview.md), the
 | Area       | Technologies                                                                          |
 | ---------- | ------------------------------------------------------------------------------------- |
 | SDK        | Python 3.11+, standard library only, Hatchling                                        |
-| API        | Python 3.11+, FastAPI, Pydantic v2, pydantic-settings, uvicorn, SQLite                |
+| API        | Python 3.11+, FastAPI, Pydantic v2, pydantic-settings, uvicorn, SQLite; optionally PostgreSQL (psycopg 3) |
 | MQTT bridge | Python 3.11+, paho-mqtt, pydantic-settings                                           |
 | Dashboard  | React 19, TypeScript 6 (strict), Vite 8, React Router 8, Tailwind CSS 4, lucide-react |
 | Quality    | Ruff, MyPy (strict), Pytest; ESLint 10, Prettier, Vitest, Testing Library             |
@@ -101,7 +102,7 @@ Read more in the [architecture overview](docs/architecture/overview.md), the
 | Devices and stored events in the dashboard, after operator sign-in | Implemented |
 | Readiness probe `GET /api/v1/health/ready` (database) | Implemented            |
 | Retention per event kind (off unless configured), `debuglens-api devices delete` | Implemented |
-| PostgreSQL storage adapter                   | Planned (Phase 4b)              |
+| PostgreSQL storage instead of SQLite (`DEBUGLENS_API_POSTGRESQL_URL`, optional extra `debuglens-api[postgresql]`) | Implemented |
 | Detection rules                              | Planned                         |
 | Correlation and incident hypotheses (root-cause analysis) | Planned            |
 | Incident Capsule (evidence export)           | Planned                         |
@@ -176,7 +177,9 @@ Devices that publish to an MQTT broker reach the API through the bridge
 (`uv run debuglens-mqtt-bridge`, see the [bridge README](apps/mqtt-bridge/README.md)).
 To see stored devices and events in the dashboard, create an operator token
 with `uv run debuglens-api operators add <name>` and paste it on the dashboard's
-sign-in page.
+sign-in page. The API keeps its data in a SQLite file under `data/`; to use a
+PostgreSQL database instead, set `DEBUGLENS_API_POSTGRESQL_URL` (see the
+[API README](apps/api/README.md)).
 
 Run the quality checks (one command per line, so they work in PowerShell and
 POSIX shells alike):
@@ -191,8 +194,9 @@ uv run pytest
 pnpm check               # Prettier, ESLint, TypeScript, Vitest, production build
 ```
 
-The [development guide](docs/development.md) covers every command, the
-configuration variables (all optional, documented in
+The PostgreSQL storage tests need a PostgreSQL server and are skipped without
+one. The [development guide](docs/development.md) explains how to run them, and
+covers every command, the configuration variables (all optional, documented in
 [`.env.example`](.env.example)), and troubleshooting.
 
 ## Roadmap
@@ -205,8 +209,8 @@ configuration variables (all optional, documented in
    rate limits, SQLite storage, SDK delivery; **3b. MQTT bridge** (done).
 4. **Operator access and retention** (done): operator tokens, query API,
    readiness, retention, devices and events in the dashboard; **4b.
-   PostgreSQL** (next).
-5. **Detection rules**,
+   PostgreSQL** (done): optional PostgreSQL storage.
+5. **Detection rules** (next),
    6. **Correlation and incident hypotheses**, 7. **Incident Capsule**,
    8. **Optional AI adapters**.
 

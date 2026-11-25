@@ -19,6 +19,7 @@ FORBIDDEN_TOP_LEVEL_MODULES = frozenset(
         "httpx",
         "psycopg",
         "psycopg2",
+        "psycopg_pool",
         "pydantic",
         "pydantic_core",
         "pydantic_settings",

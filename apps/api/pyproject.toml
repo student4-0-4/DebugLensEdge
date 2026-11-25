@@ -33,6 +33,14 @@ dependencies = [
   "uvicorn>=0.54.0",
 ]
 
+[project.optional-dependencies]
+# PostgreSQL storage (ADR-011): psycopg 3 with a bundled libpq, and its
+# connection pool. Installations that keep the default SQLite store need neither.
+postgresql = [
+  "psycopg[binary]>=3.3.9",
+  "psycopg-pool>=3.3.3",
+]
+
 [project.scripts]
 debuglens-api = "debuglens_api.cli:main"
 

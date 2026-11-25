@@ -34,11 +34,12 @@ from debuglens_api.operators import (
 from debuglens_api.storage.base import (
     DeviceExistsError,
     OperatorExistsError,
+    Store,
     StoreError,
     UnknownDeviceError,
     UnknownOperatorError,
 )
-from debuglens_api.storage.sqlite import SqliteStore
+from debuglens_api.storage.factory import describe_store, open_store
 
 APP_FACTORY: Final = "debuglens_api.app:create_app"
 """Import string of the application factory served by uvicorn."""
@@ -101,10 +102,10 @@ def _add_device_commands(commands: "argparse._SubParsersAction[argparse.Argument
         "devices",
         help="manage the devices allowed to send events",
         description=(
-            "Manage the devices allowed to send events, in the database under "
-            "DEBUGLENS_API_DATA_DIR. Changes apply immediately, also to a running "
-            "server. Tokens are printed to standard output, everything else to "
-            "standard error."
+            "Manage the devices allowed to send events, in the database the server "
+            "uses (SQLite under DEBUGLENS_API_DATA_DIR, or DEBUGLENS_API_POSTGRESQL_URL). "
+            "Changes apply immediately, also to a running server. Tokens are printed "
+            "to standard output, everything else to standard error."
         ),
     )
     actions = devices.add_subparsers(dest="action", required=True, metavar="ACTION")
@@ -239,10 +240,9 @@ def _serve(parser: argparse.ArgumentParser, args: argparse.Namespace, settings: 
 
 
 def _run_store_command(args: argparse.Namespace, settings: Settings) -> int:
-    path = settings.database_path.resolve()
-    sys.stderr.write(f"Database: {path}\n")
+    sys.stderr.write(f"Database: {describe_store(settings)}\n")
     try:
-        store = SqliteStore.open(path)
+        store = open_store(settings)
     except StoreError as error:
         sys.stderr.write(f"error: {error}\n")
         return 1
@@ -257,7 +257,7 @@ def _run_store_command(args: argparse.Namespace, settings: Settings) -> int:
         store.close()
 
 
-def _device_command(store: SqliteStore, args: argparse.Namespace) -> int:
+def _device_command(store: Store, args: argparse.Namespace) -> int:
     if args.action == "list":
         _list_devices(store)
         return 0
@@ -295,7 +295,7 @@ def _device_command(store: SqliteStore, args: argparse.Namespace) -> int:
     return 0
 
 
-def _delete_device(store: SqliteStore, device_id: str, *, confirmed: bool) -> int:
+def _delete_device(store: Store, device_id: str, *, confirmed: bool) -> int:
     if not confirmed:
         summaries = {summary.device.device_id: summary for summary in store.device_summaries()}
         summary = summaries.get(device_id)
@@ -312,7 +312,7 @@ def _delete_device(store: SqliteStore, device_id: str, *, confirmed: bool) -> in
     return 0
 
 
-def _operator_command(store: SqliteStore, args: argparse.Namespace) -> int:
+def _operator_command(store: Store, args: argparse.Namespace) -> int:
     if args.action == "list":
         _list_operators(store)
         return 0
@@ -362,7 +362,7 @@ def _print_table(rows: Sequence[tuple[str, ...]]) -> None:
         sys.stdout.write(line.rstrip() + "\n")
 
 
-def _list_devices(store: SqliteStore) -> None:
+def _list_devices(store: Store) -> None:
     summaries = store.device_summaries()
     if not summaries:
         sys.stderr.write(
@@ -384,7 +384,7 @@ def _list_devices(store: SqliteStore) -> None:
     _print_table(rows)
 
 
-def _list_operators(store: SqliteStore) -> None:
+def _list_operators(store: Store) -> None:
     operators = store.list_operators()
     if not operators:
         sys.stderr.write(

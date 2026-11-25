@@ -10,7 +10,7 @@ This document is the entry point to the architecture documentation. It
 describes the target architecture and states precisely which parts exist
 today.
 
-> **Current phase: Phase 4, operator access and retention (complete).** Only
+> **Current phase: Phase 4b, PostgreSQL storage (complete).** Only
 > the components marked _Implemented_ below exist. Everything else is a
 > documented plan and may change. See the [roadmap](../../ROADMAP.md).
 
@@ -20,11 +20,10 @@ today.
 | ----------------------------- | ---------------------- | -------------------------------------------------------------------------- |
 | Python SDK (`debuglens`)      | `packages/python-sdk/` | Implemented: event model, validation, JSON parsing and serialization, redaction, batching, HTTP delivery with buffering and retries. |
 | API service (`debuglens-api`) | `apps/api/`            | Implemented: liveness and readiness, event validation, authenticated batch ingestion with per-device rate limits, read-only query API for operators, retention, device and operator management commands, problem details, configuration, logging, CORS. |
-| Event storage                 | `apps/api/` (`storage/`) | Implemented: SQLite database on the API host behind storage ports, schema version 2 (ADR-008, ADR-010). |
+| Event storage                 | `apps/api/` (`storage/`) | Implemented behind storage ports: a SQLite database on the API host by default (schema version 2, ADR-008, ADR-010), or a PostgreSQL database with the optional `postgresql` extra (ADR-011). |
 | Web dashboard                 | `apps/dashboard/`      | Implemented: shell, navigation, live API connection state, operator sign-in, devices and stored events, empty states. |
 | Event contract v1.0           | `schemas/`             | Implemented: stable JSON Schema, kept in sync with the SDK by contract tests. |
 | MQTT bridge (`debuglens-mqtt-bridge`) | `apps/mqtt-bridge/` | Implemented: forwards v1 events from an MQTT broker to the API with per-device tokens, at least once (ADR-009). |
-| PostgreSQL storage adapter    | -                      | Planned (Phase 4b).                                                        |
 | Detection rules               | -                      | Planned.                                                                   |
 | Correlation and hypotheses    | -                      | Planned.                                                                   |
 | Optional AI adapters          | -                      | Planned; never required (ADR-005).                                         |
@@ -72,7 +71,7 @@ flowchart LR
         bridge["MQTT bridge<br/>(debuglens-mqtt-bridge)"]
         api["API service<br/>(FastAPI, debuglens-api)"]
         ingest["Ingestion<br/>(device tokens, rate limits)"]
-        store[("Event store<br/>SQLite; PostgreSQL planned")]
+        store[("Event store<br/>SQLite or PostgreSQL")]
         rules["Rule engine<br/>(planned)"]
         correlate["Correlation and<br/>hypotheses (planned)"]
         ai["AI adapter<br/>(optional, planned)"]

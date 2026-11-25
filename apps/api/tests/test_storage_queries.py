@@ -1,7 +1,8 @@
-"""SQLite storage, schema version 2: operators, summaries, queries, and deletion."""
+"""Storage of operators, summaries, queries, deletion, and retention, on every backend."""
 
 import dataclasses
 import sqlite3
+import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -12,15 +13,23 @@ from debuglens import Event, EventKind, LogPayload, Severity, Source, TelemetryP
 from debuglens_api.storage.base import (
     EventQuery,
     OperatorExistsError,
+    Store,
     StoreError,
     UnknownDeviceError,
     UnknownOperatorError,
+    microseconds_since_epoch,
 )
 from debuglens_api.storage.sqlite import SCHEMA_VERSION, SqliteStore
 
 NOW = datetime(2026, 11, 25, 12, 0, tzinfo=UTC)
 HASH_A = "a" * 64
 HASH_B = "b" * 64
+
+
+@pytest.fixture
+def store(backend_store: Store) -> Store:
+    """The behavior tests in this module run against every storage backend."""
+    return backend_store
 
 
 def telemetry(device_id: str = "node-1", minutes_ago: int = 0) -> Event:
@@ -50,7 +59,7 @@ def query(database: Path, sql: str) -> list[tuple[object, ...]]:
         connection.close()
 
 
-# -- migration and health ---------------------------------------------------
+# -- SQLite migration -------------------------------------------------------
 
 
 def test_a_version_1_database_is_migrated_and_keeps_its_data(database: Path) -> None:
@@ -80,8 +89,10 @@ def test_a_version_1_database_is_migrated_and_keeps_its_data(database: Path) -> 
     assert {"operators", "events_by_time", "events_by_kind_and_receipt"} <= indexes
 
 
-def test_a_closed_store_fails_its_check(database: Path) -> None:
-    store = SqliteStore.open(database)
+# -- health -----------------------------------------------------------------
+
+
+def test_a_closed_store_fails_its_check(store: Store) -> None:
     store.check()
     store.close()
 
@@ -92,7 +103,7 @@ def test_a_closed_store_fails_its_check(database: Path) -> None:
 # -- operators --------------------------------------------------------------
 
 
-def test_operators_are_registered_found_and_listed(store: SqliteStore) -> None:
+def test_operators_are_registered_found_and_listed(store: Store) -> None:
     store.add_operator("bob", HASH_B, NOW)
     store.add_operator("alice", HASH_A, NOW + timedelta(seconds=1))
 
@@ -100,18 +111,19 @@ def test_operators_are_registered_found_and_listed(store: SqliteStore) -> None:
 
     assert found is not None
     assert found.name == "alice"
+    assert found.created_at == NOW + timedelta(seconds=1)
     assert [operator.name for operator in store.list_operators()] == ["alice", "bob"]
     assert store.find_active_operator("c" * 64) is None
 
 
-def test_an_operator_name_can_be_registered_only_once(store: SqliteStore) -> None:
+def test_an_operator_name_can_be_registered_only_once(store: Store) -> None:
     store.add_operator("alice", HASH_A, NOW)
 
     with pytest.raises(OperatorExistsError):
         store.add_operator("alice", HASH_B, NOW)
 
 
-def test_operator_tokens_can_be_replaced_and_revoked(store: SqliteStore) -> None:
+def test_operator_tokens_can_be_replaced_and_revoked(store: Store) -> None:
     store.add_operator("alice", HASH_A, NOW)
 
     store.replace_operator_token("alice", HASH_B, NOW + timedelta(hours=1))
@@ -119,20 +131,22 @@ def test_operator_tokens_can_be_replaced_and_revoked(store: SqliteStore) -> None
     assert store.find_active_operator(HASH_B) is not None
 
     store.revoke_operator("alice", NOW + timedelta(hours=2))
+    store.revoke_operator("alice", NOW + timedelta(hours=3))
     assert store.find_active_operator(HASH_B) is None
     [alice] = store.list_operators()
     assert not alice.active
     assert alice.token_rotated_at == NOW + timedelta(hours=1)
+    assert alice.revoked_at == NOW + timedelta(hours=2)
 
 
-def test_unknown_operators_are_reported(store: SqliteStore) -> None:
+def test_unknown_operators_are_reported(store: Store) -> None:
     with pytest.raises(UnknownOperatorError):
         store.replace_operator_token("nobody", HASH_A, NOW)
     with pytest.raises(UnknownOperatorError):
         store.revoke_operator("nobody", NOW)
 
 
-def test_device_and_operator_token_hashes_are_separate(store: SqliteStore) -> None:
+def test_device_and_operator_token_hashes_are_separate(store: Store) -> None:
     store.add_device("node-1", HASH_A, NOW)
     store.add_operator("alice", HASH_B, NOW)
 
@@ -143,7 +157,7 @@ def test_device_and_operator_token_hashes_are_separate(store: SqliteStore) -> No
 # -- device summaries and deletion ------------------------------------------
 
 
-def test_summaries_count_events_and_find_the_latest_receipt(store: SqliteStore) -> None:
+def test_summaries_count_events_and_find_the_latest_receipt(store: Store) -> None:
     store.add_device("node-1", HASH_A, NOW)
     store.add_device("node-2", HASH_B, NOW)
     store.store_events("node-1", [telemetry()], NOW)
@@ -160,7 +174,7 @@ def test_summaries_count_events_and_find_the_latest_receipt(store: SqliteStore) 
     )
 
 
-def test_deleting_a_device_deletes_its_events_only(store: SqliteStore) -> None:
+def test_deleting_a_device_deletes_its_events_only(store: Store) -> None:
     store.add_device("node-1", HASH_A, NOW)
     store.add_device("node-2", HASH_B, NOW)
     store.store_events("node-1", [telemetry("node-1"), telemetry("node-1", 1)], NOW)
@@ -173,12 +187,12 @@ def test_deleting_a_device_deletes_its_events_only(store: SqliteStore) -> None:
     assert store.find_active_device(HASH_A) is None
 
 
-def test_deleting_an_unknown_device_fails(store: SqliteStore) -> None:
+def test_deleting_an_unknown_device_fails(store: Store) -> None:
     with pytest.raises(UnknownDeviceError):
         store.delete_device("node-9")
 
 
-def test_a_deleted_device_id_can_be_registered_again(store: SqliteStore) -> None:
+def test_a_deleted_device_id_can_be_registered_again(store: Store) -> None:
     store.add_device("node-1", HASH_A, NOW)
     store.delete_device("node-1")
 
@@ -190,7 +204,11 @@ def test_a_deleted_device_id_can_be_registered_again(store: SqliteStore) -> None
 # -- queries ----------------------------------------------------------------
 
 
-def test_a_page_reports_whether_more_events_follow(store: SqliteStore) -> None:
+def ids(store: Store, query: EventQuery) -> list[str]:
+    return [stored.position.event_id for stored in store.query_events(query).events]
+
+
+def test_a_page_reports_whether_more_events_follow(store: Store) -> None:
     store.add_device("node-1", HASH_A, NOW)
     store.store_events("node-1", [telemetry(minutes_ago=minutes) for minutes in range(3)], NOW)
 
@@ -201,7 +219,46 @@ def test_a_page_reports_whether_more_events_follow(store: SqliteStore) -> None:
     assert (len(rest.events), rest.has_more) == (1, False)
 
 
-def test_queries_filter_by_a_set_of_severities(store: SqliteStore) -> None:
+def test_pages_continue_through_events_of_the_same_time_by_event_id(store: Store) -> None:
+    store.add_device("node-1", HASH_A, NOW)
+    events = [telemetry() for _ in range(5)]  # all occurred at NOW
+    store.store_events("node-1", events, NOW)
+
+    seen: list[str] = []
+    page = store.query_events(EventQuery(limit=2))
+    seen.extend(stored.position.event_id for stored in page.events)
+    while page.has_more:
+        page = store.query_events(EventQuery(limit=2, after=page.events[-1].position))
+        seen.extend(stored.position.event_id for stored in page.events)
+
+    assert seen == sorted((str(event.event_id) for event in events), reverse=True)
+
+
+def test_queries_filter_by_device_kind_and_time(store: Store) -> None:
+    store.add_device("node-1", HASH_A, NOW)
+    store.add_device("node-2", HASH_B, NOW)
+    older = telemetry("node-1", minutes_ago=10)
+    newer = telemetry("node-2", minutes_ago=5)
+    latest = log_entry("node-1")
+    store.store_events("node-1", [older, latest], NOW)
+    store.store_events("node-2", [newer], NOW)
+    older_id, newer_id, latest_id = (str(e.event_id) for e in (older, newer, latest))
+
+    assert ids(store, EventQuery(limit=10)) == [latest_id, newer_id, older_id]
+    assert ids(store, EventQuery(limit=10, device_id="node-1")) == [latest_id, older_id]
+    assert ids(store, EventQuery(limit=10, device_id="node-3")) == []
+    assert ids(store, EventQuery(limit=10, kind=EventKind.LOG)) == [latest_id]
+    window = EventQuery(
+        limit=10,
+        since_us=microseconds_since_epoch(NOW - timedelta(minutes=5)),
+        until_us=microseconds_since_epoch(NOW),
+    )
+    assert ids(store, window) == [newer_id]  # since is inclusive, until exclusive
+    [first] = store.query_events(EventQuery(limit=1, device_id="node-1")).events
+    assert ids(store, EventQuery(limit=10, device_id="node-1", after=first.position)) == [older_id]
+
+
+def test_queries_filter_by_a_set_of_severities(store: Store) -> None:
     store.add_device("node-1", HASH_A, NOW)
     events = [log_entry(severity=severity) for severity in Severity]
     store.store_events("node-1", events, NOW)
@@ -217,7 +274,7 @@ def test_queries_filter_by_a_set_of_severities(store: SqliteStore) -> None:
 # -- retention --------------------------------------------------------------
 
 
-def test_expired_events_of_one_kind_are_deleted_by_receipt_time(store: SqliteStore) -> None:
+def test_expired_events_of_one_kind_are_deleted_by_receipt_time(store: Store) -> None:
     store.add_device("node-1", HASH_A, NOW)
     old, new = telemetry(minutes_ago=1), telemetry(minutes_ago=2)
     store.store_events("node-1", [old, log_entry()], NOW - timedelta(days=10))
@@ -226,19 +283,16 @@ def test_expired_events_of_one_kind_are_deleted_by_receipt_time(store: SqliteSto
     deleted = store.delete_events_received_before(EventKind.TELEMETRY, NOW - timedelta(days=1))
 
     assert deleted == 1
-    remaining = {
-        Event.from_json(s.document).event_id
-        for s in store.query_events(EventQuery(limit=10)).events
-    }
-    assert old.event_id not in remaining
-    assert new.event_id in remaining
+    remaining = set(ids(store, EventQuery(limit=10)))
+    assert str(old.event_id) not in remaining
+    assert str(new.event_id) in remaining
     assert store.count_events() == 2  # the old log event is kept: other kind
 
 
 def test_expired_events_are_deleted_in_small_transactions(
-    store: SqliteStore, monkeypatch: pytest.MonkeyPatch
+    store: Store, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(sqlite_module, "_DELETE_CHUNK", 2)
+    monkeypatch.setattr(sys.modules[type(store).__module__], "_DELETE_CHUNK", 2)
     store.add_device("node-1", HASH_A, NOW)
     store.store_events(
         "node-1", [telemetry(minutes_ago=minutes) for minutes in range(5)], NOW - timedelta(days=9)
@@ -248,7 +302,7 @@ def test_expired_events_are_deleted_in_small_transactions(
     assert store.count_events() == 0
 
 
-def test_events_received_exactly_at_the_cutoff_are_kept(store: SqliteStore) -> None:
+def test_events_received_exactly_at_the_cutoff_are_kept(store: Store) -> None:
     store.add_device("node-1", HASH_A, NOW)
     event = dataclasses.replace(telemetry(), name="sensor.humidity")
     store.store_events("node-1", [event], NOW)

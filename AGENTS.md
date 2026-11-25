@@ -12,7 +12,7 @@ intelligence platform. The repository is a monorepo:
 | Path                   | What                                                    | Language / tools                         |
 | ---------------------- | ------------------------------------------------------- | ---------------------------------------- |
 | `packages/python-sdk/` | Standalone SDK `debuglens`: reference implementation of the event contract | Python 3.11+, stdlib only, Hatchling     |
-| `apps/api/`            | API service `debuglens-api`, import `debuglens_api`     | FastAPI, Pydantic v2, pydantic-settings, SQLite (`sqlite3`) |
+| `apps/api/`            | API service `debuglens-api`, import `debuglens_api`     | FastAPI, Pydantic v2, pydantic-settings, SQLite (`sqlite3`) or PostgreSQL (psycopg 3, optional extra) |
 | `apps/mqtt-bridge/`    | MQTT bridge `debuglens-mqtt-bridge`, import `debuglens_mqtt_bridge` | paho-mqtt, pydantic-settings |
 | `apps/dashboard/`      | Web dashboard `@debuglens/dashboard`                    | React 19, TypeScript 6, Vite 8, Tailwind 4 |
 | `schemas/`             | Versioned JSON Schema contracts (event v1.0 is stable)  | JSON Schema 2020-12                      |
@@ -27,9 +27,9 @@ structural changes.
 ## Ground rules
 
 1. **Stay within the current phase.** Implement only what the task asks for.
-   Do not start future-phase features (PostgreSQL, operator roles, audit log,
-   deletion over HTTP, payload mappings in the MQTT bridge, detection rules,
-   correlation, Incident Capsule, AI) unless asked.
+   Do not start future-phase features (operator roles, audit log, deletion
+   over HTTP, copying SQLite data into PostgreSQL, payload mappings in the MQTT
+   bridge, detection rules, correlation, Incident Capsule, AI) unless asked.
 2. **No fake functionality.** No placeholder APIs that pretend to work, no
    decorative controls that do nothing, and no fabricated data in the
    dashboard (device counts, incidents, scores, traffic). Missing capabilities
@@ -66,8 +66,13 @@ structural changes.
 - The batch format of `POST /api/v1/events` lives in the SDK (`_batch.py`);
   the API decodes batches with `debuglens.decode_batch`, never its own copy.
 - API code reaches storage only through the ports in
-  `debuglens_api.storage.base`. Schema changes are new entries appended to
-  `_MIGRATIONS` in `storage/sqlite.py`; never edit a released migration.
+  `debuglens_api.storage.base`, opened by `storage/factory.py`. There are two
+  adapters, SQLite (default) and PostgreSQL (ADR-011), and they must behave
+  the same: storage behavior tests use the `backend_store` fixture, which runs
+  them on both. Schema changes are new entries appended to `_MIGRATIONS` in
+  `storage/sqlite.py` and `storage/postgresql.py`; never edit a released
+  migration. psycopg is an optional dependency: import it only in
+  `storage/postgresql.py`.
 - Architectural changes need a new ADR in `docs/architecture/decisions/`.
 
 ## Security rules
@@ -85,6 +90,9 @@ Follow [docs/security/baseline.md](docs/security/baseline.md). In particular:
   (never cookies or local storage) and renders event content as text, never
   as HTML.
 - Values reach SQL only as bound parameters; never format them into SQL text.
+- The PostgreSQL password never goes into the URL or into logs, and
+  connections to a PostgreSQL server on another machine verify its TLS
+  certificate unless an operator explicitly allows otherwise.
 - No network scanning, device probing, remote device commands, or automatic
   remediation.
 - Never execute, `eval`, or unsafely deserialize imported content.
@@ -125,7 +133,7 @@ uv run mypy                                   # scripts/, tests/, examples/
 uv run --directory packages/python-sdk mypy
 uv run --directory apps/api mypy
 uv run --directory apps/mqtt-bridge mypy
-uv run pytest
+uv run pytest                                 # PostgreSQL tests need DEBUGLENS_TEST_POSTGRESQL_BIN or _URL
 
 # Packages
 uv build --package debuglens --out-dir dist/sdk
@@ -158,6 +166,11 @@ pnpm check                      # all frontend checks in order
   `DEBUGLENS_*` variables and run in a temporary directory). Test files need
   full type annotations. Bridge tests use the minimal MQTT broker in
   `apps/mqtt-bridge/tests/mqtt_testing.py`; no external broker is needed.
+  PostgreSQL tests use `apps/api/tests/postgresql_testing.py`: a throwaway
+  cluster from `DEBUGLENS_TEST_POSTGRESQL_BIN`, or a server from
+  `DEBUGLENS_TEST_POSTGRESQL_URL`; without either they are skipped
+  ([development guide](docs/development.md#postgresql-tests)). Report skipped
+  PostgreSQL tests as not run.
 
 **TypeScript and React**
 

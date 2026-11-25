@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
+from postgresql_testing import PostgresqlDatabase
 
 from debuglens import (
     DeliveryError,
@@ -258,3 +259,38 @@ def test_operators_read_stored_events_over_http() -> None:
     assert (ready_status, ready) == (200, {"status": "ready", "checks": {"database": "ok"}})
     assert operator_token not in server.output
     assert device_token not in server.output
+
+
+def test_a_server_on_postgresql_stores_and_serves_events(
+    postgresql: PostgresqlDatabase, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # The CLI and the server both inherit these, as they would from a .env file.
+    monkeypatch.setenv("DEBUGLENS_API_POSTGRESQL_URL", postgresql.url)
+    if postgresql.password is not None:
+        monkeypatch.setenv("DEBUGLENS_API_POSTGRESQL_PASSWORD", postgresql.password)
+    device_token = _register("e2e-node")
+    operator_token = _register("alice", "operators")
+    readings = [_reading("e2e-node", value) for value in (20.5, 21.0, 21.5)]
+
+    with _server() as server:
+        transport = HttpTransport(server.url, device_token)
+        first = transport.send(readings)
+        retried = transport.send(readings)
+        events_status, events = _get_json(server.port, "/api/v1/events?limit=10", operator_token)
+        ready_status, ready = _get_json(server.port, "/api/v1/health/ready", None)
+
+    assert [result.status for result in first] == [DeliveryStatus.STORED] * 3
+    assert [result.status for result in retried] == [DeliveryStatus.DUPLICATE] * 3
+    assert events_status == 200
+    page = events["events"]
+    assert isinstance(page, list)
+    assert sorted(item["event"]["event_id"] for item in page) == sorted(
+        str(event.event_id) for event in readings
+    )
+    assert (ready_status, ready) == (200, {"status": "ready", "checks": {"database": "ok"}})
+    assert not (tmp_path / "data").exists()  # nothing went to SQLite
+    [opened] = [r for r in server.records() if r["message"] == "event store opened"]
+    assert (opened["backend"], opened["database"]) == ("postgresql", postgresql.url)
+    for secret in (device_token, operator_token, postgresql.password):
+        if secret is not None:
+            assert secret not in server.output

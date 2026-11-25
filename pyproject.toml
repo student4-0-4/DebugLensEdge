@@ -16,8 +16,14 @@ required-version = ">=0.13.0"
 [tool.uv.workspace]
 members = ["packages/python-sdk", "apps/api", "apps/mqtt-bridge"]
 
+[tool.uv.sources]
+debuglens-api = { workspace = true }
+
 [dependency-groups]
 dev = [
+  # The API's optional PostgreSQL support, so that its adapter is type-checked
+  # and tested (the PostgreSQL tests need a server, see docs/development.md).
+  "debuglens-api[postgresql]",
   # Starlette's TestClient (used by the API tests) is built on httpx2.
   "httpx2>=2.16.2",
   "jsonschema>=4.26.0",
@@ -121,8 +127,9 @@ files = ["scripts", "tests", "examples"]
 [tool.pytest.ini_options]
 minversion = "9.0"
 testpaths = ["packages/python-sdk/tests", "apps/api/tests", "apps/mqtt-bridge/tests", "tests"]
-# Shared test helpers of the MQTT bridge (a minimal broker), importable as `mqtt_testing`.
-pythonpath = ["apps/mqtt-bridge/tests"]
+# Shared test helpers, importable as `mqtt_testing` (a minimal MQTT broker for the
+# bridge) and `postgresql_testing` (a PostgreSQL server for the API).
+pythonpath = ["apps/mqtt-bridge/tests", "apps/api/tests"]
 addopts = ["-ra", "--import-mode=importlib", "--strict-config", "--strict-markers"]
 xfail_strict = true
 filterwarnings = ["error"]

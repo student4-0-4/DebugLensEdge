@@ -43,7 +43,7 @@ sequenceDiagram
     participant D as Device (SDK EventSender)
     participant A as API (debuglens-api)
     participant S as SDK (debuglens, in-process)
-    participant DB as SQLite database
+    participant DB as Database (SQLite or PostgreSQL)
 
     O->>DB: debuglens-api devices add device-id<br/>(stores the SHA-256 hash of a new token)
     O-->>D: token, handed over out of band
@@ -176,7 +176,7 @@ flowchart LR
 
     subgraph installation ["DebugLens Edge installation"]
         ingest["Ingestion endpoint<br/>auth, schema and size checks,<br/>dedupe by event_id"]
-        store[("Event store<br/>(SQLite today)")]
+        store[("Event store<br/>(SQLite or PostgreSQL)")]
         rules["Rule engine<br/>(deterministic)"]
         findings[("Findings")]
         correlation["Correlation<br/>(time, device, trace)"]
@@ -214,8 +214,9 @@ flowchart LR
    reason, never partially stored.
 5. **Store.** Accepted events are stored with their original timestamps
    (`occurred_at`), the time of observation (`observed_at`) to expose clock
-   skew, and the time they were received. Today the store is a SQLite database
-   on the API host; PostgreSQL is planned (Phase 4).
+   skew, and the time they were received. The store is a SQLite database on
+   the API host by default, or a PostgreSQL database
+   ([ADR-011](decisions/ADR-011-postgresql-storage.md)).
 6. **Detect.** Deterministic, locally evaluated rules turn events into
    findings. Rules are data (declarative files), never executable code from
    imported content.

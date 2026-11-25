@@ -1,6 +1,6 @@
 # Security baseline
 
-This document lists the security controls in place as of Phase 4, how each is
+This document lists the security controls in place as of Phase 4b, how each is
 enforced, and what is deliberately not implemented yet. It is a living document:
 every phase updates it. To report a vulnerability, follow
 [SECURITY.md](../../SECURITY.md).
@@ -84,11 +84,24 @@ DebugLens Edge is a **defensive** tool. These commitments hold in every phase:
 
 **Storage**
 
-- One SQLite database in `DEBUGLENS_API_DATA_DIR` (default `data/`,
-  git-ignored). On POSIX systems a new directory is created with mode `0700`
-  and a new database file with `0600`.
-- Acknowledged batches are durable (`synchronous=FULL`) and written in one
-  transaction: a failure stores none of the batch's events.
+- By default, one SQLite database in `DEBUGLENS_API_DATA_DIR` (default
+  `data/`, git-ignored). On POSIX systems a new directory is created with mode
+  `0700` and a new database file with `0600`. Acknowledged batches are durable
+  (`synchronous=FULL`).
+- Alternatively, a PostgreSQL database set with `DEBUGLENS_API_POSTGRESQL_URL`
+  ([ADR-011](../architecture/decisions/ADR-011-postgresql-storage.md)):
+  - the URL must not contain a password; the password comes from
+    `DEBUGLENS_API_POSTGRESQL_PASSWORD` or a PostgreSQL password file, and is
+    never logged or echoed in configuration errors (tested);
+  - the URL must name the server's host, so `PGHOST` cannot redirect the
+    connection;
+  - a server on another machine is reached over TLS that verifies its
+    certificate and host name (`sslmode=verify-full` unless the URL asks for
+    `verify-ca`); weaker modes are refused unless
+    `DEBUGLENS_API_POSTGRESQL_ALLOW_INSECURE=true` (tested);
+  - use a dedicated database and role.
+- Every batch is written in one transaction: a failure stores none of the
+  batch's events.
 - The schema version is checked on startup; a database written by a newer
   version is refused rather than modified.
 
@@ -115,7 +128,7 @@ DebugLens Edge is a **defensive** tool. These commitments hold in every phase:
 - Reaches the API only through `POST /api/v1/events` with the SDK's
   `HttpTransport`, so every event passes the API's authentication, validation,
   device binding, rate limits, and deduplication. Ruff rules keep the API
-  package and `sqlite3` out of the bridge.
+  package, `sqlite3`, and psycopg out of the bridge.
 - Sends each event with the token of the device named in the topic, and only if
   the event's `source.device_id` matches it.
 - Uses TLS with certificate and host name verification for every broker that is
@@ -158,7 +171,9 @@ DebugLens Edge is a **defensive** tool. These commitments hold in every phase:
 - GitHub Actions are pinned to full commit SHAs. Workflows run with read-only
   `contents` permission and do not persist checkout credentials.
 - The SDK has zero runtime dependencies (ADR-002), minimizing what applications
-  inherit. Storage uses the standard library's `sqlite3`.
+  inherit. SQLite storage uses the standard library's `sqlite3`; PostgreSQL
+  support (psycopg 3 with its bundled libpq, and psycopg-pool) is an optional
+  extra that SQLite installations do not install.
 
 ## Not implemented yet (known gaps)
 
@@ -168,8 +183,9 @@ DebugLens Edge is a **defensive** tool. These commitments hold in every phase:
 | Content Security Policy for the dashboard | A script injected into the dashboard could read the operator token from session storage. The dashboard loads no third-party code; set a strict CSP at the reverse proxy that serves it. |
 | TLS                                  | The API speaks plain HTTP. Device tokens are bearer credentials: before devices connect over a network, put a TLS-terminating reverse proxy in front of the API. The SDK refuses plain HTTP to remote hosts by default. |
 | Rate limiting of unauthenticated requests and operator queries | Limits apply per authenticated device and per server process. Requests with missing or invalid tokens are not counted; each is answered after at most one indexed lookup, without reading its body. Operator queries are not rate limited. |
-| Retention of backups                 | Retention (off unless configured) deletes expired events from the database, not from copies of it. Treat the database file and its backups as sensitive: they hold everything devices sent. |
-| Encryption at rest                   | The database is not encrypted. Use full-disk encryption where devices' data is sensitive. |
+| Retention of backups                 | Retention (off unless configured) deletes expired events from the database, not from copies of it. Treat the database and its backups as sensitive: they hold everything devices sent. |
+| Encryption at rest                   | DebugLens does not encrypt the database. Use full-disk encryption, or the PostgreSQL server's storage encryption, where devices' data is sensitive. |
+| PostgreSQL role separation           | The API uses one PostgreSQL role for migrations and requests, so the role must be allowed to create tables in its schema. Give it a dedicated database and nothing else. |
 | Security headers (CSP, HSTS) for the served dashboard | Configure them at the reverse proxy for now; documented when the API serves the dashboard. |
 | Audit logging                        | Registration, rotation, and revocation times are kept per device and operator in the database, and operator queries are logged with the operator's name; a dedicated audit log of administration and deletions is planned together with operator roles. |
 | Broker access control                | The MQTT bridge trusts the topic to identify the device. Configure the broker so that each device can publish only to its own `debuglens/v1/<device-id>/events` topic (for example a Mosquitto `pattern write debuglens/v1/%u/events` ACL); otherwise a device could send events in another device's name. |

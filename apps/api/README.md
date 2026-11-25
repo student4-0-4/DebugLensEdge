@@ -3,13 +3,12 @@
 The HTTP API service of [DebugLens Edge](../../README.md), built with FastAPI
 and Pydantic v2.
 
-> **Status: Phase 4.** The service ingests event batches from registered
-> devices, stores them in a local SQLite database (validated with the
-> [Python SDK](../../packages/python-sdk/README.md)'s event model), lets
-> signed-in operators read devices and events, and deletes expired events when
-> retention is configured. A PostgreSQL adapter and incident and rule
-> endpoints are planned (see the [roadmap](../../ROADMAP.md)) and intentionally
-> do not exist yet.
+> **Status: Phase 4b.** The service ingests event batches from registered
+> devices, stores them in a local SQLite database or in PostgreSQL (validated
+> with the [Python SDK](../../packages/python-sdk/README.md)'s event model),
+> lets signed-in operators read devices and events, and deletes expired events
+> when retention is configured. Incident and rule endpoints are planned (see
+> the [roadmap](../../ROADMAP.md)) and intentionally do not exist yet.
 
 ## Endpoints
 
@@ -28,8 +27,9 @@ and Pydantic v2.
 Errors are RFC 9457 problem details (`application/problem+json`) that never
 echo request input. The contracts are documented in
 [docs/api/contracts.md](../../docs/api/contracts.md), the design in
-[ADR-008](../../docs/architecture/decisions/ADR-008-authenticated-ingestion.md)
-and [ADR-010](../../docs/architecture/decisions/ADR-010-operator-access-and-retention.md).
+[ADR-008](../../docs/architecture/decisions/ADR-008-authenticated-ingestion.md),
+[ADR-010](../../docs/architecture/decisions/ADR-010-operator-access-and-retention.md),
+and [ADR-011](../../docs/architecture/decisions/ADR-011-postgresql-storage.md).
 
 ## Running
 
@@ -47,6 +47,45 @@ uv run debuglens-api --reload   # restart on source changes (development only)
 The server opens (and creates, on first start) the database
 `debuglens.sqlite3` in `DEBUGLENS_API_DATA_DIR` (default `data/` in the working
 directory, git-ignored) and refuses to start if it cannot use it.
+
+## Using PostgreSQL
+
+SQLite is the default. To keep devices, operators, and events in PostgreSQL
+instead, install the optional dependencies and point the API at a dedicated,
+empty database:
+
+```bash
+pip install "debuglens-api[postgresql]"    # psycopg 3 (with libpq) and psycopg-pool
+```
+
+Then set, in the environment or in `.env`:
+
+```ini
+DEBUGLENS_API_POSTGRESQL_URL=postgresql://debuglens@db.example.com:5432/debuglens
+# Or leave it unset and use a PostgreSQL password file (PGPASSFILE).
+DEBUGLENS_API_POSTGRESQL_PASSWORD=<password>
+```
+
+The server and the `devices` and `operators` commands then use PostgreSQL; the
+development environment (`uv sync --all-packages`) already includes the
+dependencies. The API creates and migrates its tables itself, so its role must
+be allowed to create tables in the database's schema. A new PostgreSQL database
+starts empty: there is no tool to copy an existing SQLite database yet, so
+register devices and operators there again.
+
+- The URL must name the host and must not contain a password, so it can be
+  shown in command output and logs. The password is never logged.
+- A server on another machine is reached over TLS that verifies its
+  certificate and host name (`sslmode=verify-full`). Give libpq the server's CA
+  certificate, for example with `?sslrootcert=/etc/debuglens/postgresql-ca.pem`
+  in the URL, or use `sslmode=verify-ca`. Anything weaker (`require`, `prefer`,
+  `allow`, `disable`) is refused unless `DEBUGLENS_API_POSTGRESQL_ALLOW_INSECURE=true`.
+- The adapter targets PostgreSQL 15 or newer (the versions the PostgreSQL
+  project maintains). Other libpq parameters, such as `connect_timeout` or
+  `application_name`, can be set in the URL.
+
+The design is recorded in
+[ADR-011](../../docs/architecture/decisions/ADR-011-postgresql-storage.md).
 
 ## Managing devices
 
@@ -118,6 +157,9 @@ All settings come from environment variables prefixed with `DEBUGLENS_API_`
 | `DEBUGLENS_API_CORS_ALLOWED_ORIGINS` | Vite dev origins in development, none in production |
 | `DEBUGLENS_API_API_DOCS_ENABLED`     | `true` in development, `false` in production    |
 | `DEBUGLENS_API_DATA_DIR`             | `data` (relative to the working directory)      |
+| `DEBUGLENS_API_POSTGRESQL_URL`       | unset: SQLite in `DEBUGLENS_API_DATA_DIR`       |
+| `DEBUGLENS_API_POSTGRESQL_PASSWORD`  | unset (a PostgreSQL password file may provide it) |
+| `DEBUGLENS_API_POSTGRESQL_ALLOW_INSECURE` | `false`: remote servers need verified TLS  |
 | `DEBUGLENS_API_INGEST_RATE_LIMIT_PER_MINUTE` | `120` requests per device and minute    |
 | `DEBUGLENS_API_RETENTION_DAYS_TELEMETRY`, `..._LOG`, `..._SECURITY` | unset: keep events of that kind |
 
@@ -149,6 +191,11 @@ token.
 uv run pytest apps/api/tests
 uv run --directory apps/api mypy
 ```
+
+The storage tests run on SQLite and on PostgreSQL; without a PostgreSQL server
+the PostgreSQL ones are skipped. The
+[development guide](../../docs/development.md#postgresql-tests) explains how to
+give them one.
 
 ## License
 
