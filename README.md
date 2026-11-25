@@ -8,13 +8,14 @@ logs, and security-relevant events into **evidence-backed incident
 hypotheses**. It runs entirely on infrastructure you control. AI assistance is
 optional and never required.
 
-> **Project status: Phase 3b, MQTT bridge.**
+> **Project status: Phase 4, operator access and retention.**
 > DebugLens Edge collects events from registered devices, over HTTP or through
-> an MQTT broker, and stores them locally, but does **not** detect threats or
-> analyze incidents yet, and the dashboard cannot show stored events yet. It
-> provides a stable event contract (v1.0), a Python SDK that builds, validates,
-> redacts, and delivers events, an API that authenticates devices and stores
-> their events once each, an MQTT bridge, and the dashboard shell. See
+> an MQTT broker, stores them locally, and shows them to signed-in operators,
+> but does **not** detect threats or analyze incidents yet. It provides a
+> stable event contract (v1.0), a Python SDK that builds, validates, redacts,
+> and delivers events, an API that authenticates devices and operators, stores
+> each event once, and deletes expired events when configured, an MQTT bridge,
+> and a dashboard that lists devices and events. See
 > [Current status](#current-status) and the [roadmap](ROADMAP.md).
 
 ## The problem
@@ -60,9 +61,9 @@ flowchart LR
 | Component       | Path                   | Description                                                              |
 | --------------- | ---------------------- | ------------------------------------------------------------------------ |
 | Python SDK      | `packages/python-sdk/` | Standalone package `debuglens`: event model, validation, JSON, redaction, buffered delivery with retries. Zero runtime dependencies, typed. |
-| API service     | `apps/api/`            | FastAPI service `debuglens-api`: health, authenticated event ingestion into SQLite, event validation, device management commands, problem details, configuration, logging. |
+| API service     | `apps/api/`            | FastAPI service `debuglens-api`: health and readiness, authenticated event ingestion into SQLite, a read-only query API for operators, retention, device and operator management commands, problem details, configuration, logging. |
 | MQTT bridge     | `apps/mqtt-bridge/`    | Service `debuglens-mqtt-bridge`: forwards v1 events from an MQTT broker to the API with each device's token, at least once. |
-| Dashboard       | `apps/dashboard/`      | React + TypeScript dashboard with a live API connection indicator.       |
+| Dashboard       | `apps/dashboard/`      | React + TypeScript dashboard: live API connection state, operator sign-in, devices, and stored events. |
 | Contracts       | `schemas/`, `docs/api/` | Versioned HTTP API and event contract v1.0.                              |
 
 Read more in the [architecture overview](docs/architecture/overview.md), the
@@ -96,16 +97,20 @@ Read more in the [architecture overview](docs/architecture/overview.md), the
 | RFC 9457 problem details, configuration, CORS allowlist, structured logging | Implemented |
 | Dashboard shell, navigation, live API connection state | Implemented             |
 | MQTT bridge `debuglens-mqtt-bridge` (v1 events, per-device tokens, at-least-once) | Implemented |
-| PostgreSQL, retention, query API, devices and events in the dashboard | Planned (Phase 4) |
+| Operator tokens (`debuglens-api operators`) and the read-only query API (`/api/v1/devices`, `/api/v1/events`) | Implemented |
+| Devices and stored events in the dashboard, after operator sign-in | Implemented |
+| Readiness probe `GET /api/v1/health/ready` (database) | Implemented            |
+| Retention per event kind (off unless configured), `debuglens-api devices delete` | Implemented |
+| PostgreSQL storage adapter                   | Planned (Phase 4b)              |
 | Detection rules                              | Planned                         |
 | Correlation and incident hypotheses (root-cause analysis) | Planned            |
 | Incident Capsule (evidence export)           | Planned                         |
 | Optional AI adapters                         | Planned                         |
-| Operator authentication                      | Planned. **Only ingestion is authenticated, and the API has no built-in TLS: do not expose it beyond trusted networks without a TLS-terminating reverse proxy.** |
+| Operator roles and an audit log              | Planned. **Every operator can read all data, and the API has no built-in TLS: do not expose it beyond trusted networks without a TLS-terminating reverse proxy.** |
 
-The dashboard pages for devices, events, incidents, and rules show explicit
-empty states that say what is missing. They never display sample or
-fabricated data.
+The Devices and Events pages show stored data to signed-in operators only; the
+Incidents and Rules pages show explicit empty states that say what is missing.
+The dashboard never displays sample or fabricated data.
 
 ## Installation
 
@@ -169,6 +174,9 @@ pnpm dev                 # http://localhost:5173
 
 Devices that publish to an MQTT broker reach the API through the bridge
 (`uv run debuglens-mqtt-bridge`, see the [bridge README](apps/mqtt-bridge/README.md)).
+To see stored devices and events in the dashboard, create an operator token
+with `uv run debuglens-api operators add <name>` and paste it on the dashboard's
+sign-in page.
 
 Run the quality checks (one command per line, so they work in PowerShell and
 POSIX shells alike):
@@ -195,7 +203,10 @@ configuration variables (all optional, documented in
    model with validation and redaction, API event validation.
 3. **Ingestion** (done): authenticated batch ingestion, per-device tokens and
    rate limits, SQLite storage, SDK delivery; **3b. MQTT bridge** (done).
-4. **Persistence** (next), 5. **Detection rules**,
+4. **Operator access and retention** (done): operator tokens, query API,
+   readiness, retention, devices and events in the dashboard; **4b.
+   PostgreSQL** (next).
+5. **Detection rules**,
    6. **Correlation and incident hypotheses**, 7. **Incident Capsule**,
    8. **Optional AI adapters**.
 

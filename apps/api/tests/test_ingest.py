@@ -372,11 +372,13 @@ def test_too_many_events_are_refused_as_a_whole(api: TestClient, token: str) -> 
     ]
 
 
-def test_only_post_is_allowed(api: TestClient) -> None:
-    response = api.get(INGEST_PATH)
+def test_other_methods_are_not_allowed(api: TestClient) -> None:
+    response = api.put(INGEST_PATH)
 
     assert response.status_code == 405
-    assert response.headers["allow"] == "POST"
+    # Starlette names the methods of the first route on the path only (POST);
+    # GET is served by a separate route (the operator query, test_query.py).
+    assert "POST" in response.headers["allow"]
 
 
 # -- failures ---------------------------------------------------------------
@@ -409,7 +411,7 @@ def test_an_unavailable_store_answers_503(
     assert response.headers["content-type"] == PROBLEM_MEDIA_TYPE
     assert response.json()["detail"] == "The event store is unavailable. Retry later."
     assert "disk I/O" not in response.text
-    [failure] = [r for r in caplog.records if r.name == "debuglens_api.api.v1.events"]
+    [failure] = [r for r in caplog.records if r.name == "debuglens_api.api.v1.dependencies"]
     assert failure.getMessage() == "event store unavailable"
     assert failure.levelno == logging.ERROR
     assert failure.exc_info is not None

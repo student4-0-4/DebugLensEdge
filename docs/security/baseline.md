@@ -1,6 +1,6 @@
 # Security baseline
 
-This document lists the security controls in place as of Phase 3b, how each is
+This document lists the security controls in place as of Phase 4, how each is
 enforced, and what is deliberately not implemented yet. It is a living document:
 every phase updates it. To report a vulnerability, follow
 [SECURITY.md](../../SECURITY.md).
@@ -27,10 +27,12 @@ DebugLens Edge is a **defensive** tool. These commitments hold in every phase:
 - Binds to `127.0.0.1` by default; exposing it requires explicit
   configuration.
 - Configuration is validated at startup; invalid settings stop the process.
-- CORS: explicit allowlist, `GET` only, no credentials, origins normalized and
-  validated (`scheme://host[:port]`, no paths, no userinfo). Browsers on other
-  origins therefore cannot send events.
-- `Cache-Control: no-store` on health responses; no `Server` header.
+- CORS: explicit allowlist, `GET` only, no credentials (cookies), only the
+  `Authorization` request header, origins normalized and validated
+  (`scheme://host[:port]`, no paths, no userinfo). Browsers on other origins
+  therefore cannot send events, and other origins cannot read stored data.
+- `Cache-Control: no-store` on health and readiness responses; no `Server`
+  header.
 - Interactive API docs (`/api/docs`, `/api/openapi.json`) are disabled in
   production by default. In development, Swagger UI loads its JavaScript and CSS
   from a public CDN when the page is opened: this is the only external request
@@ -64,6 +66,21 @@ DebugLens Edge is a **defensive** tool. These commitments hold in every phase:
   database files and on the server's logs).
 - Rotation and revocation apply to the next request, also on a running server.
   Unknown, rotated, and revoked tokens get the same `401` answer.
+
+**Operator access** ([ADR-010](../architecture/decisions/ADR-010-operator-access-and-retention.md))
+
+- Stored devices and events are readable over HTTP only with an operator
+  token (`GET /api/v1/operators/me`, `/devices`, `/events`). Operator tokens
+  (`dlo_`) are created, rotated, and revoked on the API host only
+  (`debuglens-api operators ...`), stored only as hashes, and handled like
+  device tokens (shown once, never logged; tested).
+- Device and operator tokens are kept in separate tables with separate
+  prefixes and are never accepted in place of each other (tested both ways).
+- The query API is read-only. Query parameters are validated strictly
+  (unknown parameters, timestamps without offsets, and cursors the API did not
+  issue are refused) and at most 100 events are returned per request.
+- Operator queries are logged with the operator's name and the number of
+  items; filters, tokens, and event content are not logged.
 
 **Storage**
 
@@ -118,13 +135,18 @@ DebugLens Edge is a **defensive** tool. These commitments hold in every phase:
 - Calls the API with `credentials: 'omit'` and `cache: 'no-store'`, and
   validates every response at runtime.
 - `<meta name="referrer" content="no-referrer">`; no cookies or local storage
-  are used.
+  are used. The operator token is kept in the tab's session storage only, sent
+  as a bearer header (so cross-site requests cannot use it), and dropped on
+  sign-out or on any `401`.
+- Event content from devices is untrusted: it is rendered as text (React
+  escaping), never as HTML, and its JSON is shown verbatim in a `<pre>`
+  element (tested with markup in a log message).
 - Only `VITE_`-prefixed variables are exposed to browser code, and none may hold
   secrets.
 - Empty states state plainly when a capability is missing. In particular, the
   Incidents page says that an empty list does not mean devices are secure, and
-  the Events page says that an empty page does not mean no events were
-  received.
+  the Devices and Events pages ask for a sign-in instead of showing an empty
+  list to visitors who are not signed in.
 
 **Supply chain**
 
@@ -142,13 +164,14 @@ DebugLens Edge is a **defensive** tool. These commitments hold in every phase:
 
 | Gap                                  | Consequence and interim guidance                                                  |
 | ------------------------------------ | --------------------------------------------------------------------------------- |
-| Operator authentication and authorization | Only ingestion is authenticated (per device). Anyone who can reach the API can call the other endpoints, and devices are managed on the API host only. Keep the default loopback binding or restrict access at the network level. |
+| Operator roles                       | Every operator can read every device's data. Devices, operators, and deletions are managed on the API host only. The health endpoints and event validation need no token: keep the default loopback binding or restrict access at the network level. |
+| Content Security Policy for the dashboard | A script injected into the dashboard could read the operator token from session storage. The dashboard loads no third-party code; set a strict CSP at the reverse proxy that serves it. |
 | TLS                                  | The API speaks plain HTTP. Device tokens are bearer credentials: before devices connect over a network, put a TLS-terminating reverse proxy in front of the API. The SDK refuses plain HTTP to remote hosts by default. |
-| Rate limiting of unauthenticated requests | Limits apply per authenticated device and per server process. Requests with missing or invalid tokens are not counted; each is answered after at most one indexed lookup, without reading its body. |
-| Retention and deletion               | Stored events are kept until the database is deleted (planned for Phase 4). Treat the database file and its backups as sensitive: they hold everything devices sent. |
+| Rate limiting of unauthenticated requests and operator queries | Limits apply per authenticated device and per server process. Requests with missing or invalid tokens are not counted; each is answered after at most one indexed lookup, without reading its body. Operator queries are not rate limited. |
+| Retention of backups                 | Retention (off unless configured) deletes expired events from the database, not from copies of it. Treat the database file and its backups as sensitive: they hold everything devices sent. |
 | Encryption at rest                   | The database is not encrypted. Use full-disk encryption where devices' data is sensitive. |
 | Security headers (CSP, HSTS) for the served dashboard | Configure them at the reverse proxy for now; documented when the API serves the dashboard. |
-| Audit logging                        | Registration, rotation, and revocation times are kept per device in the database; an audit log is planned together with operator authentication. |
+| Audit logging                        | Registration, rotation, and revocation times are kept per device and operator in the database, and operator queries are logged with the operator's name; a dedicated audit log of administration and deletions is planned together with operator roles. |
 | Broker access control                | The MQTT bridge trusts the topic to identify the device. Configure the broker so that each device can publish only to its own `debuglens/v1/<device-id>/events` topic (for example a Mosquitto `pattern write debuglens/v1/%u/events` ACL); otherwise a device could send events in another device's name. |
 | Bridge token file                    | Holds the plaintext token of every device the bridge serves. Restrict it to the bridge's account (`chmod 600`) and keep it out of backups that others can read. |
 | MQTT client certificates             | The bridge authenticates to the broker with username and password only; client certificates (mutual TLS) are not supported yet. |

@@ -60,14 +60,18 @@ evidence, run analysis, and serve results to the dashboard.
 | `middleware.py`            | `RequestLoggingMiddleware`: one record per request without addresses or query strings.      |
 | `problems.py`              | RFC 9457 problem details for every error; never echoes input or internals.                  |
 | `api/v1/router.py`         | Aggregates version 1 routers under `/api/v1`.                                               |
-| `api/v1/health.py`         | `GET /api/v1/health/live` and its response model.                                           |
-| `api/v1/events.py`         | `POST /api/v1/events` (authenticated, rate-limited batch ingestion with per-event results) and `POST /api/v1/events/validate` (stores nothing). |
+| `api/v1/health.py`         | `GET /api/v1/health/live` (liveness) and `GET /api/v1/health/ready` (checks the database).  |
+| `api/v1/events.py`         | `POST /api/v1/events` (authenticated, rate-limited batch ingestion with per-event results), `GET /api/v1/events` (operators: filters, cursor pagination), and `POST /api/v1/events/validate` (stores nothing). |
+| `api/v1/devices.py`, `api/v1/operators.py` | `GET /api/v1/devices` and `GET /api/v1/operators/me` for operators.            |
+| `api/v1/dependencies.py`   | Shared request dependencies: operator sign-in (`SignedInOperator`) and storage access.      |
 | `devices.py`               | Device use cases: register, rotate, revoke, authenticate; device ids follow the event contract. |
+| `operators.py`             | Operator use cases: register, rotate, revoke, authenticate (ADR-010).                       |
+| `retention.py`             | Deletes expired events per kind at startup and hourly (ADR-010).                            |
 | `security/tokens.py`       | Device tokens: generation, format check, SHA-256 hashing.                                   |
 | `security/rate_limit.py`   | `TokenBucketLimiter`: per-device, in-process token buckets.                                 |
-| `storage/base.py`          | Storage ports (`DeviceStore`, `EventStore`, `Store`) and their errors and outcomes.         |
+| `storage/base.py`          | Storage ports (`DeviceStore`, `OperatorStore`, `EventStore`, `Store`), event queries and pages, errors, and outcomes. |
 | `storage/sqlite.py`        | `SqliteStore`: the SQLite adapter, with schema migrations and idempotent event writes.      |
-| `cli.py`, `__main__.py`    | `debuglens-api` command: runs uvicorn with the app factory, or manages devices (`devices add`, `list`, `rotate`, `revoke`). |
+| `cli.py`, `__main__.py`    | `debuglens-api` command: runs uvicorn with the app factory, or manages devices (`devices add`, `list`, `rotate`, `revoke`, `delete`) and operators (`operators add`, `list`, `rotate`, `revoke`). |
 
 **Planned internal layering.** As capabilities arrive, the service will be
 organized in layers with dependencies pointing inward:
@@ -120,17 +124,23 @@ Starlette, uvicorn, or `sqlite3` (Ruff `banned-api` rules in its
 **Responsibility.** The operator's view of an installation. It only talks to
 the API over HTTP and never to storage or devices.
 
-**Today.** Application shell (sidebar, top bar, skip link), six routes
-(Overview, Devices, Events, Incidents, Rules, Settings) plus not-found and
-error pages, and a live API connection monitor. Pages for capabilities that do
-not exist yet, or for stored data that the dashboard cannot read yet (devices
-and events need a query API and operator sign-in), show explicit empty states;
-the dashboard never displays fabricated data.
+**Today.** Application shell (sidebar, top bar with sign-in state, skip link),
+seven routes (Overview, Devices, Events, Incidents, Rules, Settings, Sign in)
+plus not-found and error pages, and a live API connection monitor. Operators
+sign in with an operator token, which is checked with
+`GET /api/v1/operators/me` and kept in the tab's session storage only
+([ADR-010](decisions/ADR-010-operator-access-and-retention.md)). The Devices
+page lists registered devices and the Events page stored events, with filters
+and "Load more"; both ask visitors who are not signed in to sign in, and a
+`401` signs the operator out. Pages for capabilities that do not exist yet show
+explicit empty states; the dashboard never displays fabricated data, and it
+renders event content as text only.
 
 | Directory                | Contents                                                                         |
 | ------------------------ | -------------------------------------------------------------------------------- |
 | `src/app/`               | Root component, route table, navigation metadata.                                |
 | `src/features/api-health/` | Framework-agnostic health client and monitor, React provider, status views.   |
+| `src/features/operator-session/` | Operator session store (tab session storage), query client with runtime validation, React provider, request hook, sign-in guard, top-bar status. |
 | `src/components/layout/` | Shell, sidebar (fixed column or modal drawer), top bar, brand.                   |
 | `src/components/ui/`     | Reusable primitives: panel, status badge, empty, loading, and error states, button. |
 | `src/pages/`             | One component per route.                                                         |
@@ -272,12 +282,17 @@ flowchart LR
 - Ingestion is authenticated per device: tokens are stored only as hashes,
   every event must name the authenticated device, and each device has its own
   rate limit ([ADR-008](decisions/ADR-008-authenticated-ingestion.md)).
+- Stored data is readable over HTTP only with an operator token. Operator and
+  device tokens are separate and never accepted in place of each other; every
+  operator can read every device's data (no roles yet)
+  ([ADR-010](decisions/ADR-010-operator-access-and-retention.md)).
 - The API binds to the loopback interface by default and speaks plain HTTP.
-  **There is no operator authentication yet**, and device tokens are bearer
-  credentials, so the API must not be exposed beyond trusted networks except
-  through a TLS-terminating reverse proxy.
+  Device and operator tokens are bearer credentials, so the API must not be
+  exposed beyond trusted networks except through a TLS-terminating reverse
+  proxy.
 - Browser access is restricted by an explicit CORS allowlist. Wildcards are
-  rejected, credentials are not allowed, and only `GET` is permitted.
+  rejected, credentials (cookies) are not allowed, only `GET` is permitted,
+  and the only allowed request header is `Authorization`.
 - The MQTT bridge decides from the topic which device a message belongs to, so
   the broker's access control is part of the boundary: each device may publish
   only to its own topic ([ADR-009](decisions/ADR-009-mqtt-bridge.md)). The
@@ -307,7 +322,7 @@ small:
 | Level                  | Tooling                                    | Examples                                                    |
 | ---------------------- | ------------------------------------------ | ----------------------------------------------------------- |
 | Unit (Python)          | Pytest                                     | Settings validation, formatters, CLI argument handling.     |
-| HTTP (API)             | FastAPI `TestClient`                       | Health contract, CORS policy, OpenAPI exposure; ingestion authentication, rate limits, partial acceptance, idempotency. |
+| HTTP (API)             | FastAPI `TestClient`                       | Health and readiness contracts, CORS policy, OpenAPI exposure; ingestion authentication, rate limits, partial acceptance, idempotency; operator authentication, query filters, cursor pagination, retention at startup. |
 | Storage (API)          | Pytest with temporary SQLite databases     | Migrations, duplicates and conflicts, rollback, concurrent writers, no plaintext tokens on disk. |
 | Process (API)          | Real `debuglens-api` subprocesses          | Logs contain no client addresses or query strings; devices registered with the CLI deliver events with the SDK exactly once, and logs contain no tokens or event content. |
 | Unit (MQTT bridge)     | Pytest with fake transports and clocks     | Message classification, batching limits, retries and backoff, acknowledgement order, reconnects, throttled logs. |
@@ -317,8 +332,8 @@ small:
 | Contracts              | Pytest with `jsonschema`                   | Schema validity; SDK and schema agree on limits, enumerations, patterns, examples, SDK output, and invalid documents. |
 | Unit (SDK)             | Pytest                                     | Construction rules, hostile JSON, redaction, UUIDv7, timestamps. |
 | Repository hygiene     | Pytest                                     | `.env.example` completeness, license copies, no tracked secrets. |
-| Unit (TypeScript)      | Vitest                                     | Health client classification, monitor state machine, config. |
-| Integration (frontend) | Vitest, Testing Library, user-event        | Routing, focus management, connection states, empty states. |
+| Unit (TypeScript)      | Vitest                                     | Health client classification, monitor state machine, config; session store, query client and payload validation, event summaries. |
+| Integration (frontend) | Vitest, Testing Library, user-event        | Routing, focus management, connection states, empty states; sign-in and sign-out, device table, event list with filters and "Load more", signing out on `401`. |
 
 ## Technology choices
 

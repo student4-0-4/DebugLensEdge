@@ -77,10 +77,20 @@ describe('routing', () => {
   })
 })
 
+describe('pages for signed-in operators', () => {
+  it.each([
+    ['/devices', 'Sign in to see devices'],
+    ['/events', 'Sign in to see events'],
+  ])('%s asks visitors who are not signed in to sign in', async (path, title) => {
+    renderApp({ path })
+
+    expect(await screen.findByRole('heading', { level: 2, name: title })).toBeInTheDocument()
+    expect(screen.getAllByRole('link', { name: 'Sign in' }).length).toBeGreaterThan(0)
+  })
+})
+
 describe('pages without an implemented data source', () => {
   it.each([
-    ['/devices', 'The device inventory cannot be shown here yet'],
-    ['/events', 'Stored events cannot be browsed here yet'],
     ['/incidents', 'Incident analysis is not active'],
     ['/rules', 'Detection rules are not available yet'],
   ])('%s says plainly that the capability is not available', async (path, title) => {

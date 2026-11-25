@@ -109,13 +109,25 @@ def test_list_shows_status_token_age_and_event_counts(
 
     assert code == 0
     header, *rows = [line.split() for line in out.splitlines()]
-    assert header == ["DEVICE", "ID", "STATUS", "REGISTERED", "TOKEN", "ISSUED", "EVENTS"]
-    assert [(row[0], row[1], row[4]) for row in rows] == [
+    assert header == [
+        "DEVICE",
+        "ID",
+        "STATUS",
+        "REGISTERED",
+        "TOKEN",
+        "ISSUED",
+        "LAST",
+        "RECEIVED",
+        "EVENTS",
+    ]
+    assert [(row[0], row[1], row[5]) for row in rows] == [
         ("node-a", "active", "2"),
         ("node-b", "revoked", "0"),
     ]
     for row in rows:
         datetime.strptime(row[2], "%Y-%m-%dT%H:%M:%SZ")  # noqa: DTZ007 - format check only
+    datetime.strptime(rows[0][4], "%Y-%m-%dT%H:%M:%SZ")  # noqa: DTZ007 - node-a received events
+    assert rows[1][4] == "-"  # node-b received none
     assert all(token not in out + err for token in tokens)
 
 

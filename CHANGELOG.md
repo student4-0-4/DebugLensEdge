@@ -90,6 +90,25 @@ are always listed here). Nothing has been released yet.
 - `examples/mqtt/publish_events.py`: publishing events as a device over MQTT.
 - Tests for the bridge, including a minimal MQTT 3.1.1 test broker and an
   end-to-end test from a publishing device through the bridge to the API.
+- Phase 4: operator tokens (`dlo_` prefix, stored as SHA-256 hashes) managed
+  with `debuglens-api operators add|list|rotate|revoke`; device and operator
+  tokens are never accepted in place of each other (ADR-010).
+- Read-only query API for signed-in operators: `GET /api/v1/operators/me`,
+  `GET /api/v1/devices` (status, event count, last receipt), and
+  `GET /api/v1/events` (filters by device, kind, minimum severity, and time;
+  newest first; opaque cursor pagination; at most 100 per page).
+- Readiness probe `GET /api/v1/health/ready` that checks the database.
+- Retention per event kind, off unless configured
+  (`DEBUGLENS_API_RETENTION_DAYS_TELEMETRY`, `..._LOG`, `..._SECURITY`),
+  counted from receipt and applied at startup and hourly in small
+  transactions.
+- `debuglens-api devices delete <device-id> --yes` deletes a device and its
+  events; `devices list` shows when each device's latest event arrived.
+- Database schema version 2 (operators table, indexes for queries and
+  retention), migrated automatically.
+- Dashboard: sign-in page for operator tokens (kept in the tab's session
+  storage only), sign-out in the top bar, a device table, and an event list
+  with filters, "Load more", and the stored JSON of each event.
 
 ### Changed
 
@@ -102,7 +121,12 @@ are always listed here). Nothing has been released yet.
 - Error responses of the API (for example `404`) now use
   `application/problem+json` instead of FastAPI's default `{"detail": ...}`
   body.
-- The dashboard's Overview lists ingestion, device registration, and the MQTT
-  bridge as available; the Devices and Events pages explain that stored data
-  cannot be shown before a query API and operator sign-in exist.
+- The dashboard's Overview lists ingestion, device registration, the MQTT
+  bridge, browsing devices and events, and retention as available; the
+  Devices and Events pages ask visitors who are not signed in to sign in.
 - The CI workflow type-checks and builds the MQTT bridge package.
+- CORS also allows the `Authorization` header for allowlisted origins (still
+  `GET` only, without credentials), so the development dashboard can send
+  operator tokens.
+- `GET /api/v1/events` now lists stored events for operators, so other methods
+  than `GET` and `POST` on that path are answered with `405`.

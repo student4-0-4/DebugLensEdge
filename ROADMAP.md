@@ -56,13 +56,24 @@ only when its acceptance criteria are met and documented.
 - TLS by default for remote brokers, broker credentials, throttled logging of
   dropped messages.
 
-## Phase 4: Persistence (Planned, next)
+## Phase 4: Operator access and retention (Done)
 
-- PostgreSQL storage adapter with migrations, configurable retention, and
-  deletion.
-- Readiness probe covering the database.
-- Query API and the first real data in the Devices and Events pages (after
-  operator authentication).
+- Operator tokens managed with `debuglens-api operators` (`add`, `list`,
+  `rotate`, `revoke`), stored only as hashes and never interchangeable with
+  device tokens (ADR-010).
+- Read-only query API for operators: `GET /api/v1/operators/me`,
+  `GET /api/v1/devices`, and `GET /api/v1/events` with filters and cursor
+  pagination.
+- Readiness probe covering the database: `GET /api/v1/health/ready`.
+- Retention per event kind (off unless configured), counted from receipt, and
+  `debuglens-api devices delete` for one device's data.
+- Dashboard sign-in with an operator token, and the first real data in the
+  Devices and Events pages.
+
+## Phase 4b: PostgreSQL (Planned, next)
+
+- PostgreSQL storage adapter behind the existing storage ports, with
+  migrations, selected by configuration; SQLite stays the default.
 
 ## Phase 5: Detection rules (Planned)
 
@@ -91,7 +102,8 @@ only when its acceptance criteria are met and documented.
 
 ## Cross-cutting work
 
-- Operator authentication and authorization for the API and dashboard.
+- Operator roles (authorization beyond "every operator reads everything") and
+  an audit log of operator and device administration.
 - Packaging for deployment (container images, gateway-friendly builds, TLS
   configuration).
 - A delivery buffer in the SDK that survives restarts of the producing

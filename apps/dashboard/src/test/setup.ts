@@ -18,4 +18,5 @@ Object.defineProperty(window, 'matchMedia', {
 
 afterEach(() => {
   cleanup()
+  window.sessionStorage.clear() // no operator session leaks into the next test
 })

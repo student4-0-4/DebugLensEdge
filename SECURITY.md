@@ -59,8 +59,8 @@ In scope: the code, configuration, and CI workflows in this repository.
 Out of scope:
 
 - Deployments that ignore the documented guidance, such as exposing the API
-  (which has no operator authentication and no built-in TLS yet) to untrusted
-  networks. The missing controls are listed in the
+  (which has no built-in TLS and no operator roles yet) to untrusted networks.
+  The missing controls are listed in the
   [security baseline](docs/security/baseline.md).
 - Vulnerabilities in third-party dependencies without a demonstrated impact on
   DebugLens Edge (please report those upstream).

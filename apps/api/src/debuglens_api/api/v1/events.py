@@ -1,21 +1,25 @@
 """Event endpoints (contract: docs/api/contracts.md).
 
 ``POST /api/v1/events`` stores batches of events sent by authenticated
-devices. ``POST /api/v1/events/validate`` checks one event without storing it.
-Event content is never logged.
+devices; ``GET /api/v1/events`` lists stored events for signed-in operators.
+``POST /api/v1/events/validate`` checks one event without storing it. Event
+content is never logged.
 """
 
+import base64
+import json
 import logging
 import math
+import re
 from collections import Counter
 from collections.abc import Iterable
 from datetime import UTC, datetime
 from typing import Annotated, Any, Final, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from debuglens import (
     MAX_BATCH_BYTES,
@@ -26,13 +30,27 @@ from debuglens import (
     Event,
     EventKind,
     EventValidationError,
+    Severity,
     ValidationIssue,
     decode_batch,
+)
+from debuglens_api.api.v1.dependencies import (
+    OPERATOR_RESPONSES,
+    SignedInOperator,
+    store_of,
+    store_unavailable,
 )
 from debuglens_api.devices import authenticate_device
 from debuglens_api.problems import Problem, ProblemError, ValidationProblem
 from debuglens_api.security.rate_limit import TokenBucketLimiter
-from debuglens_api.storage.base import Device, Store, StoreError, StoreOutcome
+from debuglens_api.storage.base import (
+    Device,
+    EventPosition,
+    EventQuery,
+    StoreError,
+    StoreOutcome,
+    microseconds_since_epoch,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -165,11 +183,6 @@ async def _read_bounded_body(request: Request, limit: int, too_large: str) -> by
     return bytes(body)
 
 
-def _store_unavailable(error: StoreError) -> HTTPException:
-    logger.error("event store unavailable", exc_info=error)
-    return HTTPException(_UNAVAILABLE, "The event store is unavailable. Retry later.")
-
-
 async def _authenticated_device(
     request: Request,
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_device_token)],
@@ -182,11 +195,12 @@ async def _authenticated_device(
             "Send the device token as 'Authorization: Bearer <token>'.",
             headers={"WWW-Authenticate": _CHALLENGE},
         )
-    store: Store = request.app.state.store
     try:
-        device = await run_in_threadpool(authenticate_device, store, credentials.credentials)
+        device = await run_in_threadpool(
+            authenticate_device, store_of(request), credentials.credentials
+        )
     except StoreError as error:
-        raise _store_unavailable(error) from error
+        raise store_unavailable(error) from error
     if device is None:
         logger.warning("ingestion refused: invalid or revoked device token")
         raise HTTPException(
@@ -350,13 +364,15 @@ async def ingest_events(
     }
     outcomes: dict[int, StoreOutcome] = {}
     if accepted:
-        store: Store = request.app.state.store
         try:
             stored = await run_in_threadpool(
-                store.store_events, device.device_id, list(accepted.values()), datetime.now(UTC)
+                store_of(request).store_events,
+                device.device_id,
+                list(accepted.values()),
+                datetime.now(UTC),
             )
         except StoreError as error:
-            raise _store_unavailable(error) from error
+            raise store_unavailable(error) from error
         outcomes = dict(zip(accepted, stored, strict=True))
 
     results = [_result(index, item, outcomes.get(index)) for index, item in enumerate(items)]
@@ -379,6 +395,153 @@ async def ingest_events(
         },
     )
     return report
+
+
+_UUID_TEXT: Final = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+_SEVERITY_ORDER: Final = tuple(Severity)
+_DEFAULT_PAGE_SIZE: Final = 50
+_MAX_PAGE_SIZE: Final = 100
+_MAX_CURSOR_LENGTH: Final = 200
+
+
+class EventFilters(BaseModel):
+    """Query parameters of ``GET /api/v1/events``; unknown parameters are refused."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    device_id: str | None = Field(
+        default=None, max_length=128, description="Only events of this device."
+    )
+    kind: EventKind | None = Field(default=None, description="Only events of this kind.")
+    min_severity: Severity | None = Field(
+        default=None, description="Only events at least this severe."
+    )
+    since: AwareDatetime | None = Field(
+        default=None,
+        description="Only events that occurred at or after this time (RFC 3339 with offset).",
+    )
+    until: AwareDatetime | None = Field(
+        default=None, description="Only events that occurred before this time."
+    )
+    limit: int = Field(
+        default=_DEFAULT_PAGE_SIZE, ge=1, le=_MAX_PAGE_SIZE, description="Events per page."
+    )
+    cursor: str | None = Field(
+        default=None,
+        max_length=_MAX_CURSOR_LENGTH,
+        description="`next_cursor` of the previous page.",
+    )
+
+
+class StoredEventModel(BaseModel):
+    """A stored event and when it was received."""
+
+    model_config = ConfigDict(frozen=True)
+
+    received_at: datetime = Field(description="When the installation received the event.")
+    event: dict[str, Any] = Field(
+        description="The event as stored: a document of the event contract v1.0.",
+        examples=[_EVENT_EXAMPLE],
+    )
+
+
+class EventList(BaseModel):
+    """One page of stored events."""
+
+    model_config = ConfigDict(frozen=True)
+
+    events: list[StoredEventModel] = Field(
+        description="Newest occurred_at first; events that occurred at the same time by event id."
+    )
+    next_cursor: str | None = Field(
+        description="Pass as `cursor` to get the next page; null on the last page."
+    )
+
+
+def encode_cursor(position: EventPosition) -> str:
+    """The opaque cursor that continues after ``position``."""
+    raw = json.dumps([position.occurred_at_us, position.event_id], separators=(",", ":"))
+    return base64.urlsafe_b64encode(raw.encode("ascii")).decode("ascii").rstrip("=")
+
+
+def decode_cursor(value: str) -> EventPosition | None:
+    """The position a cursor encodes, or None if it is not one of ours."""
+    try:
+        data: object = json.loads(base64.urlsafe_b64decode(value + "=" * (-len(value) % 4)))
+    except (ValueError, UnicodeError):
+        return None
+    if not isinstance(data, list) or len(data) != 2:  # noqa: PLR2004 - [time, event id]
+        return None
+    occurred_at_us, event_id = data
+    if type(occurred_at_us) is not int or not isinstance(event_id, str):
+        return None
+    if _UUID_TEXT.fullmatch(event_id) is None:
+        return None
+    return EventPosition(occurred_at_us=occurred_at_us, event_id=event_id)
+
+
+@router.get(
+    "",
+    summary="List stored events, newest first",
+    responses={
+        **OPERATOR_RESPONSES,
+        _UNPROCESSABLE: {
+            "model": ValidationProblem,
+            "description": "A query parameter or the cursor is invalid.",
+        },
+    },
+)
+async def list_events(
+    request: Request,
+    operator: SignedInOperator,
+    filters: Annotated[EventFilters, Query()],
+) -> EventList:
+    """List stored events, newest first, for signed-in operators.
+
+    Events are ordered by ``occurred_at`` (the device's time), then by event
+    id. Follow ``next_cursor`` to page through older events; the pages stay
+    stable while new events arrive.
+    """
+    after = None
+    if filters.cursor is not None:
+        after = decode_cursor(filters.cursor)
+        if after is None:
+            raise ProblemError(
+                _UNPROCESSABLE,
+                "The request does not match the API contract.",
+                extensions={
+                    "errors": [
+                        {"path": "/query/cursor", "message": "is not a cursor from this API"}
+                    ]
+                },
+            )
+    severities = (
+        None
+        if filters.min_severity is None
+        else frozenset(_SEVERITY_ORDER[_SEVERITY_ORDER.index(filters.min_severity) :])
+    )
+    query = EventQuery(
+        limit=filters.limit,
+        device_id=filters.device_id,
+        kind=filters.kind,
+        severities=severities,
+        since_us=None if filters.since is None else microseconds_since_epoch(filters.since),
+        until_us=None if filters.until is None else microseconds_since_epoch(filters.until),
+        after=after,
+    )
+    try:
+        page = await run_in_threadpool(store_of(request).query_events, query)
+    except StoreError as error:
+        raise store_unavailable(error) from error
+    logger.info("events listed", extra={"operator": operator.name, "count": len(page.events)})
+    next_cursor = encode_cursor(page.events[-1].position) if page.has_more and page.events else None
+    return EventList(
+        events=[
+            StoredEventModel(received_at=stored.received_at, event=json.loads(stored.document))
+            for stored in page.events
+        ],
+        next_cursor=next_cursor,
+    )
 
 
 @router.post(

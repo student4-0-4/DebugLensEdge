@@ -10,21 +10,21 @@ This document is the entry point to the architecture documentation. It
 describes the target architecture and states precisely which parts exist
 today.
 
-> **Current phase: Phase 3b, MQTT bridge (complete).** Only the components
-> marked _Implemented_ below exist. Everything else is a documented plan and
-> may change. See the [roadmap](../../ROADMAP.md).
+> **Current phase: Phase 4, operator access and retention (complete).** Only
+> the components marked _Implemented_ below exist. Everything else is a
+> documented plan and may change. See the [roadmap](../../ROADMAP.md).
 
 ## Status at a glance
 
 | Component                     | Location               | Status                                                                     |
 | ----------------------------- | ---------------------- | -------------------------------------------------------------------------- |
 | Python SDK (`debuglens`)      | `packages/python-sdk/` | Implemented: event model, validation, JSON parsing and serialization, redaction, batching, HTTP delivery with buffering and retries. |
-| API service (`debuglens-api`) | `apps/api/`            | Implemented: liveness, event validation, authenticated batch ingestion with per-device rate limits, device management commands, problem details, configuration, logging, CORS. |
-| Event storage                 | `apps/api/` (`storage/`) | Implemented: SQLite database on the API host behind storage ports (ADR-008). |
-| Web dashboard                 | `apps/dashboard/`      | Implemented: shell, navigation, live API connection state, empty states.   |
+| API service (`debuglens-api`) | `apps/api/`            | Implemented: liveness and readiness, event validation, authenticated batch ingestion with per-device rate limits, read-only query API for operators, retention, device and operator management commands, problem details, configuration, logging, CORS. |
+| Event storage                 | `apps/api/` (`storage/`) | Implemented: SQLite database on the API host behind storage ports, schema version 2 (ADR-008, ADR-010). |
+| Web dashboard                 | `apps/dashboard/`      | Implemented: shell, navigation, live API connection state, operator sign-in, devices and stored events, empty states. |
 | Event contract v1.0           | `schemas/`             | Implemented: stable JSON Schema, kept in sync with the SDK by contract tests. |
 | MQTT bridge (`debuglens-mqtt-bridge`) | `apps/mqtt-bridge/` | Implemented: forwards v1 events from an MQTT broker to the API with per-device tokens, at least once (ADR-009). |
-| PostgreSQL, retention, query API | -                   | Planned (Phase 4).                                                         |
+| PostgreSQL storage adapter    | -                      | Planned (Phase 4b).                                                        |
 | Detection rules               | -                      | Planned.                                                                   |
 | Correlation and hypotheses    | -                      | Planned.                                                                   |
 | Optional AI adapters          | -                      | Planned; never required (ADR-005).                                         |
@@ -127,7 +127,8 @@ tests independently ([ADR-001](decisions/ADR-001-monorepo.md)).
   ([ADR-007](decisions/ADR-007-event-contract-v1-implementation.md)),
   authenticated ingestion
   ([ADR-008](decisions/ADR-008-authenticated-ingestion.md)), and the MQTT
-  bridge ([ADR-009](decisions/ADR-009-mqtt-bridge.md)).
+  bridge ([ADR-009](decisions/ADR-009-mqtt-bridge.md)), and operator access and retention
+  ([ADR-010](decisions/ADR-010-operator-access-and-retention.md)).
 - [API and event contracts](../api/contracts.md).
 - [Security baseline](../security/baseline.md).
 - [Development guide](../development.md).

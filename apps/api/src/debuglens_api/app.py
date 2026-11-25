@@ -1,5 +1,7 @@
 """FastAPI application factory."""
 
+import asyncio
+import contextlib
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -15,6 +17,7 @@ from debuglens_api.config import Settings, get_settings
 from debuglens_api.logging_config import configure_logging
 from debuglens_api.middleware import RequestLoggingMiddleware
 from debuglens_api.problems import install_problem_handlers
+from debuglens_api.retention import run_retention
 from debuglens_api.security.rate_limit import TokenBucketLimiter
 from debuglens_api.storage.sqlite import SqliteStore
 
@@ -53,6 +56,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         settings = get_settings()
     configure_logging(level=settings.log_level, log_format=settings.log_format)
     database_path = settings.database_path
+    retention_days = settings.retention_days
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -61,9 +65,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         store = SqliteStore.open(database_path)
         app.state.store = store
         logger.info("event store opened", extra={"database": str(database_path.resolve())})
+        retention: asyncio.Task[None] | None = None
+        if retention_days:
+            logger.info(
+                "event retention enabled",
+                extra={f"{kind.value}_days": days for kind, days in retention_days.items()},
+            )
+            retention = asyncio.create_task(run_retention(store, retention_days))
         try:
             yield
         finally:
+            if retention is not None:
+                retention.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await retention
             store.close()
 
     docs_enabled = settings.resolved_api_docs_enabled
@@ -88,7 +103,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             CORSMiddleware,
             allow_origins=list(cors_origins),
             allow_methods=["GET"],
-            allow_headers=[],
+            # The dashboard sends operator tokens as bearer headers (ADR-010);
+            # no cookies, so credentials stay disallowed.
+            allow_headers=["Authorization"],
             allow_credentials=False,
             max_age=600,
         )

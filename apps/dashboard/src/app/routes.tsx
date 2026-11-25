@@ -9,6 +9,7 @@ import { OverviewPage } from '../pages/OverviewPage'
 import { RouteErrorPage } from '../pages/RouteErrorPage'
 import { RulesPage } from '../pages/RulesPage'
 import { SettingsPage } from '../pages/SettingsPage'
+import { SignInPage } from '../pages/SignInPage'
 
 /**
  * Route table, shared by the browser router and the tests (memory router).
@@ -30,6 +31,7 @@ export const routes: RouteObject[] = [
           { path: 'incidents', element: <IncidentsPage /> },
           { path: 'rules', element: <RulesPage /> },
           { path: 'settings', element: <SettingsPage /> },
+          { path: 'sign-in', element: <SignInPage /> },
           { path: '*', element: <NotFoundPage /> },
         ],
       },

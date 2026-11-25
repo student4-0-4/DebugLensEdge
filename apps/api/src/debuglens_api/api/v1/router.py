@@ -2,8 +2,10 @@
 
 from fastapi import APIRouter
 
-from debuglens_api.api.v1 import events, health
+from debuglens_api.api.v1 import devices, events, health, operators
 
 router = APIRouter(prefix="/api/v1")
 router.include_router(health.router)
 router.include_router(events.router)
+router.include_router(devices.router)
+router.include_router(operators.router)

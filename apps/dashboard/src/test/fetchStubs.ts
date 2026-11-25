@@ -30,6 +30,38 @@ export function unreachableFetch(): FetchMock {
   return vi.fn<typeof fetch>(() => Promise.reject(new TypeError('Failed to fetch')))
 }
 
+type Route = (url: URL, init: RequestInit | undefined) => Response
+
+function requestUrl(input: RequestInfo | URL): URL {
+  if (typeof input === 'string') {
+    return new URL(input)
+  }
+  return new URL(input instanceof URL ? input.href : input.url)
+}
+
+/** A fetch that answers by path (the query string goes to the route); other paths get 404. */
+export function routeFetch(routes: Readonly<Record<string, Route>>): FetchMock {
+  return vi.fn<typeof fetch>((input, init) => {
+    const url = requestUrl(input)
+    const route = routes[url.pathname]
+    return Promise.resolve(
+      route === undefined
+        ? jsonResponse({ type: 'about:blank', title: 'Not Found', status: 404 }, 404)
+        : route(url, init),
+    )
+  })
+}
+
+/** The URLs a fetch mock was called with, in order. */
+export function requestedUrls(fetchMock: FetchMock): string[] {
+  return fetchMock.mock.calls.map(([input]) => requestUrl(input).href)
+}
+
+/** The Authorization header that a recorded fetch call sent. */
+export function authorizationOf(init: RequestInit | undefined): string | null {
+  return new Headers(init?.headers).get('Authorization')
+}
+
 /** A fetch that never answers but, like the real one, rejects once aborted. */
 export function hangingFetch(): FetchMock {
   return vi.fn<typeof fetch>(

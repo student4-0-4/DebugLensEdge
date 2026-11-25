@@ -58,6 +58,13 @@ Then set `DEBUGLENS_TOKEN` to the printed token and run
 `uv run python examples/sdk/send_events.py` (see
 [examples/README.md](../examples/README.md) for both shells).
 
+To see the stored devices and events in the dashboard, create an operator token
+and paste it on the dashboard's sign-in page (top bar, **Sign in**):
+
+```bash
+uv run debuglens-api operators add alice    # prints the operator token once
+```
+
 To try the MQTT bridge, run an MQTT broker on this machine (for example
 [Mosquitto](https://mosquitto.org/) on port 1883; the repository does not
 include one), put the device's token into `mqtt-bridge-tokens.toml`
@@ -74,6 +81,9 @@ device. The bridge's tests do not need a broker: they bring a minimal one.
 Useful API URLs in development:
 
 - <http://127.0.0.1:8000/api/v1/health/live>: liveness probe
+- <http://127.0.0.1:8000/api/v1/health/ready>: readiness probe (database)
+- `GET http://127.0.0.1:8000/api/v1/devices` and `.../api/v1/events`: stored
+  data (needs an operator token)
 - `POST http://127.0.0.1:8000/api/v1/events`: ingest a batch of events (needs
   a device token)
 - `POST http://127.0.0.1:8000/api/v1/events/validate`: validate an event
@@ -159,6 +169,7 @@ use the workspace's own `pnpm` installation.
 | `DEBUGLENS_API_API_DOCS_ENABLED`     | API       | `true` in development, `false` in production         |
 | `DEBUGLENS_API_DATA_DIR`             | API       | `data` (database directory, relative to the working directory) |
 | `DEBUGLENS_API_INGEST_RATE_LIMIT_PER_MINUTE` | API | `120` ingestion requests per device and minute |
+| `DEBUGLENS_API_RETENTION_DAYS_TELEMETRY`, `..._LOG`, `..._SECURITY` | API | unset: keep events of that kind |
 | `DEBUGLENS_BRIDGE_*`                 | MQTT bridge | Token file (required), API URL, broker host, port, TLS, CA file, credentials, client id, topic prefix, logging: see [`apps/mqtt-bridge/README.md`](../apps/mqtt-bridge/README.md) |
 | `VITE_DEBUGLENS_API_BASE_URL`        | Dashboard | `http://127.0.0.1:8000` (dev server), same origin (builds) |
 
@@ -211,6 +222,11 @@ device was revoked: `uv run debuglens-api devices list` shows the device's
 status, and `devices rotate <device-id>` issues a new token. The device
 commands and the server must use the same data directory, so run both from the
 repository root (or set the same `DEBUGLENS_API_DATA_DIR`).
+
+**The dashboard signs out or refuses the token.** Operator tokens start with
+`dlo_` (device tokens do not work there). `uv run debuglens-api operators list`
+shows whether the operator was revoked; `operators rotate <name>` issues a new
+token.
 
 **PowerShell blocks `pnpm` (`running scripts is disabled on this system`).**
 Allow signed scripts for your user once with

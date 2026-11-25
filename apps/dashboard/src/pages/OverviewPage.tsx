@@ -50,8 +50,13 @@ const capabilities: readonly Capability[] = [
   },
   {
     name: 'Browsing devices and events',
-    status: 'planned',
-    detail: 'Query API and dashboard views, after operator sign-in exists.',
+    status: 'available',
+    detail: 'For operators signed in with an operator token.',
+  },
+  {
+    name: 'Event retention',
+    status: 'available',
+    detail: 'Expired events are deleted per kind, when configured.',
   },
   {
     name: 'Detection rules',
@@ -84,7 +89,7 @@ export function OverviewPage() {
         <ApiHealthPanel className="xl:col-span-3" />
         <Panel
           title="Release capabilities"
-          description="What this release (Phase 3b: MQTT bridge) provides."
+          description="What this release (Phase 4: operator access and retention) provides."
           className="xl:col-span-2"
         >
           <ul className="divide-y divide-line">

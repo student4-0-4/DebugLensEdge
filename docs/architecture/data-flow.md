@@ -4,7 +4,31 @@ This document describes how data moves through DebugLens Edge: first the flows
 that exist today, then the full evidence pipeline, of which the first stages
 exist. The decisions behind the flow are recorded in
 [ADR-006](decisions/ADR-006-data-flow.md) and, for ingestion,
-[ADR-008](decisions/ADR-008-authenticated-ingestion.md).
+[ADR-008](decisions/ADR-008-authenticated-ingestion.md); reading and deleting
+stored data in [ADR-010](decisions/ADR-010-operator-access-and-retention.md).
+
+## Operators reading stored data (implemented, Phase 4)
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant O as Operator (API host)
+    participant B as Browser (dashboard)
+    participant A as API (debuglens-api)
+
+    O->>A: debuglens-api operators add name<br/>(stores the hash of a new dlo_ token)
+    O->>B: paste the token on the sign-in page
+    B->>A: GET /api/v1/operators/me<br/>Authorization: Bearer token
+    A-->>B: 200 {"name": ...}
+    Note over B: token kept in the tab's session storage only
+    B->>A: GET /api/v1/devices, GET /api/v1/events?filters&cursor
+    alt token rotated or revoked
+        A-->>B: 401: the tab signs out
+    else
+        A-->>B: 200 devices, or a page of stored v1 events with next_cursor
+    end
+    Note over A: Logs the operator's name and the number of items,<br/>never the token, the filters, or event content
+```
 
 ## Event ingestion (implemented, Phase 3)
 
@@ -137,7 +161,8 @@ same-origin production topology locally.
 ## Target: the evidence pipeline
 
 Stages 1 to 5 exist (buffering, ingestion, and storage since Phase 3), with
-the limits noted below; stages 6 to 9 and the query API are planned.
+the limits noted below, and so does the part of stage 9 that lists devices and
+events (Phase 4); stages 6 to 8 are planned.
 
 ```mermaid
 flowchart LR
@@ -218,11 +243,11 @@ These hold for every stage, today and in the future:
 - **Bounded input.** Every field from outside has a size limit, so a single
   device cannot exhaust the installation.
 
-## Data lifecycle (planned)
+## Data lifecycle
 
 | Concern      | Plan                                                                      |
 | ------------ | ------------------------------------------------------------------------- |
-| Retention    | Configurable per event kind; expired events are deleted, not archived elsewhere. Until then, events are kept until the database is deleted. |
-| Deletion     | Operators can delete a device's data entirely. Revoking a device today stops new events but keeps stored ones. |
+| Retention    | Implemented: days per event kind, counted from receipt, off unless configured. Expired events are deleted at startup and hourly, not archived elsewhere. |
+| Deletion     | Implemented: `debuglens-api devices delete <device-id> --yes` deletes a device and all its events. Revoking a device stops new events but keeps stored ones. Deletion over HTTP is planned with operator roles and an audit log. |
 | Export       | Operators can export evidence for an incident (planned "Incident Capsule"). |
-| Access       | Through the authenticated API only; the dashboard never reads storage directly. |
+| Access       | Implemented: through the API with an operator token only; the dashboard never reads storage directly. |

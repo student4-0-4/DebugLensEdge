@@ -2,8 +2,10 @@
 
 - **Status:** Accepted (Phase 3 implements push-based HTTP ingestion with
   per-device authentication and idempotent storage, see
-  [ADR-008](ADR-008-authenticated-ingestion.md), and Phase 3b the MQTT bridge,
-  see [ADR-009](ADR-009-mqtt-bridge.md); the analysis stages are planned)
+  [ADR-008](ADR-008-authenticated-ingestion.md), Phase 3b the MQTT bridge,
+  see [ADR-009](ADR-009-mqtt-bridge.md), and Phase 4 the operators' query API,
+  see [ADR-010](ADR-010-operator-access-and-retention.md); the analysis stages
+  are planned)
 - **Date:** 2026-11-24
 
 ## Context

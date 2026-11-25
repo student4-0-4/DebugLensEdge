@@ -25,18 +25,18 @@ sending members of a newer minor version.
 - Errors: RFC 9457 problem details (see [Errors](#errors)).
 - The OpenAPI document is served at `/api/openapi.json` and Swagger UI at
   `/api/docs` when API docs are enabled (development default).
-- **Authentication:** `POST /api/v1/events` requires a device token (see
-  below). All other endpoints are unauthenticated, and there is no operator
-  authentication yet. The API binds to `127.0.0.1` by default and speaks plain
-  HTTP: do not expose it beyond trusted networks without a TLS-terminating
-  reverse proxy.
+- **Authentication:** `POST /api/v1/events` requires a device token, and the
+  operator endpoints (`GET /api/v1/operators/me`, `GET /api/v1/devices`,
+  `GET /api/v1/events`) require an operator token (see
+  [Operator endpoints](#operator-endpoints)). The health endpoints and
+  `POST /api/v1/events/validate` need no token. The API binds to `127.0.0.1`
+  by default and speaks plain HTTP: do not expose it beyond trusted networks
+  without a TLS-terminating reverse proxy.
 
 ### `GET /api/v1/health/live`
 
 Liveness probe: reports that the API process is running and able to serve
-requests. It performs no dependency checks. The event database is opened when
-the server starts, and the server does not start without it; a readiness probe
-(`/api/v1/health/ready`) covering the database is planned.
+requests. It performs no dependency checks; see the readiness probe below.
 
 **Response `200 OK`**
 
@@ -64,6 +64,15 @@ from an allowlisted origin are answered by the CORS layer.
 **Client expectations.** The dashboard validates the payload at runtime and
 treats anything else as an error state; see the connection states in the
 [system design](../architecture/system-design.md#web-dashboard-appsdashboard).
+
+### `GET /api/v1/health/ready`
+
+Readiness probe: reports whether the API can serve requests that need the
+database. Needs no token and reveals nothing but up or down.
+
+**Response `200 OK`:** `{"status": "ready", "checks": {"database": "ok"}}`.
+**`503 Service Unavailable`** (problem details) while the database cannot be
+used. Both carry `Cache-Control: no-store`.
 
 ### `POST /api/v1/events`
 
@@ -141,8 +150,9 @@ request body.
 | `429`  | The device exceeded its rate limit. `Retry-After` gives the seconds to wait.               | Retry after waiting.       |
 | `503`  | The event store is unavailable.                                                            | Retry later, with backoff. |
 
-Also `400` for an invalid `Content-Length` header and `405` for other methods
-(`Allow: POST`). The checks run in this order: authentication, rate limit,
+Also `400` for an invalid `Content-Length` header and `405` for methods other
+than `GET` (the operator listing below) and `POST`. The checks run in this
+order: authentication, rate limit,
 content type, size, batch shape, then each event. Nothing about the body is
 examined before the device is authenticated.
 
@@ -235,6 +245,92 @@ Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/api/v1/events/validate
   -ContentType 'application/json' -InFile examples/events/v1/telemetry-temperature.json
 ```
 
+### Operator endpoints
+
+Read-only access to stored data for operators
+([ADR-010](../architecture/decisions/ADR-010-operator-access-and-retention.md)).
+
+**Authentication:** `Authorization: Bearer <operator token>`. An operator token
+is issued on the API host with `debuglens-api operators add <name>` (see the
+[API README](../../apps/api/README.md#managing-operators)). Device tokens are not
+accepted here, and operator tokens are not accepted for ingestion. A missing,
+unknown, rotated, or revoked token gets `401` with
+`WWW-Authenticate: Bearer realm="debuglens-operators"` (plus
+`error="invalid_token"` when a token was sent). A `503` means the event store
+is unavailable.
+
+#### `GET /api/v1/operators/me`
+
+`200 OK` with `{"name": "alice"}`: the operator the token belongs to. The
+dashboard uses it to check a token at sign-in.
+
+#### `GET /api/v1/devices`
+
+`200 OK` with every registered device, ordered by id:
+
+```json
+{
+  "devices": [
+    {
+      "device_id": "greenhouse-node-07",
+      "status": "active",
+      "registered_at": "2026-11-25T10:00:00Z",
+      "token_issued_at": "2026-11-25T10:00:00Z",
+      "revoked_at": null,
+      "event_count": 3,
+      "last_received_at": "2026-11-25T12:00:01.123456Z"
+    }
+  ]
+}
+```
+
+`status` is `active` or `revoked`; `last_received_at` is `null` for a device
+whose events were never stored.
+
+#### `GET /api/v1/events`
+
+`200 OK` with one page of stored events, newest `occurred_at` first (events
+that occurred at the same time are ordered by event id):
+
+```json
+{
+  "events": [
+    {
+      "received_at": "2026-11-25T12:00:01.123456Z",
+      "event": { "schema_version": "1.0", "event_id": "0193f0c2-...", "kind": "telemetry", "...": "..." }
+    }
+  ],
+  "next_cursor": "WzE3OTU2MDgwMDAxMjM0NTYsIjAxOTMuLi4iXQ"
+}
+```
+
+Each `event` is the stored document of the event contract v1.0, exactly as it
+was accepted. Pass `next_cursor` as `cursor` to get the next, older page; it is
+`null` on the last page. Pages stay stable while new events arrive.
+
+| Query parameter | Meaning                                                                  |
+| --------------- | ------------------------------------------------------------------------ |
+| `device_id`     | Only events of this device.                                              |
+| `kind`          | Only `telemetry`, `log`, or `security` events.                           |
+| `min_severity`  | Only events at least this severe (`debug` < `info` < `notice` < `warning` < `error` < `critical`). |
+| `since`, `until` | Only events that occurred at or after `since` and before `until` (RFC 3339 with an offset). |
+| `limit`         | Events per page, 1 to 100 (default 50).                                   |
+| `cursor`        | `next_cursor` of the previous page.                                       |
+
+Unknown parameters, timestamps without an offset, and cursors that this API
+did not issue are answered with `422` and an `errors` list (for example
+`{"path": "/query/cursor", ...}`).
+
+```bash
+curl -s "http://127.0.0.1:8000/api/v1/events?kind=log&min_severity=warning" \
+  -H "Authorization: Bearer $DEBUGLENS_OPERATOR_TOKEN"
+```
+
+```powershell
+Invoke-RestMethod -Uri 'http://127.0.0.1:8000/api/v1/events?kind=log&min_severity=warning' `
+  -Headers @{ Authorization = "Bearer $env:DEBUGLENS_OPERATOR_TOKEN" }
+```
+
 ### Errors
 
 Every error response is an RFC 9457 problem details document with the media
@@ -268,9 +364,10 @@ in `DEBUGLENS_API_CORS_ALLOWED_ORIGINS`:
   (the Vite dev server). Default in `production`: no origin.
 - Wildcards (`*`) are rejected at startup, as are values that are not plain
   `scheme://host[:port]` origins.
-- Allowed methods: `GET`. Credentials: not allowed. Preflight results are
-  cached for 10 minutes. (The event endpoints are meant for devices and tools:
-  browsers on other origins cannot send events.)
+- Allowed methods: `GET`. Allowed request header: `Authorization` (the
+  dashboard sends operator tokens as bearer headers). Credentials (cookies):
+  not allowed. Preflight results are cached for 10 minutes. (Sending events is
+  for devices and tools: browsers on other origins cannot `POST` events.)
 
 ## MQTT topics (MQTT bridge)
 

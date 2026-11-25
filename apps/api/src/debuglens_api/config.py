@@ -13,6 +13,8 @@ from urllib.parse import urlsplit
 from pydantic import Field, ValidationError, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
+from debuglens import EventKind
+
 ENV_PREFIX: Final = "DEBUGLENS_API_"
 
 Environment = Literal["development", "production"]
@@ -48,6 +50,11 @@ class Settings(BaseSettings):
             working directory.
         ingest_rate_limit_per_minute: Ingestion requests each device may make
             per minute; bursts of up to a sixth of this are allowed.
+        retention_days_telemetry: Days to keep telemetry events, counted from
+            their receipt. ``None`` (unset) keeps them.
+        retention_days_log: Days to keep log events. ``None`` keeps them.
+        retention_days_security: Days to keep security events. ``None`` keeps
+            them.
     """
 
     model_config = SettingsConfigDict(
@@ -67,6 +74,9 @@ class Settings(BaseSettings):
     api_docs_enabled: bool | None = None
     data_dir: Path = Path("data")
     ingest_rate_limit_per_minute: int = Field(default=120, ge=1, le=100_000)
+    retention_days_telemetry: int | None = Field(default=None, ge=1, le=36_500)
+    retention_days_log: int | None = Field(default=None, ge=1, le=36_500)
+    retention_days_security: int | None = Field(default=None, ge=1, le=36_500)
 
     @field_validator("environment", "log_format", mode="before")
     @classmethod
@@ -112,6 +122,16 @@ class Settings(BaseSettings):
     def database_path(self) -> Path:
         """The SQLite database holding registered devices and ingested events."""
         return self.data_dir / "debuglens.sqlite3"
+
+    @property
+    def retention_days(self) -> dict[EventKind, int]:
+        """Days to keep events, for each kind that has a retention period."""
+        configured = {
+            EventKind.TELEMETRY: self.retention_days_telemetry,
+            EventKind.LOG: self.retention_days_log,
+            EventKind.SECURITY: self.retention_days_security,
+        }
+        return {kind: days for kind, days in configured.items() if days is not None}
 
 
 def normalize_cors_origin(origin: str) -> str:

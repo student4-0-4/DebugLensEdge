@@ -4,6 +4,7 @@ import { useLocation } from 'react-router'
 
 import { findNavigationEntry } from '../../app/navigation'
 import { ApiStatusIndicator } from '../../features/api-health/ApiStatusIndicator'
+import { OperatorStatus } from '../../features/operator-session/OperatorStatus'
 import { Brand } from './Brand'
 import { MOBILE_NAVIGATION_ID } from './Sidebar'
 
@@ -13,7 +14,7 @@ interface TopBarProps {
   readonly menuButtonRef: RefObject<HTMLButtonElement | null>
 }
 
-/** Top bar: navigation toggle (small screens), location, and API status. */
+/** Top bar: navigation toggle (small screens), location, operator, and API status. */
 export function TopBar({ navigationOpen, onToggleNavigation, menuButtonRef }: TopBarProps) {
   const { pathname } = useLocation()
   const current = findNavigationEntry(pathname)
@@ -41,7 +42,8 @@ export function TopBar({ navigationOpen, onToggleNavigation, menuButtonRef }: To
           <span className="text-fg-muted">{current.item.label}</span>
         </p>
       ) : null}
-      <div className="ml-auto">
+      <div className="ml-auto flex items-center gap-3">
+        <OperatorStatus />
         <ApiStatusIndicator />
       </div>
     </header>

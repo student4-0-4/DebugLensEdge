@@ -27,9 +27,9 @@ structural changes.
 ## Ground rules
 
 1. **Stay within the current phase.** Implement only what the task asks for.
-   Do not start future-phase features (PostgreSQL, retention, query API,
-   operator authentication, payload mappings in the MQTT bridge, detection
-   rules, correlation, Incident Capsule, AI) unless asked.
+   Do not start future-phase features (PostgreSQL, operator roles, audit log,
+   deletion over HTTP, payload mappings in the MQTT bridge, detection rules,
+   correlation, Incident Capsule, AI) unless asked.
 2. **No fake functionality.** No placeholder APIs that pretend to work, no
    decorative controls that do nothing, and no fabricated data in the
    dashboard (device counts, incidents, scores, traffic). Missing capabilities
@@ -77,8 +77,13 @@ Follow [docs/security/baseline.md](docs/security/baseline.md). In particular:
 - Never commit secrets, real configuration, database files, or bridge token
   files. New settings go into `.env.example` (a test checks that every API and
   bridge setting is documented).
-- Device tokens are shown once and stored only as hashes; never log them,
-  echo them in responses, or write them anywhere else.
+- Device (`dlt_`) and operator (`dlo_`) tokens are shown once and stored only
+  as hashes; never log them, echo them in responses, or write them anywhere
+  else, and never accept one kind in place of the other. Stored data is
+  readable over HTTP only with an operator token (ADR-010).
+- The dashboard keeps the operator token in the tab's session storage only
+  (never cookies or local storage) and renders event content as text, never
+  as HTML.
 - Values reach SQL only as bound parameters; never format them into SQL text.
 - No network scanning, device probing, remote device commands, or automatic
   remediation.
@@ -104,9 +109,11 @@ pnpm install
 uv run debuglens-api            # API on http://127.0.0.1:8000
 pnpm dev                        # dashboard on http://localhost:5173
 
-# Devices (database in DEBUGLENS_API_DATA_DIR, default data/)
+# Devices and operators (database in DEBUGLENS_API_DATA_DIR, default data/)
 uv run debuglens-api devices add <device-id>     # prints the token once
-uv run debuglens-api devices list                # also: rotate, revoke
+uv run debuglens-api devices list                # also: rotate, revoke, delete --yes
+uv run debuglens-api operators add <name>        # operator token for the dashboard
+uv run debuglens-api operators list              # also: rotate, revoke
 
 # MQTT bridge (needs DEBUGLENS_BRIDGE_TOKENS_FILE and an MQTT broker)
 uv run debuglens-mqtt-bridge

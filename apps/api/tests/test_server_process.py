@@ -109,10 +109,10 @@ def _get(port: int, path: str) -> int:
         connection.close()
 
 
-def _register(device_id: str) -> str:
-    """Register a device with the CLI, as an operator would, and return its token."""
+def _register(device_id: str, kind: str = "devices") -> str:
+    """Register a device (or operator) with the CLI, as an operator would; return the token."""
     completed = subprocess.run(
-        [sys.executable, "-m", "debuglens_api", "devices", "add", device_id],
+        [sys.executable, "-m", "debuglens_api", kind, "add", device_id],
         capture_output=True,
         text=True,
         check=False,
@@ -120,6 +120,18 @@ def _register(device_id: str) -> str:
     )
     assert completed.returncode == 0, completed.stderr
     return completed.stdout.strip()
+
+
+def _get_json(port: int, path: str, token: str | None) -> tuple[int, dict[str, object]]:
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    try:
+        headers = {} if token is None else {"Authorization": f"Bearer {token}"}
+        connection.request("GET", path, headers=headers)
+        response = connection.getresponse()
+        body: dict[str, object] = json.loads(response.read())
+        return response.status, body
+    finally:
+        connection.close()
 
 
 def _reading(device_id: str, value: float) -> Event:
@@ -213,3 +225,36 @@ def test_devices_deliver_events_with_the_sdk_exactly_once(tmp_path: Path) -> Non
     assert token not in server.output
     assert limited_token not in server.output
     assert "canary-content-never-logged" not in server.output
+
+
+def test_operators_read_stored_events_over_http() -> None:
+    device_token = _register("e2e-node")
+    operator_token = _register("alice", "operators")
+    readings = [_reading("e2e-node", value) for value in (20.5, 21.0, 21.5)]
+
+    with _server() as server:
+        HttpTransport(server.url, device_token).send(readings)
+        events_status, events = _get_json(server.port, "/api/v1/events?limit=2", operator_token)
+        devices_status, devices = _get_json(server.port, "/api/v1/devices", operator_token)
+        refused_status, _ = _get_json(server.port, "/api/v1/events", device_token)
+        ready_status, ready = _get_json(server.port, "/api/v1/health/ready", None)
+
+    assert events_status == 200
+    page = events["events"]
+    assert isinstance(page, list)
+    assert len(page) == 2
+    assert {item["event"]["event_id"] for item in page} <= {str(e.event_id) for e in readings}
+    assert events["next_cursor"] is not None
+    assert devices_status == 200
+    device_list = devices["devices"]
+    assert isinstance(device_list, list)
+    [device] = device_list
+    assert (device["device_id"], device["status"], device["event_count"]) == (
+        "e2e-node",
+        "active",
+        3,
+    )
+    assert refused_status == 401  # a device token cannot read stored data
+    assert (ready_status, ready) == (200, {"status": "ready", "checks": {"database": "ok"}})
+    assert operator_token not in server.output
+    assert device_token not in server.output

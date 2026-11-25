@@ -3,27 +3,33 @@
 The HTTP API service of [DebugLens Edge](../../README.md), built with FastAPI
 and Pydantic v2.
 
-> **Status: Phase 3.** The service ingests event batches from registered
-> devices and stores them in a local SQLite database, using the
-> [Python SDK](../../packages/python-sdk/README.md)'s event model for
-> validation. Querying stored events, operator authentication, and incident
-> and rule endpoints are planned (see the [roadmap](../../ROADMAP.md)) and
-> intentionally do not exist yet.
+> **Status: Phase 4.** The service ingests event batches from registered
+> devices, stores them in a local SQLite database (validated with the
+> [Python SDK](../../packages/python-sdk/README.md)'s event model), lets
+> signed-in operators read devices and events, and deletes expired events when
+> retention is configured. A PostgreSQL adapter and incident and rule
+> endpoints are planned (see the [roadmap](../../ROADMAP.md)) and intentionally
+> do not exist yet.
 
 ## Endpoints
 
-| Method | Path                       | Description                                         |
-| ------ | -------------------------- | --------------------------------------------------- |
-| GET    | `/api/v1/health/live`      | Liveness probe. Returns `200` while serving.        |
-| POST   | `/api/v1/events`           | Stores a batch of 1 to 100 events (at most 1 MiB) from the device that the bearer token belongs to, once per event id, and reports what happened to each event. Rate-limited per device. |
-| POST   | `/api/v1/events/validate`  | Checks one event (JSON, at most 64 KiB) against the event contract v1.0 and reports every issue. Stores nothing. |
-| GET    | `/api/openapi.json`        | OpenAPI document (development default only).        |
-| GET    | `/api/docs`                | Swagger UI (development default only; loads its assets from a CDN). |
+| Method | Path                       | Token    | Description                                         |
+| ------ | -------------------------- | -------- | --------------------------------------------------- |
+| GET    | `/api/v1/health/live`      | none     | Liveness probe. Returns `200` while serving.        |
+| GET    | `/api/v1/health/ready`     | none     | Readiness probe: `200` while the database can be used, else `503`. |
+| POST   | `/api/v1/events`           | device   | Stores a batch of 1 to 100 events (at most 1 MiB) from the token's device, once per event id, and reports what happened to each event. Rate-limited per device. |
+| POST   | `/api/v1/events/validate`  | none     | Checks one event (JSON, at most 64 KiB) against the event contract v1.0 and reports every issue. Stores nothing. |
+| GET    | `/api/v1/operators/me`     | operator | Names the signed-in operator.                       |
+| GET    | `/api/v1/devices`          | operator | Lists devices with status, event count, and last receipt. |
+| GET    | `/api/v1/events`           | operator | Lists stored events, newest first, with filters and cursor pagination. |
+| GET    | `/api/openapi.json`        | none     | OpenAPI document (development default only).        |
+| GET    | `/api/docs`                | none     | Swagger UI (development default only; loads its assets from a CDN). |
 
 Errors are RFC 9457 problem details (`application/problem+json`) that never
 echo request input. The contracts are documented in
 [docs/api/contracts.md](../../docs/api/contracts.md), the design in
-[ADR-008](../../docs/architecture/decisions/ADR-008-authenticated-ingestion.md).
+[ADR-008](../../docs/architecture/decisions/ADR-008-authenticated-ingestion.md)
+and [ADR-010](../../docs/architecture/decisions/ADR-010-operator-access-and-retention.md).
 
 ## Running
 
@@ -50,10 +56,13 @@ while it is running:
 
 ```bash
 uv run debuglens-api devices add greenhouse-node-07     # prints the new token once
-uv run debuglens-api devices list                       # status and event count per device
+uv run debuglens-api devices list                       # status, last receipt, and event count
 uv run debuglens-api devices rotate greenhouse-node-07  # new token; the old one stops working
 uv run debuglens-api devices revoke greenhouse-node-07  # token stops working; events are kept
+uv run debuglens-api devices delete greenhouse-node-07 --yes   # device and all its events, for good
 ```
+
+Without `--yes`, `devices delete` only says how many events it would delete.
 
 The token is the only output on standard output, so it can be captured, for
 example with `TOKEN=$(uv run debuglens-api devices add node-2)` in POSIX shells
@@ -64,8 +73,34 @@ digits, and `.`, `_`, `:`, `@`, `/`, `-`; at most 128 characters), and every
 event a device sends must carry its id in `source.device_id`.
 
 Commands exit with `0` on success, `1` when the device is unknown or already
-registered (or the database is unusable), and `2` for invalid arguments or
-configuration.
+registered, a deletion is not confirmed, or the database is unusable, and `2`
+for invalid arguments or configuration.
+
+## Managing operators
+
+Operators read stored devices and events, in the dashboard or through the
+operator endpoints. Register each operator on the API host; their token is
+printed once, like a device token:
+
+```bash
+uv run debuglens-api operators add alice      # prints the new operator token once
+uv run debuglens-api operators list
+uv run debuglens-api operators rotate alice   # new token; the old one stops working
+uv run debuglens-api operators revoke alice   # token stops working
+```
+
+Operator tokens start with `dlo_`, device tokens with `dlt_`; neither works in
+place of the other. Every operator can read every device's data. In the
+dashboard, the token is kept in the browser tab only and forgotten when the tab
+closes.
+
+## Retention
+
+Events are kept until they are deleted, unless a retention period is set for
+their kind: `DEBUGLENS_API_RETENTION_DAYS_TELEMETRY`, `..._LOG`, and
+`..._SECURITY`, in days. Age counts from when the API received an event, so a
+wrong device clock cannot shorten or extend it. The API deletes expired events
+at startup and then every hour and logs how many it deleted.
 
 ## Configuration
 
@@ -84,6 +119,7 @@ All settings come from environment variables prefixed with `DEBUGLENS_API_`
 | `DEBUGLENS_API_API_DOCS_ENABLED`     | `true` in development, `false` in production    |
 | `DEBUGLENS_API_DATA_DIR`             | `data` (relative to the working directory)      |
 | `DEBUGLENS_API_INGEST_RATE_LIMIT_PER_MINUTE` | `120` requests per device and minute    |
+| `DEBUGLENS_API_RETENTION_DAYS_TELEMETRY`, `..._LOG`, `..._SECURITY` | unset: keep events of that kind |
 
 Invalid configuration stops the server at startup with a message naming the
 offending variable. Wildcard CORS origins are always rejected.
@@ -93,18 +129,19 @@ offending variable. Wildcard CORS origins are always rejected.
 Logs go to standard output, one record per line: JSON by default, or readable
 text with `DEBUGLENS_API_LOG_FORMAT=console`. Each HTTP request produces one
 `request completed` record with method, path, status code, and duration;
-ingestion adds an `events ingested` record with the device id and counts.
-Client addresses, query strings, headers, bodies, tokens, and event content are
-never logged.
+ingestion adds an `events ingested` record with the device id and counts, and
+operator queries an `events listed` or `devices listed` record with the
+operator's name and the number of items. Client addresses, query strings,
+headers, bodies, tokens, and event content are never logged.
 
-## Exposing the API to devices
+## Exposing the API
 
-The API speaks plain HTTP and binds to `127.0.0.1` by default. Device tokens
-are bearer credentials, so before devices on other machines connect, put a
-TLS-terminating reverse proxy in front of the API and give devices its
-`https://` URL; the SDK refuses to send tokens over plain HTTP to remote hosts.
-Only ingestion is authenticated: there is no operator authentication yet, so
-keep the other endpoints off untrusted networks.
+The API speaks plain HTTP and binds to `127.0.0.1` by default. Device and
+operator tokens are bearer credentials, so before devices or operators on other
+machines connect, put a TLS-terminating reverse proxy in front of the API and
+use its `https://` URL; the SDK refuses to send tokens over plain HTTP to
+remote hosts. The health endpoints and `POST /api/v1/events/validate` need no
+token.
 
 ## Tests
 
