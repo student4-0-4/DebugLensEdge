@@ -1,8 +1,9 @@
 # ADR-003: A versioned event envelope as the core contract
 
-- **Status:** Accepted. The v1 contract itself is a **draft** until it is
-  finalized in Phase 2.
-- **Date:** 2026-11-24
+- **Status:** Accepted. Contract v1.0 was finalized in Phase 2; see
+  [ADR-007](ADR-007-event-contract-v1-implementation.md) for the final rules
+  and the SDK implementation.
+- **Date:** 2026-11-24 (updated 2026-11-25)
 
 ## Context
 
@@ -46,9 +47,9 @@ breaking deployed devices.
 9. **Security events are observations, not instructions.** Nothing in an event
    ever causes an action.
 
-Phase 1 delivers the documented draft, three validated example events, and
-contract tests (`tests/test_event_schema_v1.py`). No component produces or
-consumes events yet.
+Phase 1 delivered the documented draft. Phase 2 finalized v1.0, implemented
+it in the SDK, and added contract tests that keep the schema and the SDK in
+sync ([ADR-007](ADR-007-event-contract-v1-implementation.md)).
 
 ## Consequences
 
@@ -61,8 +62,8 @@ consumes events yet.
 **Negative**
 
 - Producers must map their native formats onto the envelope.
-- The draft may change before Phase 2 finalizes it; nothing may depend on it
-  until then.
+- Within v1, changes are limited to additive, optional members; anything else
+  needs event v2 and a migration path for deployed devices.
 
 ## Alternatives considered
 

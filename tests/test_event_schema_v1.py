@@ -1,4 +1,7 @@
-"""Contract tests for the draft event schema (schemas/event-v1.schema.json)."""
+"""Contract tests for the event schema v1.0 (schemas/event-v1.schema.json).
+
+Agreement between the schema and the SDK is tested in test_sdk_schema_contract.py.
+"""
 
 import copy
 import json

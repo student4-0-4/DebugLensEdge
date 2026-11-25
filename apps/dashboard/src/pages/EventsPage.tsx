@@ -15,9 +15,9 @@ export function EventsPage() {
           Event ingestion is not implemented in this release, so no events are collected or stored.
         </p>
         <p>
-          The versioned event contract is published as a draft in{' '}
-          <code>schemas/event-v1.schema.json</code> and will be finalized with the core event model
-          in Phase 2.
+          The event contract v1.0 (<code>schemas/event-v1.schema.json</code>) is stable: the Python
+          SDK builds and validates events, and the API checks a single event without storing it at{' '}
+          <code>POST /api/v1/events/validate</code>. Collection arrives with ingestion in Phase 3.
         </p>
       </EmptyState>
     </>

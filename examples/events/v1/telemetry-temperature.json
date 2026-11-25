@@ -9,7 +9,7 @@
   "source": {
     "device_id": "greenhouse-node-07",
     "component": "sensor-reader",
-    "sdk": { "name": "debuglens", "version": "0.1.0" }
+    "sdk": { "name": "debuglens-python", "version": "0.1.0" }
   },
   "attributes": {
     "zone": "north",

@@ -1,13 +1,14 @@
 # DebugLens Edge Python SDK (`debuglens`)
 
 The standalone Python SDK of [DebugLens Edge](../../README.md), an open-source,
-local-first IoT diagnostics and security intelligence platform.
+local-first IoT diagnostics and security intelligence platform, and the
+reference implementation of the
+[event contract v1.0](../../docs/api/contracts.md#event-contract-v10).
 
-> **Status: pre-alpha (0.1.x).** This release contains only the package
-> foundation: an importable, typed `debuglens` package with version metadata.
-> It does **not** yet provide event capture, diagnostics, or any network
-> transport. Those arrive with the core event model in Phase 2 (see the
-> project [roadmap](../../ROADMAP.md)).
+> **Status: pre-alpha (0.1.x).** The SDK builds, validates, serializes,
+> parses, and redacts events. It does **not** send them anywhere yet: transport
+> and buffering arrive with ingestion in Phase 3 (see the
+> [roadmap](../../ROADMAP.md)).
 
 ## Design constraints
 
@@ -16,14 +17,14 @@ These constraints are enforced by tests and lint rules, not just documented:
 - **Zero runtime dependencies.** The wheel declares no `Requires-Dist`
   entries and installs on a bare Python 3.11+ interpreter.
 - **Independent of the backend.** The SDK never imports FastAPI, Starlette,
-  Pydantic, SQLAlchemy, database drivers, or the `debuglens_api` service
-  (Ruff `banned-api` rules plus an import-isolation test).
-- **Local-first.** Importing the SDK performs no network access. Basic local
-  functionality will never require an Internet connection.
+  Pydantic, SQLAlchemy, database drivers, or the `debuglens_api` service.
+- **Local-first.** Importing or using the SDK performs no network access.
+- **Valid by construction.** Every object validates itself when it is created,
+  so an invalid event cannot exist.
 - **Typed.** The package ships a `py.typed` marker (PEP 561).
 
-See [ADR-002](../../docs/architecture/decisions/ADR-002-core-sdk.md) for the
-reasoning.
+See [ADR-002](../../docs/architecture/decisions/ADR-002-core-sdk.md) and
+[ADR-007](../../docs/architecture/decisions/ADR-007-event-contract-v1-implementation.md).
 
 ## Installation
 
@@ -40,14 +41,115 @@ Or install it directly from a checkout:
 python -m pip install ./packages/python-sdk
 ```
 
-## Usage
+## Building events
+
+An event has a name, a source, and a payload. The payload type determines the
+event kind (`telemetry`, `log`, or `security`).
 
 ```python
-import debuglens
+from debuglens import Event, Source, TelemetryPayload
 
-print(debuglens.__version__)  # "0.1.0"
-print(debuglens.version)  # alias of __version__
+source = Source(device_id="greenhouse-node-07", component="sensor-reader")
+
+event = Event(
+    name="sensor.temperature",
+    source=source,
+    payload=TelemetryPayload(metric="temperature", value=21.7, unit="Cel"),
+    attributes={"zone": "north", "firmware.version": "1.4.2"},
+)
+
+event.kind  # EventKind.TELEMETRY
+event.event_id  # a new UUIDv7
+event.to_json()  # compact JSON, ready to store or send
 ```
+
+Defaults: `severity` is `info`, `occurred_at` is now (UTC), `event_id` is a new
+UUIDv7, and `source.sdk` records this SDK (`debuglens-python` and its version).
+
+Log entries and security observations work the same way:
+
+```python
+from debuglens import ExceptionInfo, LogPayload, SecurityPayload, Severity
+
+try:
+    read_sensor()
+except TimeoutError as error:
+    failure = Event(
+        name="sensor.read_failed",
+        source=source,
+        severity=Severity.ERROR,
+        payload=LogPayload(
+            message="Sensor did not answer",
+            logger="app.sensors",
+            exception=ExceptionInfo.from_exception(error),
+        ),
+    )
+
+login = Event(
+    name="auth.login_failed",
+    source=source,
+    severity="warning",  # enum values are accepted as strings
+    payload=SecurityPayload(category="authentication", action="login", outcome="failure"),
+)
+```
+
+Events are immutable: use `dataclasses.replace(event, ...)` to derive a
+modified copy (it is validated again).
+
+## Validation
+
+Every class validates itself on construction and raises
+`EventValidationError`, which lists every problem with a JSON Pointer path.
+Messages never repeat the offending value, so they are safe to log.
+
+```python
+from debuglens import Event, EventValidationError
+
+try:
+    Event(name="Sensor Temperature", source=source, payload=payload, attributes={"Zone": 1})
+except EventValidationError as error:
+    for issue in error.issues:
+        print(issue.path, issue.message)
+# /name must be a dotted lowercase name such as 'sensor.temperature' (...)
+# /attributes/Zone attribute name must be a dotted lowercase name of at most 128 characters
+```
+
+## Parsing untrusted JSON
+
+`Event.from_json` accepts `str` or `bytes` and treats them as untrusted: input
+over 65,536 bytes is rejected before decoding, and duplicate member names,
+`NaN`/`Infinity`, unknown members, and excessive nesting are rejected.
+
+```python
+event = Event.from_json(received_bytes)  # raises EventValidationError if invalid
+same = Event.from_dict(event.to_dict())  # from an already decoded object
+```
+
+## Redaction
+
+`Redactor` removes secrets and e-mail addresses before events leave the
+process. It is deterministic and keeps the event id.
+
+```python
+from debuglens import Redactor
+
+safe = Redactor().redact(event)
+```
+
+It replaces the values of attributes whose names indicate secrets (for example
+`wifi.password`, `access_token`) and, in log messages, exception details, and
+string attributes, credentials in URLs, authorization headers,
+`password=...`-style pairs, JSON Web Tokens, AWS access key ids, private key
+blocks, and e-mail addresses. IPv4 redaction is opt-in:
+
+```python
+from debuglens import DEFAULT_REDACTION_RULES, IPV4_ADDRESS_RULE, Redactor
+
+redactor = Redactor(rules=(*DEFAULT_REDACTION_RULES, IPV4_ADDRESS_RULE))
+```
+
+Redaction is a safety net, not a guarantee: keep secrets and personal data out
+of events in the first place.
 
 ## Development
 
@@ -56,6 +158,7 @@ From the repository root:
 ```bash
 uv sync --all-packages                           # install the workspace
 uv run pytest packages/python-sdk/tests          # run the SDK tests
+uv run pytest tests                              # schema and SDK contract tests
 uv run --directory packages/python-sdk mypy      # type-check the SDK
 uv build --package debuglens --out-dir dist/sdk  # build the sdist and wheel
 python scripts/verify_sdk_wheel.py dist/sdk      # isolated install check

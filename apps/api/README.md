@@ -3,20 +3,24 @@
 The HTTP API service of [DebugLens Edge](../../README.md), built with FastAPI
 and Pydantic v2.
 
-> **Status: Phase 1 foundation.** The service currently exposes a single
-> liveness endpoint. Ingestion, device, event, incident, and rule endpoints are
-> planned (see the [roadmap](../../ROADMAP.md)) and intentionally do not exist
-> yet.
+> **Status: Phase 2.** The service exposes a liveness probe and event
+> validation, which uses the [Python SDK](../../packages/python-sdk/README.md)'s
+> event model and stores nothing. Ingestion, device, incident, and rule
+> endpoints are planned (see the [roadmap](../../ROADMAP.md)) and intentionally
+> do not exist yet.
 
 ## Endpoints
 
-| Method | Path                  | Description                                         |
-| ------ | --------------------- | --------------------------------------------------- |
-| GET    | `/api/v1/health/live` | Liveness probe. Returns `200` while serving.        |
-| GET    | `/api/openapi.json`   | OpenAPI document (development default only).        |
-| GET    | `/api/docs`           | Swagger UI (development default only; loads its assets from a CDN). |
+| Method | Path                       | Description                                         |
+| ------ | -------------------------- | --------------------------------------------------- |
+| GET    | `/api/v1/health/live`      | Liveness probe. Returns `200` while serving.        |
+| POST   | `/api/v1/events/validate`  | Checks one event (JSON, at most 64 KiB) against the event contract v1.0 and reports every issue. Stores nothing. |
+| GET    | `/api/openapi.json`        | OpenAPI document (development default only).        |
+| GET    | `/api/docs`                | Swagger UI (development default only; loads its assets from a CDN). |
 
-The response contract is documented in [docs/api/contracts.md](../../docs/api/contracts.md).
+Errors are RFC 9457 problem details (`application/problem+json`) that never
+echo request input. The contracts are documented in
+[docs/api/contracts.md](../../docs/api/contracts.md).
 
 ## Running
 

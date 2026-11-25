@@ -1,9 +1,9 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:debuglens:schema:event:v1",
-  "title": "DebugLens Edge event, version 1 (DRAFT)",
-  "description": "Versioned envelope for evidence collected from IoT devices and applications: telemetry measurements, application log entries, and security-relevant events. DRAFT: this contract is documented in Phase 1 and finalized in Phase 2 (core library and event model). Until it is marked stable it may change without a version bump. Nothing produces or ingests these events yet. See docs/api/contracts.md and ADR-003.",
-  "$comment": "Status: draft. Limits (maxLength, maxProperties) are deliberate: events are untrusted input and must stay bounded.",
+  "title": "DebugLens Edge event, version 1.0",
+  "description": "Versioned envelope for evidence collected from IoT devices and applications: telemetry measurements, application log entries, and security-relevant events. Stable since Phase 2; the Python SDK (debuglens) is the reference implementation. Rules that JSON Schema cannot express (serialized size, calendar-valid timestamps, finite numbers, unique object keys) are normative too: see docs/api/contracts.md and ADR-003.",
+  "$comment": "Limits (maxLength, maxProperties) are deliberate: events are untrusted input and must stay bounded. Text never contains U+0000, which common storage engines reject.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -22,7 +22,7 @@
       "const": "1.0"
     },
     "event_id": {
-      "description": "Unique identifier of this event, generated at the source. UUIDv7 (time-ordered) is recommended; any RFC 9562 UUID is accepted.",
+      "description": "Unique identifier of this event, generated at the source and reused on retries (deduplication key). UUIDv7 (time-ordered) is recommended; any RFC 9562 UUID is accepted.",
       "$ref": "#/$defs/uuid"
     },
     "kind": {
@@ -95,9 +95,10 @@
       "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
     },
     "timestamp": {
+      "description": "RFC 3339 date-time with an explicit offset. Must also be a valid calendar date (enforced by format-aware validators and by the SDK).",
       "type": "string",
       "format": "date-time",
-      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?(Z|[+-]\\d{2}:\\d{2})$",
+      "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\\.[0-9]{1,9})?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])$",
       "maxLength": 40
     },
     "dottedName": {
@@ -134,33 +135,42 @@
           "required": ["name", "version"],
           "properties": {
             "name": { "$ref": "#/$defs/identifier" },
-            "version": { "type": "string", "minLength": 1, "maxLength": 64 }
+            "version": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[^\\u0000]*$"
+            }
           }
         }
       }
     },
     "attributes": {
-      "description": "Flat, bounded key/value context. Values are scalars only: nested structures belong in a dedicated field of a future contract version.",
+      "description": "Flat, bounded key/value context. Values are strings, numbers, or booleans: nested structures and nulls are not allowed (omit unknown values).",
       "type": "object",
       "maxProperties": 64,
       "propertyNames": { "$ref": "#/$defs/dottedName" },
       "additionalProperties": {
-        "type": ["string", "number", "boolean", "null"],
-        "maxLength": 1024
+        "type": ["string", "number", "boolean"],
+        "maxLength": 1024,
+        "pattern": "^[^\\u0000]*$"
       }
     },
     "correlation": {
-      "description": "Identifiers used to link events into evidence chains. Trace identifiers follow the W3C Trace Context format.",
+      "description": "Identifiers used to link events into evidence chains. Trace identifiers follow the W3C Trace Context format (all-zero identifiers are invalid).",
       "type": "object",
       "additionalProperties": false,
+      "minProperties": 1,
       "properties": {
         "trace_id": {
           "type": "string",
-          "pattern": "^[0-9a-f]{32}$"
+          "pattern": "^[0-9a-f]{32}$",
+          "not": { "const": "00000000000000000000000000000000" }
         },
         "span_id": {
           "type": "string",
-          "pattern": "^[0-9a-f]{16}$"
+          "pattern": "^[0-9a-f]{16}$",
+          "not": { "const": "0000000000000000" }
         },
         "parent_event_id": {
           "$ref": "#/$defs/uuid"
@@ -168,7 +178,7 @@
       }
     },
     "telemetryPayload": {
-      "description": "A single numeric measurement.",
+      "description": "A single numeric measurement. The value must be finite.",
       "type": "object",
       "additionalProperties": false,
       "required": ["metric", "value"],
@@ -179,7 +189,8 @@
           "description": "Unit of measure; UCUM case-sensitive codes are recommended (for example 'Cel', '%', 'ms').",
           "type": "string",
           "minLength": 1,
-          "maxLength": 32
+          "maxLength": 32,
+          "pattern": "^[^\\u0000]*$"
         }
       }
     },
@@ -189,16 +200,34 @@
       "additionalProperties": false,
       "required": ["message"],
       "properties": {
-        "message": { "type": "string", "minLength": 1, "maxLength": 8192 },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 8192,
+          "pattern": "^[^\\u0000]*$"
+        },
         "logger": { "$ref": "#/$defs/identifier" },
         "exception": {
           "type": "object",
           "additionalProperties": false,
           "required": ["type"],
           "properties": {
-            "type": { "type": "string", "minLength": 1, "maxLength": 256 },
-            "message": { "type": "string", "maxLength": 2048 },
-            "stacktrace": { "type": "string", "maxLength": 16384 }
+            "type": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256,
+              "pattern": "^[^\\u0000]*$"
+            },
+            "message": {
+              "type": "string",
+              "maxLength": 2048,
+              "pattern": "^[^\\u0000]*$"
+            },
+            "stacktrace": {
+              "type": "string",
+              "maxLength": 16384,
+              "pattern": "^[^\\u0000]*$"
+            }
           }
         }
       }

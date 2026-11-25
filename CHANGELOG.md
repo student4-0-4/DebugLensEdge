@@ -36,3 +36,33 @@ are always listed here). Nothing has been released yet.
   frontend, with actions pinned to commit SHAs.
 - `scripts/verify_sdk_wheel.py`: installs the SDK wheel into a clean virtual
   environment without network access and smoke-tests the import.
+- Phase 2: event contract v1.0 (`schemas/event-v1.schema.json`), finalized from
+  the draft, with normative rules beyond JSON Schema (64 KiB size limit,
+  calendar-valid timestamps, finite numbers, unique member names, valid
+  Unicode, no `null`) documented in ADR-007 and `docs/api/contracts.md`.
+- SDK event model: `Event`, `Source`, `SdkInfo`, `Correlation`,
+  `TelemetryPayload`, `LogPayload`, `ExceptionInfo`, `SecurityPayload`, and
+  their enumerations, validated on construction; `EventValidationError` with
+  JSON Pointer issues that never echo values; `to_dict`/`to_json`;
+  `from_dict`/`from_json` hardened for untrusted input; UUIDv7 `new_event_id`;
+  `ExceptionInfo.from_exception`; deterministic `Redactor` with default rules
+  for secrets and e-mail addresses and an opt-in IPv4 rule.
+- Contract tests (`tests/test_sdk_schema_contract.py`) keeping the SDK and the
+  JSON Schema in sync.
+- API: `POST /api/v1/events/validate` (validates one event with the SDK, stores
+  nothing, 64 KiB limit) and RFC 9457 problem details for every error. The API
+  now depends on the SDK.
+- `examples/sdk/create_events.py`: building, validating, parsing, and redacting
+  events.
+
+### Changed
+
+- Event contract v1 (from the draft): attribute values can no longer be `null`;
+  `correlation` must not be empty; all-zero W3C trace and span ids are
+  invalid; timestamps reject out-of-range times and leap seconds; text must not
+  contain U+0000; patterns use `[0-9]` instead of `\d`.
+- The SDK records its provenance as `debuglens-python` in `source.sdk.name`
+  (the example event was updated accordingly).
+- Error responses of the API (for example `404`) now use
+  `application/problem+json` instead of FastAPI's default `{"detail": ...}`
+  body.

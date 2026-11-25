@@ -1,14 +1,36 @@
 # Data flow
 
-This document describes how data moves through DebugLens Edge: first the flow
-that exists in Phase 1, then the planned evidence pipeline. The decisions behind
-the planned flow are recorded in
-[ADR-006](decisions/ADR-006-data-flow.md).
+This document describes how data moves through DebugLens Edge: first the flows
+that exist today, then the planned evidence pipeline. The decisions behind the
+planned flow are recorded in [ADR-006](decisions/ADR-006-data-flow.md).
 
-## Phase 1: API health monitoring (implemented)
+## Event validation (implemented, Phase 2)
 
-The only data flowing today is the liveness probe between the dashboard and the
-API.
+Producers can check an event against the contract before ingestion exists.
+The API uses the SDK's parser; nothing is stored, and only the outcome is
+logged.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant P as Producer (device code, tool, CI)
+    participant A as API (debuglens-api)
+    participant S as SDK (debuglens, in-process)
+
+    P->>A: POST /api/v1/events/validate<br/>Content-Type: application/json
+    alt body over 64 KiB, or not JSON
+        A-->>P: 413 or 415 problem details
+    else
+        A->>S: Event.from_json(body)
+        S-->>A: Event, or EventValidationError with every issue
+        A-->>P: 200 {"valid": ..., "issues": [...]}
+    end
+    Note over A: Logs "event validated" with valid and issue_count only
+```
+
+## API health monitoring (implemented, Phase 1)
+
+The dashboard polls the liveness probe of the API.
 
 ```mermaid
 sequenceDiagram

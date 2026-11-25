@@ -10,20 +10,19 @@ This document is the entry point to the architecture documentation. It
 describes the target architecture and states precisely which parts exist
 today.
 
-> **Current phase: Phase 1, architecture and repository foundation.** Only the
-> components marked _Implemented_ below exist. Everything else is a documented
-> plan and may change. See the [roadmap](../../ROADMAP.md).
+> **Current phase: Phase 2, core library and event model (complete).** Only
+> the components marked _Implemented_ below exist. Everything else is a
+> documented plan and may change. See the [roadmap](../../ROADMAP.md).
 
 ## Status at a glance
 
 | Component                     | Location               | Status                                                                     |
 | ----------------------------- | ---------------------- | -------------------------------------------------------------------------- |
-| Python SDK (`debuglens`)      | `packages/python-sdk/` | Implemented: package foundation only (version, typing metadata).           |
-| API service (`debuglens-api`) | `apps/api/`            | Implemented: liveness endpoint, configuration, structured logging, CORS.   |
+| Python SDK (`debuglens`)      | `packages/python-sdk/` | Implemented: event model, validation, JSON parsing and serialization, redaction. |
+| API service (`debuglens-api`) | `apps/api/`            | Implemented: liveness, event validation (no storage), problem details, configuration, logging, CORS. |
 | Web dashboard                 | `apps/dashboard/`      | Implemented: shell, navigation, live API connection state, empty states.   |
-| Event contract v1             | `schemas/`             | Draft: documented JSON Schema with validated examples; finalized in Phase 2. |
-| Event model in the SDK        | -                      | Planned (Phase 2).                                                         |
-| Ingestion (HTTP, MQTT bridge) | -                      | Planned.                                                                   |
+| Event contract v1.0           | `schemas/`             | Implemented: stable JSON Schema, kept in sync with the SDK by contract tests. |
+| Ingestion (HTTP, MQTT bridge) | -                      | Planned (Phase 3).                                                         |
 | Persistence (PostgreSQL)      | -                      | Planned.                                                                   |
 | Detection rules               | -                      | Planned.                                                                   |
 | Correlation and hypotheses    | -                      | Planned.                                                                   |
@@ -116,7 +115,8 @@ tests independently ([ADR-001](decisions/ADR-001-monorepo.md)).
   dependency rules, security boundaries, extensibility.
 - [Data flow](data-flow.md): today's flow and the planned evidence pipeline.
 - [Architecture decision records](decisions/): the reasoning behind the
-  structure.
+  structure, including the event contract v1.0
+  ([ADR-007](decisions/ADR-007-event-contract-v1-implementation.md)).
 - [API and event contracts](../api/contracts.md).
 - [Security baseline](../security/baseline.md).
 - [Development guide](../development.md).

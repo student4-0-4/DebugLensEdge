@@ -12,6 +12,7 @@ from debuglens_api.api.v1.router import router as api_v1_router
 from debuglens_api.config import Settings, get_settings
 from debuglens_api.logging_config import configure_logging
 from debuglens_api.middleware import RequestLoggingMiddleware
+from debuglens_api.problems import install_problem_handlers
 
 logger = logging.getLogger(__name__)
 
@@ -59,6 +60,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         telemetry=NATIVE_TELEMETRY_DISABLED,
     )
     app.state.settings = settings
+    install_problem_handlers(app)
     app.include_router(api_v1_router)
 
     cors_origins = settings.resolved_cors_allowed_origins

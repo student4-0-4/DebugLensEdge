@@ -8,10 +8,11 @@ logs, and security-relevant events into **evidence-backed incident
 hypotheses**. It runs entirely on infrastructure you control. AI assistance is
 optional and never required.
 
-> **Project status: Phase 1, architecture and repository foundation.**
+> **Project status: Phase 2, core library and event model.**
 > DebugLens Edge does **not** collect device data, detect threats, or analyze
-> incidents yet. This release establishes the architecture, the standalone
-> Python SDK package, the API service skeleton, and the dashboard shell. See
+> incidents yet. It provides the architecture, a stable event contract (v1.0),
+> a Python SDK that builds, validates, and redacts events, an API that can
+> validate events without storing them, and the dashboard shell. See
 > [Current status](#current-status) and the [roadmap](ROADMAP.md).
 
 ## The problem
@@ -52,10 +53,10 @@ flowchart LR
 
 | Component       | Path                   | Description                                                              |
 | --------------- | ---------------------- | ------------------------------------------------------------------------ |
-| Python SDK      | `packages/python-sdk/` | Standalone package `debuglens`. Zero runtime dependencies, typed.        |
-| API service     | `apps/api/`            | FastAPI service `debuglens-api`: configuration, structured logging, health. |
+| Python SDK      | `packages/python-sdk/` | Standalone package `debuglens`: event model, validation, JSON, redaction. Zero runtime dependencies, typed. |
+| API service     | `apps/api/`            | FastAPI service `debuglens-api`: health, event validation, problem details, configuration, logging. |
 | Dashboard       | `apps/dashboard/`      | React + TypeScript dashboard with a live API connection indicator.       |
-| Contracts       | `schemas/`, `docs/api/` | Versioned HTTP API and event schema (v1 draft).                          |
+| Contracts       | `schemas/`, `docs/api/` | Versioned HTTP API and event contract v1.0.                              |
 
 Read more in the [architecture overview](docs/architecture/overview.md), the
 [system design](docs/architecture/system-design.md), the
@@ -76,13 +77,13 @@ Read more in the [architecture overview](docs/architecture/overview.md), the
 
 | Capability                                   | Status                          |
 | -------------------------------------------- | ------------------------------- |
-| Python SDK package (`import debuglens`, version metadata, `py.typed`) | Implemented   |
+| Event contract v1.0 (JSON Schema, normative rules, examples) | Implemented (stable) |
+| SDK event model: build, validate, serialize, parse, redact events | Implemented |
 | API liveness endpoint `GET /api/v1/health/live` | Implemented                  |
-| Environment-based configuration, CORS allowlist, structured logging | Implemented |
+| API event validation `POST /api/v1/events/validate` (stores nothing) | Implemented |
+| RFC 9457 problem details, configuration, CORS allowlist, structured logging | Implemented |
 | Dashboard shell, navigation, live API connection state | Implemented             |
-| Event contract v1 (JSON Schema with validated examples) | Draft (finalized in Phase 2) |
-| SDK event model, validation, redaction       | Planned (Phase 2)               |
-| Ingestion over HTTP, MQTT bridge             | Planned                         |
+| Ingestion over HTTP, SDK transport, MQTT bridge | Planned (Phase 3)            |
 | Persistence (PostgreSQL)                     | Planned                         |
 | Detection rules                              | Planned                         |
 | Correlation and incident hypotheses (root-cause analysis) | Planned            |
@@ -115,6 +116,22 @@ python -m pip install dist/sdk/debuglens-0.1.0-py3-none-any.whl
 python -c "import debuglens; print(debuglens.__version__)"
 ```
 
+Building an event with the SDK:
+
+```python
+from debuglens import Event, Redactor, Source, TelemetryPayload
+
+event = Event(
+    name="sensor.temperature",
+    source=Source(device_id="greenhouse-node-07"),
+    payload=TelemetryPayload(metric="temperature", value=21.7, unit="Cel"),
+)
+print(Redactor().redact(event).to_json())
+```
+
+See the [SDK guide](packages/python-sdk/README.md) and
+[`examples/sdk/create_events.py`](examples/sdk/create_events.py).
+
 ## Development
 
 Run the API and the dashboard in two terminals:
@@ -143,11 +160,11 @@ configuration variables (all optional, documented in
 
 ## Roadmap
 
-1. **Foundation** (current): architecture, repository, SDK package, API and
+1. **Foundation** (done): architecture, repository, SDK package, API and
    dashboard skeletons, CI.
-2. **Core library and event model**: finalize event v1 and implement it in the
-   SDK.
-3. **Ingestion**, 4. **Persistence**, 5. **Detection rules**,
+2. **Core library and event model** (done): event contract v1.0, SDK event
+   model with validation and redaction, API event validation.
+3. **Ingestion** (next), 4. **Persistence**, 5. **Detection rules**,
    6. **Correlation and incident hypotheses**, 7. **Incident Capsule**,
    8. **Optional AI adapters**.
 

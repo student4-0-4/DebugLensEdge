@@ -8,9 +8,44 @@ import debuglens
 
 def test_public_api_is_explicit() -> None:
     # Growing the public API is a deliberate, reviewed change (docs/api/contracts.md).
-    assert sorted(debuglens.__all__) == ["__version__", "version"]
+    assert sorted(debuglens.__all__) == sorted(
+        [
+            "AttributeValue",
+            "Correlation",
+            "DEFAULT_REDACTION_RULES",
+            "DEFAULT_SENSITIVE_KEYS",
+            "Event",
+            "EventKind",
+            "EventValidationError",
+            "ExceptionInfo",
+            "IPV4_ADDRESS_RULE",
+            "LogPayload",
+            "MAX_EVENT_BYTES",
+            "Payload",
+            "REDACTED",
+            "RedactionRule",
+            "Redactor",
+            "SCHEMA_VERSION",
+            "SdkInfo",
+            "SecurityCategory",
+            "SecurityOutcome",
+            "SecurityPayload",
+            "Severity",
+            "Source",
+            "TelemetryPayload",
+            "ValidationIssue",
+            "__version__",
+            "new_event_id",
+            "version",
+        ]
+    )
     for name in debuglens.__all__:
         assert hasattr(debuglens, name)
+
+
+def test_contract_version_and_size_limit() -> None:
+    assert debuglens.SCHEMA_VERSION == "1.0"
+    assert debuglens.MAX_EVENT_BYTES == 65_536
 
 
 def test_package_ships_py_typed_marker() -> None:

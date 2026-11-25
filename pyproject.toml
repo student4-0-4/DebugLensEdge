@@ -85,6 +85,10 @@ ignore = [
 [tool.ruff.lint.pydocstyle]
 convention = "google"
 
+[tool.ruff.lint.pylint]
+# Keyword-only parameters keep long signatures readable; allow a few more.
+max-args = 8
+
 [tool.ruff.lint.isort]
 known-first-party = ["debuglens", "debuglens_api"]
 

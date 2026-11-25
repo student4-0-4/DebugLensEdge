@@ -13,9 +13,21 @@ such; everything else describes code that exists and is tested.
 the event model, event construction and validation, redaction at the source,
 local buffering, and exporters. Applications on devices and gateways embed it.
 
-**Today.** A typed, installable package exposing `debuglens.__version__` (and
-the alias `debuglens.version`). There are deliberately no placeholder
-diagnostic APIs.
+**Today.** The reference implementation of the event contract v1.0
+([ADR-007](decisions/ADR-007-event-contract-v1-implementation.md)):
+
+| Module            | Purpose                                                                          |
+| ----------------- | -------------------------------------------------------------------------------- |
+| `_events.py`      | `Event`, envelope parts, payloads, enumerations; validation on construction; `to_dict`/`to_json`; defensive `from_dict`/`from_json`. |
+| `_validation.py`  | Field checks shared by construction and parsing; issue collection with JSON Pointer paths. |
+| `_redaction.py`   | `Redactor`: deterministic removal of secrets and e-mail addresses.               |
+| `_limits.py`      | Contract limits and patterns, compared with the schema by contract tests.        |
+| `_ids.py`, `_time.py` | UUIDv7 event ids; RFC 3339 timestamps.                                       |
+| `_errors.py`      | `EventValidationError`, `ValidationIssue`.                                       |
+
+Everything public is re-exported from `debuglens` (`debuglens.__all__`). There
+is deliberately no transport yet: events are built, validated, serialized, and
+redacted locally.
 
 **Constraints (enforced).**
 
@@ -27,9 +39,8 @@ diagnostic APIs.
 | Python 3.11+                                 | `requires-python`, MyPy `python_version = "3.11"`, CI matrix 3.11 to 3.14                   |
 | Typed public API                             | `py.typed` marker, MyPy strict                                                             |
 
-**Planned (Phase 2).** Event model (standard-library dataclasses mirroring
-`schemas/event-v1.schema.json`), validation, serialization, and redaction
-helpers. Transport and buffering follow in later phases.
+**Planned (Phase 3).** Transport to the ingestion endpoint with a bounded local
+buffer, retries that reuse event ids, and a redactor applied by default.
 
 ### API service: `apps/api` (import `debuglens_api`)
 
@@ -40,12 +51,14 @@ evidence, run analysis, and serve results to the dashboard.
 
 | Module                     | Purpose                                                                                     |
 | -------------------------- | ------------------------------------------------------------------------------------------- |
-| `app.py`                   | `create_app(settings)` factory: routers, CORS, request logging, telemetry opt-out.          |
+| `app.py`                   | `create_app(settings)` factory: routers, CORS, request logging, problem details, telemetry opt-out. |
 | `config.py`                | `Settings` (pydantic-settings): `DEBUGLENS_API_*` variables, validation, CORS rules.        |
 | `logging_config.py`        | Structured logging (JSON or console) to stdout; routes uvicorn logs; disables access log.   |
 | `middleware.py`            | `RequestLoggingMiddleware`: one record per request without addresses or query strings.      |
+| `problems.py`              | RFC 9457 problem details for every error; never echoes input or internals.                  |
 | `api/v1/router.py`         | Aggregates version 1 routers under `/api/v1`.                                               |
 | `api/v1/health.py`         | `GET /api/v1/health/live` and its response model.                                           |
+| `api/v1/events.py`         | `POST /api/v1/events/validate`: checks one event with the SDK's model; stores nothing.      |
 | `cli.py`, `__main__.py`    | `debuglens-api` command: validates configuration, then runs uvicorn with the app factory.   |
 
 **Planned internal layering.** As capabilities arrive, the service will be
@@ -66,7 +79,7 @@ flowchart TB
 
 The HTTP layer never talks to storage directly, and adapters (databases,
 brokers, AI providers) are replaceable implementations of ports. No database is
-part of Phase 1.
+part of Phases 1 and 2.
 
 ### Web dashboard: `apps/dashboard`
 
@@ -125,20 +138,22 @@ flowchart LR
     schemas["schemas/ (contracts)"]
 
     dashboard -- "HTTP only" --> api
-    api -. "imports event model (planned, Phase 2)" .-> sdk
+    api -- "imports the event model" --> sdk
     sdk -. "reference implementation of" .-> schemas
-    api -. "validates against" .-> schemas
 ```
 
 1. **The SDK depends on nothing** in this repository and on no third-party
    package. It must stay importable on a bare interpreter.
-2. **The API may depend on the SDK**, never the reverse. The dependency will be
-   declared when the API first uses the event model (Phase 2); declaring it
-   earlier would add an unused dependency.
+2. **The API depends on the SDK**, never the reverse. It declares
+   `debuglens` as a dependency (a uv workspace source during development) and
+   validates events with the SDK's model instead of reimplementing the
+   contract.
 3. **The dashboard depends on the API's HTTP contract only.** It shares no code
    with the Python projects.
-4. **Contracts change deliberately.** Changes to `schemas/` or to API response
-   shapes are reviewed as contract changes ([contracts](../api/contracts.md)).
+4. **Contracts change deliberately.** Changes to `schemas/`, to API response
+   shapes, or to `debuglens.__all__` are reviewed as contract changes
+   ([contracts](../api/contracts.md)); contract tests keep the schema and the
+   SDK in sync.
 
 ## Configuration
 
@@ -197,9 +212,11 @@ flowchart LR
 ```
 
 - Everything arriving from devices or browsers is untrusted and validated at the
-  API boundary. Event payloads are data and are never executed.
-- The API binds to the loopback interface by default. **Phase 1 has no
-  authentication**, so the API must not be exposed beyond trusted networks.
+  API boundary. Event payloads are data and are never executed. The only
+  endpoint that accepts a body (event validation) bounds it to 64 KiB before
+  reading it completely and parses it with the SDK's hardened parser.
+- The API binds to the loopback interface by default. **There is no
+  authentication yet**, so the API must not be exposed beyond trusted networks.
 - Browser access is restricted by an explicit CORS allowlist. Wildcards are
   rejected, credentials are not allowed, and only `GET` is permitted.
 - Remote AI providers form a separate trust zone that is unreachable unless an
@@ -229,7 +246,8 @@ small:
 | HTTP (API)             | FastAPI `TestClient`                       | Health contract, CORS policy, OpenAPI exposure.             |
 | Process (API)          | Real `debuglens-api` subprocess            | Logs contain no client addresses or query strings.          |
 | Packaging              | `scripts/verify_sdk_wheel.py`              | Clean-venv install of the SDK wheel with `--no-index`.      |
-| Contracts              | Pytest with `jsonschema`                   | Schema validity, example events, negative cases.            |
+| Contracts              | Pytest with `jsonschema`                   | Schema validity; SDK and schema agree on limits, enumerations, patterns, examples, SDK output, and invalid documents. |
+| Unit (SDK)             | Pytest                                     | Construction rules, hostile JSON, redaction, UUIDv7, timestamps. |
 | Repository hygiene     | Pytest                                     | `.env.example` completeness, license copies, no tracked secrets. |
 | Unit (TypeScript)      | Vitest                                     | Health client classification, monitor state machine, config. |
 | Integration (frontend) | Vitest, Testing Library, user-event        | Routing, focus management, connection states, empty states. |

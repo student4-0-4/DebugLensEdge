@@ -1,0 +1,26 @@
+import { screen, within } from '@testing-library/react'
+import { describe, expect, it } from 'vitest'
+
+import { renderApp } from '../test/renderApp'
+
+describe('OverviewPage', () => {
+  it('states which capabilities exist and which are only planned', async () => {
+    renderApp()
+
+    const panel = await screen.findByRole('region', { name: 'Release capabilities' })
+    const statusOf = (name: string) => {
+      const item = within(panel).getByText(name).closest('li')
+      if (item === null) {
+        throw new Error(`No list item for ${name}`)
+      }
+      return item
+    }
+
+    expect(statusOf('Event contract v1.0')).toHaveTextContent('Available')
+    expect(statusOf('Python SDK event model')).toHaveTextContent('Available')
+    expect(statusOf('Event validation endpoint')).toHaveTextContent('Available')
+    expect(statusOf('Telemetry and log ingestion')).toHaveTextContent('Planned')
+    expect(statusOf('Detection rules')).toHaveTextContent('Planned')
+    expect(statusOf('Incident correlation')).toHaveTextContent('Planned')
+  })
+})

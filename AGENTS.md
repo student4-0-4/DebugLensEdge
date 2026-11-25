@@ -11,10 +11,10 @@ intelligence platform. The repository is a monorepo:
 
 | Path                   | What                                                    | Language / tools                         |
 | ---------------------- | ------------------------------------------------------- | ---------------------------------------- |
-| `packages/python-sdk/` | Standalone SDK, distribution and import name `debuglens` | Python 3.11+, stdlib only, Hatchling     |
+| `packages/python-sdk/` | Standalone SDK `debuglens`: reference implementation of the event contract | Python 3.11+, stdlib only, Hatchling     |
 | `apps/api/`            | API service `debuglens-api`, import `debuglens_api`     | FastAPI, Pydantic v2, pydantic-settings  |
 | `apps/dashboard/`      | Web dashboard `@debuglens/dashboard`                    | React 19, TypeScript 6, Vite 8, Tailwind 4 |
-| `schemas/`             | Versioned JSON Schema contracts (event v1 is a draft)   | JSON Schema 2020-12                      |
+| `schemas/`             | Versioned JSON Schema contracts (event v1.0 is stable)  | JSON Schema 2020-12                      |
 | `docs/`                | Architecture, ADRs, contracts, security baseline        | Markdown, Mermaid                        |
 | `tests/`               | Repository-level tests (contracts, hygiene)             | Pytest                                   |
 | `scripts/`             | Cross-platform helper scripts                           | Python                                   |
@@ -46,13 +46,19 @@ structural changes.
   `debuglens_api`. Ruff `banned-api` rules and
   `packages/python-sdk/tests/test_isolation.py` enforce this. Adding an SDK
   dependency requires an ADR (see ADR-002).
-- Dependency direction: dashboard → API (HTTP only); API → SDK (planned for
-  Phase 2); SDK → nothing.
+- Dependency direction: dashboard → API (HTTP only); API → SDK (workspace
+  dependency; the API validates events with the SDK, never with its own copy of
+  the rules); SDK → nothing.
 - Importing the SDK must not perform I/O or network access.
 - The dashboard talks to the API only through the versioned HTTP contract
   ([docs/api/contracts.md](docs/api/contracts.md)).
-- Contract changes (`schemas/`, HTTP response shapes, SDK public API) follow the
-  versioning rules in the contracts document.
+- Contract changes (`schemas/`, HTTP response shapes, `debuglens.__all__`)
+  follow the versioning rules in the contracts document. A change to the event
+  contract touches both `schemas/event-v1.schema.json` and the SDK
+  (`_limits.py`, `_events.py`); `tests/test_sdk_schema_contract.py` fails if
+  they disagree.
+- SDK model objects are validated on construction and must stay immutable;
+  never add a code path that creates an unvalidated `Event`.
 - Architectural changes need a new ADR in `docs/architecture/decisions/`.
 
 ## Security rules

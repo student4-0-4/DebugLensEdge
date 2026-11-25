@@ -47,6 +47,9 @@ _Disconnected_ state.
 Useful API URLs in development:
 
 - <http://127.0.0.1:8000/api/v1/health/live>: liveness probe
+- `POST http://127.0.0.1:8000/api/v1/events/validate`: validate an event
+  without storing it (see [examples/README.md](../examples/README.md) for
+  `curl` and PowerShell commands)
 - <http://127.0.0.1:8000/api/docs>: Swagger UI (loads its assets from a CDN)
 - <http://127.0.0.1:8000/api/openapi.json>: OpenAPI document
 

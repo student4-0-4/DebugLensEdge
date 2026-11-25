@@ -3,7 +3,7 @@ import { Panel } from '../components/ui/Panel'
 import { StatusBadge, type StatusTone } from '../components/ui/StatusBadge'
 import { ApiHealthPanel } from '../features/api-health/ApiHealthPanel'
 
-type CapabilityStatus = 'available' | 'draft' | 'planned'
+type CapabilityStatus = 'available' | 'planned'
 
 interface Capability {
   readonly name: string
@@ -19,14 +19,19 @@ const capabilities: readonly Capability[] = [
     detail: 'Live liveness probe of the DebugLens API.',
   },
   {
-    name: 'Python SDK foundation',
+    name: 'Event contract v1.0',
     status: 'available',
-    detail: 'Installable, typed, dependency-free package.',
+    detail: 'Versioned schema for telemetry, log, and security events.',
   },
   {
-    name: 'Event contract v1',
-    status: 'draft',
-    detail: 'Documented JSON Schema, finalized in Phase 2.',
+    name: 'Python SDK event model',
+    status: 'available',
+    detail: 'Build, validate, serialize, and redact events.',
+  },
+  {
+    name: 'Event validation endpoint',
+    status: 'available',
+    detail: 'Checks one event against the contract without storing it.',
   },
   {
     name: 'Telemetry and log ingestion',
@@ -50,7 +55,6 @@ const capabilityBadges: Record<
   { readonly label: string; readonly tone: StatusTone }
 > = {
   available: { label: 'Available', tone: 'success' },
-  draft: { label: 'Draft', tone: 'info' },
   planned: { label: 'Planned', tone: 'neutral' },
 }
 
@@ -65,7 +69,7 @@ export function OverviewPage() {
         <ApiHealthPanel className="xl:col-span-3" />
         <Panel
           title="Release capabilities"
-          description="What this release (Phase 1: foundation) provides."
+          description="What this release (Phase 2: core library and event model) provides."
           className="xl:col-span-2"
         >
           <ul className="divide-y divide-line">

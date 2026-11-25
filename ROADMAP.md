@@ -17,22 +17,26 @@ only when its acceptance criteria are met and documented.
   states.
 - Draft event contract v1 with validated examples.
 
-## Phase 2: Core library and event model (Planned, next)
+## Phase 2: Core library and event model (Done)
 
-- Finalize event contract v1 (review the draft, lock field semantics and
-  limits).
-- Implement the event model in the SDK with standard-library dataclasses:
-  construction, validation, serialization, and deterministic redaction helpers.
+- Event contract v1.0 finalized, including the normative rules JSON Schema
+  cannot express (ADR-007).
+- Event model in the SDK with standard-library dataclasses: validation on
+  construction, hardened JSON parsing, serialization, UUIDv7 ids, and
+  deterministic redaction.
 - Contract tests that keep the SDK implementation and the JSON Schema in sync.
-- The API declares its dependency on the SDK and reuses the event model.
+- The API depends on the SDK and validates events with it
+  (`POST /api/v1/events/validate`, nothing stored); RFC 9457 problem details
+  for all errors.
 - Documentation and examples for creating events with the SDK.
 
-## Phase 3: Ingestion (Planned)
+## Phase 3: Ingestion (Planned, next)
 
-- Versioned HTTP batch ingestion endpoint with schema validation, size limits,
-  idempotency by `event_id`, and RFC 9457 error responses.
-- Device authentication for ingestion.
-- SDK transport with a bounded local buffer and retries.
+- Versioned HTTP batch ingestion endpoint reusing the SDK parser, with size
+  limits, idempotency by `event_id`, and problem details for rejected events.
+- Device authentication for ingestion, and rate limiting.
+- SDK transport with a bounded local buffer, retries that reuse event ids, and
+  a redactor applied by default.
 - MQTT bridge that converts broker messages into v1 events.
 
 ## Phase 4: Persistence (Planned)
