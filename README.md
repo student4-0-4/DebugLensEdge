@@ -8,12 +8,14 @@ logs, and security-relevant events into **evidence-backed incident
 hypotheses**. It runs entirely on infrastructure you control. AI assistance is
 optional and never required.
 
-> **Project status: Phase 2, core library and event model.**
-> DebugLens Edge does **not** collect device data, detect threats, or analyze
-> incidents yet. It provides the architecture, a stable event contract (v1.0),
-> a Python SDK that builds, validates, and redacts events, an API that can
-> validate events without storing them, and the dashboard shell. See
-> [Current status](#current-status) and the [roadmap](ROADMAP.md).
+> **Project status: Phase 3, ingestion.**
+> DebugLens Edge collects events from registered devices and stores them
+> locally, but does **not** detect threats or analyze incidents yet, and the
+> dashboard cannot show stored events yet. It provides a stable event contract
+> (v1.0), a Python SDK that builds, validates, redacts, and delivers events, an
+> API that authenticates devices and stores their events once each, and the
+> dashboard shell. See [Current status](#current-status) and the
+> [roadmap](ROADMAP.md).
 
 ## The problem
 
@@ -46,15 +48,16 @@ without the evidence behind them.
 
 ```mermaid
 flowchart LR
-    app["IoT application + DebugLens SDK"] -. "events (planned)" .-> api["DebugLens API<br/>(FastAPI)"]
+    app["IoT application + DebugLens SDK"] -- "event batches<br/>(device token)" --> api["DebugLens API<br/>(FastAPI)"]
+    api --> store[("SQLite<br/>event store")]
     api -. "planned" .-> pipeline["Rules, correlation,<br/>incident hypotheses"]
     dashboard["Web dashboard<br/>(React)"] -- "HTTP /api/v1" --> api
 ```
 
 | Component       | Path                   | Description                                                              |
 | --------------- | ---------------------- | ------------------------------------------------------------------------ |
-| Python SDK      | `packages/python-sdk/` | Standalone package `debuglens`: event model, validation, JSON, redaction. Zero runtime dependencies, typed. |
-| API service     | `apps/api/`            | FastAPI service `debuglens-api`: health, event validation, problem details, configuration, logging. |
+| Python SDK      | `packages/python-sdk/` | Standalone package `debuglens`: event model, validation, JSON, redaction, buffered delivery with retries. Zero runtime dependencies, typed. |
+| API service     | `apps/api/`            | FastAPI service `debuglens-api`: health, authenticated event ingestion into SQLite, event validation, device management commands, problem details, configuration, logging. |
 | Dashboard       | `apps/dashboard/`      | React + TypeScript dashboard with a live API connection indicator.       |
 | Contracts       | `schemas/`, `docs/api/` | Versioned HTTP API and event contract v1.0.                              |
 
@@ -81,18 +84,23 @@ Read more in the [architecture overview](docs/architecture/overview.md), the
 | SDK event model: build, validate, serialize, parse, redact events | Implemented |
 | API liveness endpoint `GET /api/v1/health/live` | Implemented                  |
 | API event validation `POST /api/v1/events/validate` (stores nothing) | Implemented |
+| Event ingestion `POST /api/v1/events`: batches, once per event id, per-event results | Implemented |
+| Device registration and per-device tokens (`debuglens-api devices`), per-device rate limits | Implemented |
+| Local event storage (SQLite)                 | Implemented                     |
+| SDK delivery: `HttpTransport`, `EventSender` (buffer, retries, redaction) | Implemented |
 | RFC 9457 problem details, configuration, CORS allowlist, structured logging | Implemented |
 | Dashboard shell, navigation, live API connection state | Implemented             |
-| Ingestion over HTTP, SDK transport, MQTT bridge | Planned (Phase 3)            |
-| Persistence (PostgreSQL)                     | Planned                         |
+| MQTT bridge                                  | Planned (Phase 3b)              |
+| PostgreSQL, retention, query API, devices and events in the dashboard | Planned (Phase 4) |
 | Detection rules                              | Planned                         |
 | Correlation and incident hypotheses (root-cause analysis) | Planned            |
 | Incident Capsule (evidence export)           | Planned                         |
 | Optional AI adapters                         | Planned                         |
-| Authentication                               | Planned. **The API has no authentication yet: do not expose it beyond trusted networks.** |
+| Operator authentication                      | Planned. **Only ingestion is authenticated, and the API has no built-in TLS: do not expose it beyond trusted networks without a TLS-terminating reverse proxy.** |
 
 The dashboard pages for devices, events, incidents, and rules show explicit
-"not available yet" states. They never display sample or fabricated data.
+empty states that say what is missing. They never display sample or
+fabricated data.
 
 ## Installation
 
@@ -129,8 +137,21 @@ event = Event(
 print(Redactor().redact(event).to_json())
 ```
 
-See the [SDK guide](packages/python-sdk/README.md) and
-[`examples/sdk/create_events.py`](examples/sdk/create_events.py).
+To send events, register the device on the API host
+(`uv run debuglens-api devices add greenhouse-node-07` prints its token once)
+and deliver them with the SDK:
+
+```python
+from debuglens import EventSender, HttpTransport
+
+sender = EventSender(HttpTransport("http://127.0.0.1:8000", token))
+sender.submit(event)  # redacted, buffered, sent in batches with retries
+sender.close()  # final delivery attempt
+```
+
+See the [SDK guide](packages/python-sdk/README.md),
+[`examples/sdk/create_events.py`](examples/sdk/create_events.py), and
+[`examples/sdk/send_events.py`](examples/sdk/send_events.py).
 
 ## Development
 
@@ -164,7 +185,10 @@ configuration variables (all optional, documented in
    dashboard skeletons, CI.
 2. **Core library and event model** (done): event contract v1.0, SDK event
    model with validation and redaction, API event validation.
-3. **Ingestion** (next), 4. **Persistence**, 5. **Detection rules**,
+3. **Ingestion** (done): authenticated batch ingestion, per-device tokens and
+   rate limits, SQLite storage, SDK delivery. The MQTT bridge follows as
+   Phase 3b (next).
+4. **Persistence**, 5. **Detection rules**,
    6. **Correlation and incident hypotheses**, 7. **Incident Capsule**,
    8. **Optional AI adapters**.
 

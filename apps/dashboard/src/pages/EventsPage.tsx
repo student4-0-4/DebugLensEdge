@@ -10,14 +10,16 @@ export function EventsPage() {
         title="Events"
         description="Telemetry, application logs, and security events collected from devices."
       />
-      <EmptyState icon={Activity} title="Event collection is not available yet">
+      <EmptyState icon={Activity} title="Stored events cannot be browsed here yet">
         <p>
-          Event ingestion is not implemented in this release, so no events are collected or stored.
+          Registered devices send events to <code>POST /api/v1/events</code>, which validates them
+          against the event contract v1.0 and stores them on this installation. The Python SDK
+          delivers events with retries and redacts secrets before sending them.
         </p>
         <p>
-          The event contract v1.0 (<code>schemas/event-v1.schema.json</code>) is stable: the Python
-          SDK builds and validates events, and the API checks a single event without storing it at{' '}
-          <code>POST /api/v1/events/validate</code>. Collection arrives with ingestion in Phase 3.
+          Browsing stored events requires a query API and operator sign-in, which are not
+          implemented yet (see the project roadmap). An empty page does not mean that no events were
+          received.
         </p>
       </EmptyState>
     </>

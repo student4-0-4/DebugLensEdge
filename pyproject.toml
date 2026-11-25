@@ -78,7 +78,8 @@ ignore = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
-"**/tests/**/*.py" = ["D", "PLR2004", "S101", "S603", "SLF001"]
+# Tests may use seeded pseudo-random numbers and hard-coded fake tokens.
+"**/tests/**/*.py" = ["D", "PLR2004", "S101", "S105", "S106", "S311", "S603", "SLF001"]
 "scripts/**/*.py" = ["S603", "T201"]
 "examples/**/*.py" = ["INP001", "T201"]
 

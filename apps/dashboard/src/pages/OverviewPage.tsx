@@ -24,9 +24,9 @@ const capabilities: readonly Capability[] = [
     detail: 'Versioned schema for telemetry, log, and security events.',
   },
   {
-    name: 'Python SDK event model',
+    name: 'Python SDK',
     status: 'available',
-    detail: 'Build, validate, serialize, and redact events.',
+    detail: 'Build, validate, and redact events, and deliver them with retries.',
   },
   {
     name: 'Event validation endpoint',
@@ -34,9 +34,19 @@ const capabilities: readonly Capability[] = [
     detail: 'Checks one event against the contract without storing it.',
   },
   {
-    name: 'Telemetry and log ingestion',
+    name: 'Event ingestion',
+    status: 'available',
+    detail: 'Registered devices send event batches, stored once per event id.',
+  },
+  {
+    name: 'Device registration',
+    status: 'available',
+    detail: 'Per-device tokens, managed with the debuglens-api devices command.',
+  },
+  {
+    name: 'Browsing devices and events',
     status: 'planned',
-    detail: 'Collect evidence from devices and applications.',
+    detail: 'Query API and dashboard views, after operator sign-in exists.',
   },
   {
     name: 'Detection rules',
@@ -69,7 +79,7 @@ export function OverviewPage() {
         <ApiHealthPanel className="xl:col-span-3" />
         <Panel
           title="Release capabilities"
-          description="What this release (Phase 2: core library and event model) provides."
+          description="What this release (Phase 3: ingestion) provides."
           className="xl:col-span-2"
         >
           <ul className="divide-y divide-line">

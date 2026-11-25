@@ -29,8 +29,10 @@ offline.
    (for example a remote AI provider, [ADR-005](ADR-005-optional-ai.md)) is
    opt-in, configured explicitly by the operator, and documented with exactly
    what it sends.
-6. **Offline-tolerant producers.** The SDK will buffer events locally and
-   deliver them when connectivity returns ([ADR-006](ADR-006-data-flow.md)).
+6. **Offline-tolerant producers.** The SDK buffers events locally and
+   delivers them when connectivity returns ([ADR-006](ADR-006-data-flow.md)).
+   Since Phase 3 the buffer is bounded and held in memory
+   ([ADR-008](ADR-008-authenticated-ingestion.md)).
 
 ## Consequences
 

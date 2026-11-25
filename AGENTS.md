@@ -12,7 +12,7 @@ intelligence platform. The repository is a monorepo:
 | Path                   | What                                                    | Language / tools                         |
 | ---------------------- | ------------------------------------------------------- | ---------------------------------------- |
 | `packages/python-sdk/` | Standalone SDK `debuglens`: reference implementation of the event contract | Python 3.11+, stdlib only, Hatchling     |
-| `apps/api/`            | API service `debuglens-api`, import `debuglens_api`     | FastAPI, Pydantic v2, pydantic-settings  |
+| `apps/api/`            | API service `debuglens-api`, import `debuglens_api`     | FastAPI, Pydantic v2, pydantic-settings, SQLite (`sqlite3`) |
 | `apps/dashboard/`      | Web dashboard `@debuglens/dashboard`                    | React 19, TypeScript 6, Vite 8, Tailwind 4 |
 | `schemas/`             | Versioned JSON Schema contracts (event v1.0 is stable)  | JSON Schema 2020-12                      |
 | `docs/`                | Architecture, ADRs, contracts, security baseline        | Markdown, Mermaid                        |
@@ -26,8 +26,9 @@ structural changes.
 ## Ground rules
 
 1. **Stay within the current phase.** Implement only what the task asks for.
-   Do not start future-phase features (ingestion, persistence, detection rules,
-   correlation, Incident Capsule, AI, device authentication) unless asked.
+   Do not start future-phase features (MQTT bridge, PostgreSQL, retention,
+   query API, operator authentication, detection rules, correlation, Incident
+   Capsule, AI) unless asked.
 2. **No fake functionality.** No placeholder APIs that pretend to work, no
    decorative controls that do nothing, and no fabricated data in the
    dashboard (device counts, incidents, scores, traffic). Missing capabilities
@@ -59,14 +60,22 @@ structural changes.
   they disagree.
 - SDK model objects are validated on construction and must stay immutable;
   never add a code path that creates an unvalidated `Event`.
+- The batch format of `POST /api/v1/events` lives in the SDK (`_batch.py`);
+  the API decodes batches with `debuglens.decode_batch`, never its own copy.
+- API code reaches storage only through the ports in
+  `debuglens_api.storage.base`. Schema changes are new entries appended to
+  `_MIGRATIONS` in `storage/sqlite.py`; never edit a released migration.
 - Architectural changes need a new ADR in `docs/architecture/decisions/`.
 
 ## Security rules
 
 Follow [docs/security/baseline.md](docs/security/baseline.md). In particular:
 
-- Never commit secrets or real configuration. New settings go into
-  `.env.example` (a test checks that every API setting is documented).
+- Never commit secrets, real configuration, or database files. New settings go
+  into `.env.example` (a test checks that every API setting is documented).
+- Device tokens are shown once and stored only as hashes; never log them,
+  echo them in responses, or write them anywhere else.
+- Values reach SQL only as bound parameters; never format them into SQL text.
 - No network scanning, device probing, remote device commands, or automatic
   remediation.
 - Never execute, `eval`, or unsafely deserialize imported content.
@@ -90,6 +99,10 @@ pnpm install
 # Run
 uv run debuglens-api            # API on http://127.0.0.1:8000
 pnpm dev                        # dashboard on http://localhost:5173
+
+# Devices (database in DEBUGLENS_API_DATA_DIR, default data/)
+uv run debuglens-api devices add <device-id>     # prints the token once
+uv run debuglens-api devices list                # also: rotate, revoke
 
 # Python checks
 uv run ruff check .

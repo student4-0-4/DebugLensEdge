@@ -6,9 +6,9 @@ reference implementation of the
 [event contract v1.0](../../docs/api/contracts.md#event-contract-v10).
 
 > **Status: pre-alpha (0.1.x).** The SDK builds, validates, serializes,
-> parses, and redacts events. It does **not** send them anywhere yet: transport
-> and buffering arrive with ingestion in Phase 3 (see the
-> [roadmap](../../ROADMAP.md)).
+> parses, and redacts events, and delivers them to a DebugLens API with
+> buffering and retries. It sends nothing unless you create a transport (see
+> the [roadmap](../../ROADMAP.md)).
 
 ## Design constraints
 
@@ -18,7 +18,8 @@ These constraints are enforced by tests and lint rules, not just documented:
   entries and installs on a bare Python 3.11+ interpreter.
 - **Independent of the backend.** The SDK never imports FastAPI, Starlette,
   Pydantic, SQLAlchemy, database drivers, or the `debuglens_api` service.
-- **Local-first.** Importing or using the SDK performs no network access.
+- **Local-first.** Importing the SDK or building events performs no network
+  access; only an `HttpTransport` you create talks to the API you configure.
 - **Valid by construction.** Every object validates itself when it is created,
   so an invalid event cannot exist.
 - **Typed.** The package ships a `py.typed` marker (PEP 561).
@@ -150,6 +151,52 @@ redactor = Redactor(rules=(*DEFAULT_REDACTION_RULES, IPV4_ADDRESS_RULE))
 
 Redaction is a safety net, not a guarantee: keep secrets and personal data out
 of events in the first place.
+
+## Sending events
+
+An operator registers the device on the API host with
+`debuglens-api devices add <device-id>`, which prints the device's token once
+([API README](../../apps/api/README.md#managing-devices)). The device then
+sends its events with an `EventSender`:
+
+```python
+from debuglens import EventSender, HttpTransport
+
+transport = HttpTransport("https://gateway.example:8443", token)
+sender = EventSender(transport)  # redacts with the default Redactor on submit
+sender.start(interval=5.0)  # flush in a background thread every 5 s
+
+sender.submit(event)  # never blocks on the network
+
+sender.close()  # final delivery attempt; returns a FlushReport
+```
+
+Every event must use the registered device id as `source.device_id`. What
+happens on delivery:
+
+- Events are sent in batches of up to 100 events and 1 MiB.
+- The API stores each event once per event id. Retries reuse the ids, so a
+  batch whose response was lost can be sent again safely.
+- Network failures, `429`, and `5xx` answers keep the events buffered and
+  retry with exponential backoff and jitter (1 s doubling up to 300 s),
+  waiting at least as long as `Retry-After` asks (up to that maximum).
+- A wrong token or URL (`401`, `403`, `404`, `405`, `415`, redirects) keeps the
+  events too: `last_error` and each `FlushReport.error` say what is wrong.
+- Events the API rejects as invalid or conflicting are dropped and reported in
+  `FlushReport.dropped`, because retrying cannot help.
+- The buffer holds at most `max_buffered` events (10,000 by default) in
+  memory. When it is full the oldest event is dropped and counted in
+  `dropped`. Buffered events do not survive a restart of the process.
+
+Call `flush()` yourself instead of `start()` if the program has its own loop.
+`HttpTransport` sends tokens only over HTTPS, except to loopback addresses
+(`localhost`, `127.0.0.1`, `::1`); pass `allow_insecure_http=True` only on a
+network you trust completely. Redirects are never followed. A complete
+example is [`examples/sdk/send_events.py`](../../examples/sdk/send_events.py).
+
+The SDK logs delivery problems through the standard `logging` module under
+the `debuglens` logger, which stays silent unless the application configures
+logging.
 
 ## Development
 

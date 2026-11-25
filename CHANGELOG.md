@@ -54,6 +54,31 @@ are always listed here). Nothing has been released yet.
   now depends on the SDK.
 - `examples/sdk/create_events.py`: building, validating, parsing, and redacting
   events.
+- Phase 3: `POST /api/v1/events` ingests batches of 1 to 100 events (at most
+  1 MiB, 64 KiB per event) from authenticated devices, stores each event once
+  per `event_id`, and reports a result per event (`stored`, `duplicate`,
+  `rejected`, `conflict`); bodies that are not a batch get a `422` problem with
+  every issue (ADR-008).
+- Device registration with per-device bearer tokens: `debuglens-api devices
+  add|list|rotate|revoke`. Tokens are shown once and stored only as SHA-256
+  hashes; every event must name the authenticated device in
+  `source.device_id`.
+- Per-device rate limiting of ingestion (`429` with `Retry-After`), configured
+  with `DEBUGLENS_API_INGEST_RATE_LIMIT_PER_MINUTE` (default 120).
+- Local storage of devices and events in a SQLite database in
+  `DEBUGLENS_API_DATA_DIR` (default `data/`), behind storage ports, with
+  versioned schema migrations; the server opens it at startup.
+- SDK delivery: `encode_batch`/`decode_batch` (`MAX_BATCH_EVENTS`,
+  `MAX_BATCH_BYTES`), `HttpTransport` (HTTPS required except to loopback,
+  redirects never followed), and `EventSender` (bounded buffer, batching,
+  retries with exponential backoff and jitter honoring `Retry-After`, default
+  redaction on submit, optional background thread), with `DeliveryResult`,
+  `DeliveryStatus`, `DeliveryError`, `DeliveryErrorKind`, `FlushReport`, and the
+  `Transport` protocol. The SDK attaches a `NullHandler` to its `debuglens`
+  logger.
+- `examples/sdk/send_events.py`: sending events to a running API.
+- End-to-end test that registers devices with the CLI and delivers events with
+  the SDK to a real server process.
 
 ### Changed
 
@@ -66,3 +91,6 @@ are always listed here). Nothing has been released yet.
 - Error responses of the API (for example `404`) now use
   `application/problem+json` instead of FastAPI's default `{"detail": ...}`
   body.
+- The dashboard's Overview lists ingestion and device registration as
+  available; the Devices and Events pages explain that stored data cannot be
+  shown before a query API and operator sign-in exist.

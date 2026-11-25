@@ -1,4 +1,4 @@
-"""End-to-end checks against a real ``debuglens-api`` server process."""
+"""End-to-end checks against real ``debuglens-api`` processes."""
 
 import http.client
 import json
@@ -6,11 +6,47 @@ import os
 import socket
 import subprocess
 import sys
+import tempfile
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from pathlib import Path
 
 import pytest
 
+from debuglens import (
+    DeliveryError,
+    DeliveryErrorKind,
+    DeliveryStatus,
+    Event,
+    EventSender,
+    HttpTransport,
+    LogPayload,
+    Source,
+    TelemetryPayload,
+)
+from debuglens_api.storage.sqlite import SqliteStore
+
 _STARTUP_TIMEOUT_SECONDS = 20.0
+
+
+@dataclass
+class ServerRun:
+    """A server process started by :func:`_server`; ``output`` is set once it has stopped."""
+
+    port: int
+    output: str = ""
+
+    @property
+    def url(self) -> str:
+        return f"http://127.0.0.1:{self.port}"
+
+    def records(self) -> list[dict[str, object]]:
+        records: list[dict[str, object]] = [
+            json.loads(line) for line in self.output.splitlines() if line.startswith("{")
+        ]
+        return records
 
 
 def _free_port() -> int:
@@ -20,7 +56,7 @@ def _free_port() -> int:
         return port
 
 
-def _wait_until_serving(process: subprocess.Popen[str], port: int) -> None:
+def _wait_until_serving(process: subprocess.Popen[bytes], port: int) -> None:
     deadline = time.monotonic() + _STARTUP_TIMEOUT_SECONDS
     while time.monotonic() < deadline:
         if process.poll() is not None:
@@ -31,6 +67,35 @@ def _wait_until_serving(process: subprocess.Popen[str], port: int) -> None:
         except OSError:
             time.sleep(0.1)
     pytest.fail(f"the server did not start listening within {_STARTUP_TIMEOUT_SECONDS} s")
+
+
+@contextmanager
+def _server(**environment: str) -> Iterator[ServerRun]:
+    """Run ``python -m debuglens_api`` in the working directory with JSON logs."""
+    run = ServerRun(port=_free_port())
+    # Logs go to a file, not a pipe: nobody reads a pipe while the test runs,
+    # and once its small buffer (4 KiB on Windows) is full, every log call
+    # in the server would block.
+    with tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace") as log:
+        process = subprocess.Popen(
+            [sys.executable, "-m", "debuglens_api"],
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            env={
+                **os.environ,
+                "DEBUGLENS_API_PORT": str(run.port),
+                "DEBUGLENS_API_LOG_FORMAT": "json",
+                **environment,
+            },
+        )
+        try:
+            _wait_until_serving(process, run.port)
+            yield run
+        finally:
+            process.terminate()
+            process.wait(timeout=30)
+            log.seek(0)
+            run.output = log.read()
 
 
 def _get(port: int, path: str) -> int:
@@ -44,33 +109,107 @@ def _get(port: int, path: str) -> int:
         connection.close()
 
 
-def test_server_serves_liveness_and_logs_without_addresses_or_query_strings() -> None:
-    port = _free_port()
-    environment = {
-        **os.environ,
-        "DEBUGLENS_API_PORT": str(port),
-        "DEBUGLENS_API_LOG_FORMAT": "json",
-    }
-    process = subprocess.Popen(
-        [sys.executable, "-m", "debuglens_api"],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        env=environment,
+def _register(device_id: str) -> str:
+    """Register a device with the CLI, as an operator would, and return its token."""
+    completed = subprocess.run(
+        [sys.executable, "-m", "debuglens_api", "devices", "add", device_id],
+        capture_output=True,
         text=True,
+        check=False,
+        timeout=60,
     )
-    try:
-        _wait_until_serving(process, port)
-        status = _get(port, "/api/v1/health/live?token=do-not-log-this")
-    finally:
-        process.terminate()
-        output, _ = process.communicate(timeout=30)
+    assert completed.returncode == 0, completed.stderr
+    return completed.stdout.strip()
+
+
+def _reading(device_id: str, value: float) -> Event:
+    return Event(
+        name="sensor.temperature",
+        source=Source(device_id=device_id),
+        payload=TelemetryPayload(metric="temperature", value=value, unit="Cel"),
+    )
+
+
+def test_server_serves_liveness_and_logs_without_addresses_or_query_strings() -> None:
+    with _server() as server:
+        status = _get(server.port, "/api/v1/health/live?token=do-not-log-this")
 
     assert status == 200
-    records = [json.loads(line) for line in output.splitlines() if line.startswith("{")]
+    records = server.records()
     request_records = [r for r in records if r["logger"] == "debuglens_api.http"]
     assert [(r["method"], r["path"], r["status_code"]) for r in request_records] == [
         ("GET", "/api/v1/health/live", 200)
     ]
     assert not [r for r in records if r["logger"] == "uvicorn.access"]
-    assert "do-not-log-this" not in output
+    assert "do-not-log-this" not in server.output
     assert all("color_message" not in r for r in records)
+
+
+def test_devices_deliver_events_with_the_sdk_exactly_once(tmp_path: Path) -> None:
+    token = _register("e2e-node")
+    limited_token = _register("e2e-limited")
+    readings = [_reading("e2e-node", value) for value in (20.5, 21.0, 21.5)]
+    canary = Event(
+        name="app.log",
+        source=Source(device_id="e2e-node"),
+        payload=LogPayload(message="canary-content-never-logged"),
+    )
+
+    with _server(DEBUGLENS_API_INGEST_RATE_LIMIT_PER_MINUTE="30") as server:
+        transport = HttpTransport(server.url, token)
+        first = transport.send(readings)
+        retried = transport.send(readings)  # as after a lost response
+
+        with EventSender(transport) as sender:
+            sender.submit(canary)
+            flushed = sender.flush()
+
+        with pytest.raises(DeliveryError) as refused:
+            HttpTransport(server.url, "dlt_" + "x" * 43).send(readings)
+
+        limited_transport = HttpTransport(server.url, limited_token)
+        accepted_before_limit = 0
+        for _ in range(100):
+            try:
+                limited_transport.send([_reading("e2e-limited", 19.0)])
+            except DeliveryError as error:
+                limited = error
+                break
+            accepted_before_limit += 1
+        else:
+            pytest.fail("the ingestion rate limit never applied")
+
+    assert [result.status for result in first] == [DeliveryStatus.STORED] * 3
+    assert [result.status for result in retried] == [DeliveryStatus.DUPLICATE] * 3
+    assert [result.event_id for result in first] == [event.event_id for event in readings]
+    assert (flushed.delivered, flushed.dropped, flushed.remaining) == (1, (), 0)
+    assert refused.value.kind is DeliveryErrorKind.MISCONFIGURED
+    assert refused.value.status == 401
+    assert limited.kind is DeliveryErrorKind.UNAVAILABLE
+    assert limited.status == 429
+    assert limited.retry_after is not None
+    assert 1 <= limited.retry_after <= 2  # ceil(1 / 0.5 requests per second)
+    assert accepted_before_limit >= 5  # the burst allowance: a sixth of 30 per minute
+
+    # Everything acknowledged was durably stored, even though the server was
+    # stopped without a chance to close the database on Windows.
+    store = SqliteStore.open(tmp_path / "data" / "debuglens.sqlite3")
+    try:
+        assert store.count_events("e2e-node") == 4
+        assert store.count_events("e2e-limited") == accepted_before_limit
+    finally:
+        store.close()
+
+    records = server.records()
+    ingested = [
+        (r["stored"], r["duplicate"])
+        for r in records
+        if r["message"] == "events ingested" and r["device_id"] == "e2e-node"
+    ]
+    assert ingested == [(3, 0), (0, 3), (1, 0)]
+    messages = {r["message"] for r in records}
+    assert "ingestion refused: invalid or revoked device token" in messages
+    assert "ingestion refused: rate limit exceeded" in messages
+    assert token not in server.output
+    assert limited_token not in server.output
+    assert "canary-content-never-logged" not in server.output

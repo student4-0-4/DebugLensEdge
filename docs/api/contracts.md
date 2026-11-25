@@ -24,15 +24,18 @@ sending members of a newer minor version.
 - Errors: RFC 9457 problem details (see [Errors](#errors)).
 - The OpenAPI document is served at `/api/openapi.json` and Swagger UI at
   `/api/docs` when API docs are enabled (development default).
-- **No authentication exists yet.** The API binds to `127.0.0.1` by default and
-  must not be exposed beyond trusted networks.
+- **Authentication:** `POST /api/v1/events` requires a device token (see
+  below). All other endpoints are unauthenticated, and there is no operator
+  authentication yet. The API binds to `127.0.0.1` by default and speaks plain
+  HTTP: do not expose it beyond trusted networks without a TLS-terminating
+  reverse proxy.
 
 ### `GET /api/v1/health/live`
 
 Liveness probe: reports that the API process is running and able to serve
-requests. It performs no dependency checks, because the service has no
-dependencies yet. A readiness probe (`/api/v1/health/ready`) will be added
-together with the first dependency (for example a database).
+requests. It performs no dependency checks. The event database is opened when
+the server starts, and the server does not start without it; a readiness probe
+(`/api/v1/health/ready`) covering the database is planned.
 
 **Response `200 OK`**
 
@@ -61,11 +64,118 @@ from an allowlisted origin are answered by the CORS layer.
 treats anything else as an error state; see the connection states in the
 [system design](../architecture/system-design.md#web-dashboard-appsdashboard).
 
+### `POST /api/v1/events`
+
+Stores a batch of events sent by a registered device
+([ADR-008](../architecture/decisions/ADR-008-authenticated-ingestion.md)).
+Every event is validated with the SDK and stored at most once per `event_id`,
+so retrying a batch is always safe.
+
+**Authentication:** `Authorization: Bearer <device token>`. An operator issues
+tokens on the API host with `debuglens-api devices add <device-id>` (see the
+[API README](../../apps/api/README.md#managing-devices)). Every event's
+`source.device_id` must be the device that the token was issued to.
+
+**Request:** `Content-Type: application/json`, at most 1,048,576 bytes:
+
+```json
+{
+  "events": [
+    {
+      "schema_version": "1.0",
+      "event_id": "0193f0c2-6c4e-7a1b-9b2f-2d4c6e8f0a11",
+      "kind": "telemetry",
+      "name": "sensor.temperature",
+      "occurred_at": "2026-11-24T10:15:30.120Z",
+      "severity": "info",
+      "source": { "device_id": "greenhouse-node-07" },
+      "payload": { "metric": "temperature", "value": 21.7, "unit": "Cel" }
+    }
+  ]
+}
+```
+
+`events` holds 1 to 100 events of the [event contract v1.0](#event-contract-v10),
+each at most 65,536 bytes. The object has no other members.
+
+**Response `200 OK`** whenever the body is a batch, even if some or all of its
+events were not stored:
+
+```json
+{
+  "stored": 1,
+  "duplicate": 0,
+  "rejected": 1,
+  "conflict": 0,
+  "results": [
+    { "event_id": "0193f0c2-6c4e-7a1b-9b2f-2d4c6e8f0a11", "status": "stored", "issues": [] },
+    {
+      "event_id": null,
+      "status": "rejected",
+      "issues": [{ "path": "/events/1/source/device_id", "message": "is required" }]
+    }
+  ]
+}
+```
+
+`results` holds one entry per submitted event, in request order. `event_id` is
+`null` when the event could not be read. Issue paths are JSON Pointers into the
+request body.
+
+| `status`    | Meaning                                                                              |
+| ----------- | ------------------------------------------------------------------------------------ |
+| `stored`    | Stored by this request.                                                              |
+| `duplicate` | Already stored with identical content by the same device (a retry). Nothing changed. |
+| `rejected`  | Invalid, or `source.device_id` is not the authenticated device. Not stored; retrying cannot help. |
+| `conflict`  | A different event with this `event_id` is already stored. Not stored; retrying cannot help. |
+
+**Other responses** (problem details):
+
+| Status | When                                                                                       | What the client should do  |
+| ------ | ------------------------------------------------------------------------------------------ | -------------------------- |
+| `401`  | Token missing, unknown, rotated, or revoked. `WWW-Authenticate: Bearer realm="debuglens"`, with `error="invalid_token"` when a token was sent. | Fix the configuration; keep the events. |
+| `413`  | Body larger than 1,048,576 bytes (checked before it is read completely).                    | Send smaller batches.      |
+| `415`  | Content type is not `application/json`.                                                    | Fix the client.            |
+| `422`  | Body is not a batch: not JSON, not an object, no `events` array, 0 or more than 100 events, or other members. `errors` lists every issue. | Fix the client. |
+| `429`  | The device exceeded its rate limit. `Retry-After` gives the seconds to wait.               | Retry after waiting.       |
+| `503`  | The event store is unavailable.                                                            | Retry later, with backoff. |
+
+Also `400` for an invalid `Content-Length` header and `405` for other methods
+(`Allow: POST`). The checks run in this order: authentication, rate limit,
+content type, size, batch shape, then each event. Nothing about the body is
+examined before the device is authenticated.
+
+The rate limit is `DEBUGLENS_API_INGEST_RATE_LIMIT_PER_MINUTE` requests per
+device and minute (default 120), with bursts of up to a sixth of that. Logs
+record the device id and the four counts, never tokens or event content.
+
+Example requests from a shell, sending one of the sample events (its device id
+is `greenhouse-node-07`) with the token printed by
+`uv run debuglens-api devices add greenhouse-node-07`:
+
+```bash
+printf '{"events":[%s]}' "$(cat examples/events/v1/telemetry-temperature.json)" |
+  curl -s -X POST http://127.0.0.1:8000/api/v1/events \
+    -H "Authorization: Bearer $DEBUGLENS_TOKEN" \
+    -H "Content-Type: application/json" --data-binary @-
+```
+
+```powershell
+$body = '{"events":[' + (Get-Content examples/events/v1/telemetry-temperature.json -Raw) + ']}'
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/api/v1/events `
+  -Headers @{ Authorization = "Bearer $env:DEBUGLENS_TOKEN" } -ContentType 'application/json' -Body $body
+```
+
+Sending the same request twice reports the event as `duplicate` the second
+time. Producers written in Python use the SDK's `EventSender` instead (see
+[`examples/sdk/send_events.py`](../../examples/sdk/send_events.py)).
+
 ### `POST /api/v1/events/validate`
 
 Checks one event against the [event contract v1.0](#event-contract-v10) using
-the SDK's reference implementation. **Nothing is stored**, and the event
-content is never logged (only whether it was valid and how many issues it had).
+the SDK's reference implementation, without authentication. **Nothing is
+stored**, and the event content is never logged (only whether it was valid and
+how many issues it had).
 
 **Request:** one event as JSON, `Content-Type: application/json` (parameters
 such as `charset=utf-8` are allowed), at most 65,536 bytes.
@@ -143,7 +253,7 @@ type `application/problem+json`:
 | `title`  | The HTTP status phrase.                                                     |
 | `status` | The HTTP status code.                                                       |
 | `detail` | Optional explanation specific to this request.                              |
-| `errors` | `422` only: `[{"path": "/query/limit", "message": "..."}]` for invalid parameters. |
+| `errors` | `422` only: `[{"path": "/events", "message": "..."}]`, every way in which the request does not match the contract (for example a body that is not an event batch). |
 
 Problem documents never echo request input and never include stack traces;
 unexpected failures are answered with a generic `500`.
@@ -158,8 +268,8 @@ in `DEBUGLENS_API_CORS_ALLOWED_ORIGINS`:
 - Wildcards (`*`) are rejected at startup, as are values that are not plain
   `scheme://host[:port]` origins.
 - Allowed methods: `GET`. Credentials: not allowed. Preflight results are
-  cached for 10 minutes. (The validation endpoint is meant for producers and
-  tools, not for cross-origin browser use.)
+  cached for 10 minutes. (The event endpoints are meant for devices and tools:
+  browsers on other origins cannot send events.)
 
 ## Event contract v1.0
 
@@ -248,3 +358,8 @@ private.
 | `EventValidationError`, `ValidationIssue` | 0.1.0 | Validation failures with JSON Pointer paths. |
 | `new_event_id` | 0.1.0 | New UUIDv7. |
 | `Redactor`, `RedactionRule`, `REDACTED`, `DEFAULT_REDACTION_RULES`, `DEFAULT_SENSITIVE_KEYS`, `IPV4_ADDRESS_RULE` | 0.1.0 | Deterministic redaction. |
+| `MAX_BATCH_EVENTS`, `MAX_BATCH_BYTES`, `encode_batch`, `decode_batch` | 0.1.0 | The batch format of `POST /api/v1/events` (100 events, 1,048,576 bytes). |
+| `HttpTransport` | 0.1.0 | Sends one batch; HTTPS required except to loopback; never follows redirects. |
+| `EventSender`, `FlushReport` | 0.1.0 | Bounded buffer, batching, retries with backoff honoring `Retry-After`, default redaction, optional background thread. |
+| `Transport` | 0.1.0 | Protocol for other transports (for example in tests). |
+| `DeliveryResult`, `DeliveryStatus`, `DeliveryError`, `DeliveryErrorKind` | 0.1.0 | Per-event delivery outcomes and batch failures (`unavailable`, `misconfigured`, `rejected`). |

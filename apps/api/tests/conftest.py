@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 from debuglens_api.app import create_app
 from debuglens_api.config import ENV_PREFIX, Settings, get_settings
 from debuglens_api.logging_config import HANDLER_NAME
+from debuglens_api.storage.sqlite import SqliteStore
 
 
 @pytest.fixture(autouse=True)
@@ -42,3 +43,17 @@ def client() -> Iterator[TestClient]:
     """A test client for an application with default development settings."""
     with TestClient(create_app(Settings())) as test_client:
         yield test_client
+
+
+@pytest.fixture
+def database(tmp_path: Path) -> Path:
+    """The database file that default settings use in the test's working directory."""
+    return tmp_path / "data" / "debuglens.sqlite3"
+
+
+@pytest.fixture
+def store(database: Path) -> Iterator[SqliteStore]:
+    """An open store on :func:`database`, as the ``devices`` commands would use it."""
+    opened = SqliteStore.open(database)
+    yield opened
+    opened.close()

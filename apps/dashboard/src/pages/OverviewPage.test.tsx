@@ -17,9 +17,11 @@ describe('OverviewPage', () => {
     }
 
     expect(statusOf('Event contract v1.0')).toHaveTextContent('Available')
-    expect(statusOf('Python SDK event model')).toHaveTextContent('Available')
+    expect(statusOf('Python SDK')).toHaveTextContent('Available')
     expect(statusOf('Event validation endpoint')).toHaveTextContent('Available')
-    expect(statusOf('Telemetry and log ingestion')).toHaveTextContent('Planned')
+    expect(statusOf('Event ingestion')).toHaveTextContent('Available')
+    expect(statusOf('Device registration')).toHaveTextContent('Available')
+    expect(statusOf('Browsing devices and events')).toHaveTextContent('Planned')
     expect(statusOf('Detection rules')).toHaveTextContent('Planned')
     expect(statusOf('Incident correlation')).toHaveTextContent('Planned')
   })

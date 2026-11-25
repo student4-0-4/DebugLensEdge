@@ -30,20 +30,34 @@ only when its acceptance criteria are met and documented.
   for all errors.
 - Documentation and examples for creating events with the SDK.
 
-## Phase 3: Ingestion (Planned, next)
+## Phase 3: Ingestion (Done)
 
-- Versioned HTTP batch ingestion endpoint reusing the SDK parser, with size
-  limits, idempotency by `event_id`, and problem details for rejected events.
-- Device authentication for ingestion, and rate limiting.
-- SDK transport with a bounded local buffer, retries that reuse event ids, and
-  a redactor applied by default.
-- MQTT bridge that converts broker messages into v1 events.
+- `POST /api/v1/events`: versioned HTTP batch ingestion reusing the SDK
+  parser, with size limits, idempotency by `event_id`, and a result per event
+  (stored, duplicate, rejected, conflict); problem details for requests that
+  are not a batch (ADR-008).
+- Per-device bearer tokens managed with `debuglens-api devices`
+  (`add`, `list`, `rotate`, `revoke`), stored only as hashes; events must name
+  the authenticated device.
+- Per-device rate limiting (`429` with `Retry-After`).
+- Local storage of devices and events in SQLite behind storage ports, with
+  schema migrations.
+- SDK delivery: `HttpTransport` and `EventSender` with a bounded in-memory
+  buffer, batching, retries with backoff that reuse event ids, and the default
+  redactor applied on submit.
+
+## Phase 3b: MQTT bridge (Planned, next)
+
+- MQTT bridge that converts broker messages into v1 events and ingests them
+  under a registered device identity.
 
 ## Phase 4: Persistence (Planned)
 
-- PostgreSQL storage with migrations, configurable retention, and deletion.
+- PostgreSQL storage adapter with migrations, configurable retention, and
+  deletion.
 - Readiness probe covering the database.
-- Query API and the first real data in the Devices and Events pages.
+- Query API and the first real data in the Devices and Events pages (after
+  operator authentication).
 
 ## Phase 5: Detection rules (Planned)
 
@@ -73,7 +87,10 @@ only when its acceptance criteria are met and documented.
 ## Cross-cutting work
 
 - Operator authentication and authorization for the API and dashboard.
-- Packaging for deployment (container images, gateway-friendly builds).
+- Packaging for deployment (container images, gateway-friendly builds, TLS
+  configuration).
+- A delivery buffer in the SDK that survives restarts of the producing
+  process.
 - Release process: versioning, signed artifacts, SBOM, PyPI publication of the
   SDK.
 

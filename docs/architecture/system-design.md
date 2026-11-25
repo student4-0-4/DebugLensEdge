@@ -24,10 +24,14 @@ local buffering, and exporters. Applications on devices and gateways embed it.
 | `_limits.py`      | Contract limits and patterns, compared with the schema by contract tests.        |
 | `_ids.py`, `_time.py` | UUIDv7 event ids; RFC 3339 timestamps.                                       |
 | `_errors.py`      | `EventValidationError`, `ValidationIssue`.                                       |
+| `_batch.py`       | `encode_batch`/`decode_batch`: the batch format of `POST /api/v1/events`, shared by producers and the API. |
+| `_transport.py`   | `HttpTransport` (standard-library `urllib`): sends one batch, classifies failures as `DeliveryError`s. |
+| `_sender.py`      | `EventSender`: redaction on submit, bounded in-memory buffer, batching, retries with backoff and jitter, optional background thread. |
 
-Everything public is re-exported from `debuglens` (`debuglens.__all__`). There
-is deliberately no transport yet: events are built, validated, serialized, and
-redacted locally.
+Everything public is re-exported from `debuglens` (`debuglens.__all__`).
+Nothing is sent unless the application creates a transport; importing the SDK
+never opens a connection. The SDK logs through the `debuglens` logger, which
+has a `NullHandler`, so applications decide what is shown.
 
 **Constraints (enforced).**
 
@@ -39,8 +43,7 @@ redacted locally.
 | Python 3.11+                                 | `requires-python`, MyPy `python_version = "3.11"`, CI matrix 3.11 to 3.14                   |
 | Typed public API                             | `py.typed` marker, MyPy strict                                                             |
 
-**Planned (Phase 3).** Transport to the ingestion endpoint with a bounded local
-buffer, retries that reuse event ids, and a redactor applied by default.
+**Planned.** A buffer that survives restarts of the producing process.
 
 ### API service: `apps/api` (import `debuglens_api`)
 
@@ -51,15 +54,20 @@ evidence, run analysis, and serve results to the dashboard.
 
 | Module                     | Purpose                                                                                     |
 | -------------------------- | ------------------------------------------------------------------------------------------- |
-| `app.py`                   | `create_app(settings)` factory: routers, CORS, request logging, problem details, telemetry opt-out. |
+| `app.py`                   | `create_app(settings)` factory: routers, CORS, request logging, problem details, telemetry opt-out; opens the store at startup and creates the rate limiter. |
 | `config.py`                | `Settings` (pydantic-settings): `DEBUGLENS_API_*` variables, validation, CORS rules.        |
 | `logging_config.py`        | Structured logging (JSON or console) to stdout; routes uvicorn logs; disables access log.   |
 | `middleware.py`            | `RequestLoggingMiddleware`: one record per request without addresses or query strings.      |
 | `problems.py`              | RFC 9457 problem details for every error; never echoes input or internals.                  |
 | `api/v1/router.py`         | Aggregates version 1 routers under `/api/v1`.                                               |
 | `api/v1/health.py`         | `GET /api/v1/health/live` and its response model.                                           |
-| `api/v1/events.py`         | `POST /api/v1/events/validate`: checks one event with the SDK's model; stores nothing.      |
-| `cli.py`, `__main__.py`    | `debuglens-api` command: validates configuration, then runs uvicorn with the app factory.   |
+| `api/v1/events.py`         | `POST /api/v1/events` (authenticated, rate-limited batch ingestion with per-event results) and `POST /api/v1/events/validate` (stores nothing). |
+| `devices.py`               | Device use cases: register, rotate, revoke, authenticate; device ids follow the event contract. |
+| `security/tokens.py`       | Device tokens: generation, format check, SHA-256 hashing.                                   |
+| `security/rate_limit.py`   | `TokenBucketLimiter`: per-device, in-process token buckets.                                 |
+| `storage/base.py`          | Storage ports (`DeviceStore`, `EventStore`, `Store`) and their errors and outcomes.         |
+| `storage/sqlite.py`        | `SqliteStore`: the SQLite adapter, with schema migrations and idempotent event writes.      |
+| `cli.py`, `__main__.py`    | `debuglens-api` command: runs uvicorn with the app factory, or manages devices (`devices add`, `list`, `rotate`, `revoke`). |
 
 **Planned internal layering.** As capabilities arrive, the service will be
 organized in layers with dependencies pointing inward:
@@ -70,7 +78,7 @@ flowchart TB
     services["Application services<br/>use cases: ingest, query, analyze"]
     domain["Domain<br/>event model from the SDK, findings, hypotheses"]
     ports["Ports<br/>repository, rule source, AI provider interfaces"]
-    adapters["Adapters<br/>PostgreSQL, MQTT bridge, AI providers"]
+    adapters["Adapters<br/>SQLite (implemented), PostgreSQL,<br/>MQTT bridge, AI providers"]
 
     http --> services --> domain
     services --> ports
@@ -78,8 +86,11 @@ flowchart TB
 ```
 
 The HTTP layer never talks to storage directly, and adapters (databases,
-brokers, AI providers) are replaceable implementations of ports. No database is
-part of Phases 1 and 2.
+brokers, AI providers) are replaceable implementations of ports. Phase 3 adds
+the first port and adapter: routers and `devices.py` use the storage ports in
+`storage/base.py`, which `SqliteStore` implements. Storage calls made while
+handling requests run in worker threads, so a busy database does not stall
+the event loop.
 
 ### Web dashboard: `apps/dashboard`
 
@@ -89,8 +100,9 @@ the API over HTTP and never to storage or devices.
 **Today.** Application shell (sidebar, top bar, skip link), six routes
 (Overview, Devices, Events, Incidents, Rules, Settings) plus not-found and
 error pages, and a live API connection monitor. Pages for capabilities that do
-not exist yet show explicit empty states; the dashboard never displays
-fabricated data.
+not exist yet, or for stored data that the dashboard cannot read yet (devices
+and events need a query API and operator sign-in), show explicit empty states;
+the dashboard never displays fabricated data.
 
 | Directory                | Contents                                                                         |
 | ------------------------ | -------------------------------------------------------------------------------- |
@@ -196,7 +208,7 @@ flowchart LR
 
     subgraph installation ["Operator-controlled installation"]
         api["API process<br/>validates every input"]
-        storage[("Storage (planned)")]
+        storage[("SQLite database<br/>(data directory)")]
         dash["Dashboard bundle"]
     end
 
@@ -204,7 +216,7 @@ flowchart LR
         aiProvider["Remote AI provider<br/>(optional, planned)"]
     end
 
-    devices -- "events (planned):<br/>schema, size, auth checks" --> api
+    devices -- "event batches: device token,<br/>rate limit, schema and size checks" --> api
     browsers -- "CORS allowlist,<br/>no credentials" --> api
     dash -- "same origin or<br/>allowlisted origin" --> api
     api --> storage
@@ -212,11 +224,16 @@ flowchart LR
 ```
 
 - Everything arriving from devices or browsers is untrusted and validated at the
-  API boundary. Event payloads are data and are never executed. The only
-  endpoint that accepts a body (event validation) bounds it to 64 KiB before
-  reading it completely and parses it with the SDK's hardened parser.
-- The API binds to the loopback interface by default. **There is no
-  authentication yet**, so the API must not be exposed beyond trusted networks.
+  API boundary. Event payloads are data and are never executed. The endpoints
+  that accept a body bound it (64 KiB for validation, 1 MiB for ingestion)
+  before reading it completely and parse it with the SDK's hardened parser.
+- Ingestion is authenticated per device: tokens are stored only as hashes,
+  every event must name the authenticated device, and each device has its own
+  rate limit ([ADR-008](decisions/ADR-008-authenticated-ingestion.md)).
+- The API binds to the loopback interface by default and speaks plain HTTP.
+  **There is no operator authentication yet**, and device tokens are bearer
+  credentials, so the API must not be exposed beyond trusted networks except
+  through a TLS-terminating reverse proxy.
 - Browser access is restricted by an explicit CORS allowlist. Wildcards are
   rejected, credentials are not allowed, and only `GET` is permitted.
 - Remote AI providers form a separate trust zone that is unreachable unless an
@@ -231,10 +248,11 @@ small:
 
 | Extension point     | Planned mechanism                                                                   |
 | ------------------- | ----------------------------------------------------------------------------------- |
-| Evidence sources    | Ingestion adapters (HTTP batch first; MQTT bridge, syslog later) producing v1 events. |
+| Evidence sources    | Ingestion adapters producing v1 events: HTTP batches are implemented; an MQTT bridge (Phase 3b) and syslog follow. |
 | Event kinds         | New kinds are added to the versioned contract, then implemented in the SDK.         |
 | Detection rules     | Declarative rule files evaluated locally. Rules are data, never executable code.    |
-| Storage backends    | Repository ports; PostgreSQL is the planned first implementation.                   |
+| Storage backends    | Storage ports (`DeviceStore`, `EventStore`); SQLite is implemented, PostgreSQL is planned (Phase 4). |
+| SDK transports      | The `Transport` protocol; `HttpTransport` is implemented.                           |
 | AI providers        | Provider port with local and remote implementations, disabled by default.           |
 | Dashboard features  | One directory per feature under `src/features/`, consuming versioned API endpoints. |
 
@@ -243,8 +261,9 @@ small:
 | Level                  | Tooling                                    | Examples                                                    |
 | ---------------------- | ------------------------------------------ | ----------------------------------------------------------- |
 | Unit (Python)          | Pytest                                     | Settings validation, formatters, CLI argument handling.     |
-| HTTP (API)             | FastAPI `TestClient`                       | Health contract, CORS policy, OpenAPI exposure.             |
-| Process (API)          | Real `debuglens-api` subprocess            | Logs contain no client addresses or query strings.          |
+| HTTP (API)             | FastAPI `TestClient`                       | Health contract, CORS policy, OpenAPI exposure; ingestion authentication, rate limits, partial acceptance, idempotency. |
+| Storage (API)          | Pytest with temporary SQLite databases     | Migrations, duplicates and conflicts, rollback, concurrent writers, no plaintext tokens on disk. |
+| Process (API)          | Real `debuglens-api` subprocesses          | Logs contain no client addresses or query strings; devices registered with the CLI deliver events with the SDK exactly once, and logs contain no tokens or event content. |
 | Packaging              | `scripts/verify_sdk_wheel.py`              | Clean-venv install of the SDK wheel with `--no-index`.      |
 | Contracts              | Pytest with `jsonschema`                   | Schema validity; SDK and schema agree on limits, enumerations, patterns, examples, SDK output, and invalid documents. |
 | Unit (SDK)             | Pytest                                     | Construction rules, hostile JSON, redaction, UUIDv7, timestamps. |
@@ -259,6 +278,7 @@ small:
 | Python packaging        | uv workspace, Hatchling build backend    | One lockfile (`uv.lock`); each project builds on its own.    |
 | Python quality          | Ruff (lint and format), MyPy (strict), Pytest |                                                         |
 | HTTP API                | FastAPI, Pydantic v2, pydantic-settings, uvicorn |                                                      |
+| Storage                 | SQLite through the standard library's `sqlite3` | WAL journal, `synchronous=FULL`; PostgreSQL planned. |
 | Frontend packaging      | pnpm workspace                           | Lockfile `pnpm-lock.yaml`; minimum release age enforced.     |
 | Frontend                | React 19, TypeScript 6 (strict), Vite 8, React Router 8, Tailwind CSS 4 | TypeScript 6.0 because typescript-eslint does not support 7.x yet. |
 | Frontend quality        | ESLint 10 (type-aware), Prettier, Vitest, Testing Library | Accessibility rules via `eslint-plugin-jsx-a11y-x`. |

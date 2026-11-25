@@ -44,9 +44,25 @@ Open <http://localhost:5173>. The header shows the live API connection state;
 stop the API and press **Check now** on the Overview page to see the
 _Disconnected_ state.
 
+The API keeps registered devices and ingested events in
+`data/debuglens.sqlite3` (git-ignored; `DEBUGLENS_API_DATA_DIR` moves it).
+Delete the `data/` directory to start over. To send events locally, register a
+device and run the SDK example in a third terminal:
+
+```bash
+uv run debuglens-api devices add greenhouse-node-07   # prints the token once
+uv run debuglens-api devices list                     # devices and their event counts
+```
+
+Then set `DEBUGLENS_TOKEN` to the printed token and run
+`uv run python examples/sdk/send_events.py` (see
+[examples/README.md](../examples/README.md) for both shells).
+
 Useful API URLs in development:
 
 - <http://127.0.0.1:8000/api/v1/health/live>: liveness probe
+- `POST http://127.0.0.1:8000/api/v1/events`: ingest a batch of events (needs
+  a device token)
 - `POST http://127.0.0.1:8000/api/v1/events/validate`: validate an event
   without storing it (see [examples/README.md](../examples/README.md) for
   `curl` and PowerShell commands)
@@ -126,6 +142,8 @@ use the workspace's own `pnpm` installation.
 | `DEBUGLENS_API_LOG_FORMAT`           | API       | `json` (`console` is easier to read locally)         |
 | `DEBUGLENS_API_CORS_ALLOWED_ORIGINS` | API       | Vite dev origins in development, none in production  |
 | `DEBUGLENS_API_API_DOCS_ENABLED`     | API       | `true` in development, `false` in production         |
+| `DEBUGLENS_API_DATA_DIR`             | API       | `data` (database directory, relative to the working directory) |
+| `DEBUGLENS_API_INGEST_RATE_LIMIT_PER_MINUTE` | API | `120` ingestion requests per device and minute |
 | `VITE_DEBUGLENS_API_BASE_URL`        | Dashboard | `http://127.0.0.1:8000` (dev server), same origin (builds) |
 
 The API reads `.env` from its working directory; the dashboard reads the
@@ -166,6 +184,17 @@ that allows an older release, or wait. Exceptions must be added deliberately to
 **`Invalid DebugLens API configuration` at startup.** The message names each
 invalid `DEBUGLENS_API_*` variable; `.env.example` documents the accepted
 values.
+
+**The API does not start: `cannot open the database` or `schema version`.**
+The data directory must be writable (`DEBUGLENS_API_DATA_DIR`). A database
+created by a newer version of `debuglens-api` is refused rather than changed:
+upgrade, or point `DEBUGLENS_API_DATA_DIR` at another directory.
+
+**Events are answered with `401`.** The token is wrong, was rotated, or the
+device was revoked: `uv run debuglens-api devices list` shows the device's
+status, and `devices rotate <device-id>` issues a new token. The device
+commands and the server must use the same data directory, so run both from the
+repository root (or set the same `DEBUGLENS_API_DATA_DIR`).
 
 **PowerShell blocks `pnpm` (`running scripts is disabled on this system`).**
 Allow signed scripts for your user once with

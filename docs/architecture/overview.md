@@ -10,20 +10,21 @@ This document is the entry point to the architecture documentation. It
 describes the target architecture and states precisely which parts exist
 today.
 
-> **Current phase: Phase 2, core library and event model (complete).** Only
-> the components marked _Implemented_ below exist. Everything else is a
-> documented plan and may change. See the [roadmap](../../ROADMAP.md).
+> **Current phase: Phase 3, ingestion (complete).** Only the components marked
+> _Implemented_ below exist. Everything else is a documented plan and may
+> change. See the [roadmap](../../ROADMAP.md).
 
 ## Status at a glance
 
 | Component                     | Location               | Status                                                                     |
 | ----------------------------- | ---------------------- | -------------------------------------------------------------------------- |
-| Python SDK (`debuglens`)      | `packages/python-sdk/` | Implemented: event model, validation, JSON parsing and serialization, redaction. |
-| API service (`debuglens-api`) | `apps/api/`            | Implemented: liveness, event validation (no storage), problem details, configuration, logging, CORS. |
+| Python SDK (`debuglens`)      | `packages/python-sdk/` | Implemented: event model, validation, JSON parsing and serialization, redaction, batching, HTTP delivery with buffering and retries. |
+| API service (`debuglens-api`) | `apps/api/`            | Implemented: liveness, event validation, authenticated batch ingestion with per-device rate limits, device management commands, problem details, configuration, logging, CORS. |
+| Event storage                 | `apps/api/` (`storage/`) | Implemented: SQLite database on the API host behind storage ports (ADR-008). |
 | Web dashboard                 | `apps/dashboard/`      | Implemented: shell, navigation, live API connection state, empty states.   |
 | Event contract v1.0           | `schemas/`             | Implemented: stable JSON Schema, kept in sync with the SDK by contract tests. |
-| Ingestion (HTTP, MQTT bridge) | -                      | Planned (Phase 3).                                                         |
-| Persistence (PostgreSQL)      | -                      | Planned.                                                                   |
+| MQTT bridge                   | -                      | Planned (Phase 3b).                                                        |
+| PostgreSQL, retention, query API | -                   | Planned (Phase 4).                                                         |
 | Detection rules               | -                      | Planned.                                                                   |
 | Correlation and hypotheses    | -                      | Planned.                                                                   |
 | Optional AI adapters          | -                      | Planned; never required (ADR-005).                                         |
@@ -66,8 +67,8 @@ flowchart LR
 
     subgraph platform ["DebugLens Edge installation (operator-controlled)"]
         api["API service<br/>(FastAPI, debuglens-api)"]
-        ingest["Ingestion<br/>(planned)"]
-        store[("Event store<br/>PostgreSQL (planned)")]
+        ingest["Ingestion<br/>(device tokens, rate limits)"]
+        store[("Event store<br/>SQLite; PostgreSQL planned")]
         rules["Rule engine<br/>(planned)"]
         correlate["Correlation and<br/>hypotheses (planned)"]
         ai["AI adapter<br/>(optional, planned)"]
@@ -79,11 +80,11 @@ flowchart LR
 
     dashboard["Web dashboard<br/>(React, TypeScript)"]
 
-    sdk -. "events (planned)" .-> ingest
+    sdk -- "event batches<br/>POST /api/v1/events" --> ingest
     dashboard -- "HTTP JSON /api/v1" --> api
 
     classDef planned stroke-dasharray: 5 5
-    class ingest,store,rules,correlate,ai planned
+    class rules,correlate,ai planned
 ```
 
 ## Repository layout
@@ -116,7 +117,9 @@ tests independently ([ADR-001](decisions/ADR-001-monorepo.md)).
 - [Data flow](data-flow.md): today's flow and the planned evidence pipeline.
 - [Architecture decision records](decisions/): the reasoning behind the
   structure, including the event contract v1.0
-  ([ADR-007](decisions/ADR-007-event-contract-v1-implementation.md)).
+  ([ADR-007](decisions/ADR-007-event-contract-v1-implementation.md)) and
+  authenticated ingestion
+  ([ADR-008](decisions/ADR-008-authenticated-ingestion.md)).
 - [API and event contracts](../api/contracts.md).
 - [Security baseline](../security/baseline.md).
 - [Development guide](../development.md).

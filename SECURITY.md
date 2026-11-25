@@ -58,9 +58,10 @@ In scope: the code, configuration, and CI workflows in this repository.
 
 Out of scope:
 
-- Deployments that ignore the documented guidance, such as exposing the
-  Phase 1 API (which has no authentication yet) to untrusted networks. The
-  missing controls are listed in the [security baseline](docs/security/baseline.md).
+- Deployments that ignore the documented guidance, such as exposing the API
+  (which has no operator authentication and no built-in TLS yet) to untrusted
+  networks. The missing controls are listed in the
+  [security baseline](docs/security/baseline.md).
 - Vulnerabilities in third-party dependencies without a demonstrated impact on
   DebugLens Edge (please report those upstream).
 - Social engineering, physical attacks, and denial-of-service by volume.

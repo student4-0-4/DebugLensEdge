@@ -5,7 +5,7 @@
 | [Architecture overview](architecture/overview.md)              | Start here: principles, component map, implementation status.   |
 | [System design](architecture/system-design.md)                 | Responsibilities, module boundaries, security boundaries.       |
 | [Data flow](architecture/data-flow.md)                         | Today's flow and the planned evidence pipeline.                 |
-| [Architecture decisions](architecture/decisions/)              | ADR-001 to ADR-007: why the system is shaped this way.          |
+| [Architecture decisions](architecture/decisions/)              | ADR-001 to ADR-008: why the system is shaped this way.          |
 | [API and event contracts](api/contracts.md)                    | HTTP API v1, event contract v1.0, SDK public API.               |
 | [Security baseline](security/baseline.md)                      | Implemented controls, known gaps, rules for contributors.       |
 | [Development guide](development.md)                            | Setup, commands, troubleshooting (PowerShell and POSIX shells). |
@@ -19,3 +19,4 @@ Architecture decision records:
 5. [ADR-005: AI is optional, isolated, and advisory](architecture/decisions/ADR-005-optional-ai.md)
 6. [ADR-006: One-way, validated, idempotent evidence flow](architecture/decisions/ADR-006-data-flow.md)
 7. [ADR-007: Event contract v1.0 and its SDK reference implementation](architecture/decisions/ADR-007-event-contract-v1-implementation.md)
+8. [ADR-008: Authenticated batch ingestion with local storage](architecture/decisions/ADR-008-authenticated-ingestion.md)

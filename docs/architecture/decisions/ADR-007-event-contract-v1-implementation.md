@@ -81,8 +81,10 @@ attributes whose name has a sensitive segment (for example `wifi.password`,
 keys, e-mail addresses) with `[REDACTED]`, and replaces matching actor and
 target identifiers with `redacted`. IPv4 redaction is opt-in because addresses
 are often essential evidence. Every rule bounds its repetitions to stay fast on
-adversarial input. Redaction is not yet applied automatically: transports
-(Phase 3) will apply a configured redactor by default.
+adversarial input. Redaction is not applied by the event model itself; since
+Phase 3, the SDK's `EventSender` applies the default redactor to every
+submitted event unless the caller opts out
+([ADR-008](ADR-008-authenticated-ingestion.md)).
 
 ### 8. Keeping schema and SDK in sync
 
@@ -123,4 +125,6 @@ All error responses use RFC 9457 problem details.
   producer bugs. Evolution happens through explicit contract versions.
 - **Answer invalid events with HTTP 422 in the validation endpoint.** Rejected
   for this endpoint, whose purpose is to report on validity. Ingestion
-  (Phase 3) will reject invalid events with problem details.
+  (Phase 3) reports invalid events per event in its `200` response and uses
+  problem details only for requests that are not a batch at all
+  ([ADR-008](ADR-008-authenticated-ingestion.md)).

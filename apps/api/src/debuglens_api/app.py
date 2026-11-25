@@ -1,6 +1,8 @@
 """FastAPI application factory."""
 
 import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Final
 
 from fastapi import FastAPI
@@ -13,6 +15,8 @@ from debuglens_api.config import Settings, get_settings
 from debuglens_api.logging_config import configure_logging
 from debuglens_api.middleware import RequestLoggingMiddleware
 from debuglens_api.problems import install_problem_handlers
+from debuglens_api.security.rate_limit import TokenBucketLimiter
+from debuglens_api.storage.sqlite import SqliteStore
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +52,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     if settings is None:
         settings = get_settings()
     configure_logging(level=settings.log_level, log_format=settings.log_format)
+    database_path = settings.database_path
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        # Opened at startup so that an unusable database stops the server
+        # instead of failing requests later.
+        store = SqliteStore.open(database_path)
+        app.state.store = store
+        logger.info("event store opened", extra={"database": str(database_path.resolve())})
+        try:
+            yield
+        finally:
+            store.close()
 
     docs_enabled = settings.resolved_api_docs_enabled
     app = FastAPI(
@@ -58,8 +75,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         redoc_url=None,
         openapi_url="/api/openapi.json" if docs_enabled else None,
         telemetry=NATIVE_TELEMETRY_DISABLED,
+        lifespan=lifespan,
     )
     app.state.settings = settings
+    app.state.ingest_limiter = TokenBucketLimiter(per_minute=settings.ingest_rate_limit_per_minute)
     install_problem_handlers(app)
     app.include_router(api_v1_router)
 

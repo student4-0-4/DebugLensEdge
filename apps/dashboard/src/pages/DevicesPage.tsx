@@ -10,12 +10,18 @@ export function DevicesPage() {
         title="Devices"
         description="Inventory of the IoT devices that report evidence to this installation."
       />
-      <EmptyState icon={Cpu} title="Device inventory is not available yet">
+      <EmptyState icon={Cpu} title="The device inventory cannot be shown here yet">
         <p>
-          Device registration and telemetry ingestion are not implemented in this release, so no
-          device can report to this installation yet.
+          Devices are registered by an operator on the API host with{' '}
+          <code>debuglens-api devices add &lt;device-id&gt;</code>, which prints the device&apos;s
+          token once. <code>debuglens-api devices list</code> shows the registered devices and how
+          many events each has sent.
         </p>
-        <p>Devices will be listed here once ingestion is available (see the project roadmap).</p>
+        <p>
+          Showing devices in the dashboard requires operator sign-in, which is not implemented yet
+          (see the project roadmap). This page therefore says nothing about whether devices are
+          registered.
+        </p>
       </EmptyState>
     </>
   )

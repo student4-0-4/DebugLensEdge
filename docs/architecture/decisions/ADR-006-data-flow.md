@@ -1,7 +1,9 @@
 # ADR-006: One-way, validated, idempotent evidence flow
 
-- **Status:** Accepted (the pipeline is planned; Phase 1 implements only the
-  health probe)
+- **Status:** Accepted (Phase 3 implements push-based HTTP ingestion with
+  per-device authentication and idempotent storage, see
+  [ADR-008](ADR-008-authenticated-ingestion.md); the MQTT bridge and the
+  analysis stages are planned)
 - **Date:** 2026-11-24
 
 ## Context
@@ -22,8 +24,8 @@ control channel.
 3. **Transport.** HTTPS batches to a versioned ingestion endpoint come first.
    An MQTT bridge is planned for brokers that already exist in many IoT
    deployments; it converts messages into v1 events before ingestion.
-4. **Validation at the boundary.** Every event is authenticated (per device,
-   planned), validated against the event schema
+4. **Validation at the boundary.** Every event is authenticated (per device),
+   validated against the event schema
    ([ADR-003](ADR-003-event-model.md)), and size-limited before anything is
    stored. Invalid events are rejected with a reason and never partially stored.
 5. **At-least-once with idempotency.** The SDK retries delivery and buffers

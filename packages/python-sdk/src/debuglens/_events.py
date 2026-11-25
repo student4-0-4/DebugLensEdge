@@ -965,7 +965,7 @@ class Event:
         Raises:
             EventValidationError: With every problem found.
         """
-        return cls.from_dict(_decode_json(data))
+        return cls.from_dict(decode_untrusted_json(data, limit=_limits.MAX_EVENT_BYTES))
 
 
 # ---------------------------------------------------------------------------
@@ -994,7 +994,13 @@ def _invalid(message: str) -> EventValidationError:
     return EventValidationError([ValidationIssue("", message)])
 
 
-def _decode_json(data: str | bytes | bytearray) -> object:
+def decode_untrusted_json(data: str | bytes | bytearray, *, limit: int) -> object:
+    """Decode untrusted JSON text of at most ``limit`` bytes (shared with batches).
+
+    Raises:
+        EventValidationError: If the input is too large, not UTF-8, not JSON,
+            or uses constructs the contract forbids.
+    """
     if isinstance(data, str):
         try:
             raw = data.encode("utf-8")
@@ -1002,8 +1008,8 @@ def _decode_json(data: str | bytes | bytearray) -> object:
             raise _invalid("must be valid Unicode text") from None
     else:
         raw = bytes(data)
-    if len(raw) > _limits.MAX_EVENT_BYTES:
-        raise _invalid(f"must not exceed {_limits.MAX_EVENT_BYTES} bytes of UTF-8 encoded JSON")
+    if len(raw) > limit:
+        raise _invalid(f"must not exceed {limit} bytes of UTF-8 encoded JSON")
     try:
         text = raw.decode("utf-8")
     except UnicodeDecodeError:

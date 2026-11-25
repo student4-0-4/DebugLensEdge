@@ -6,6 +6,7 @@ current working directory. Every variable is documented in ``.env.example``.
 """
 
 import functools
+from pathlib import Path
 from typing import Annotated, Final, Literal
 from urllib.parse import urlsplit
 
@@ -42,6 +43,11 @@ class Settings(BaseSettings):
             "use the environment default"; an empty value disables CORS.
         api_docs_enabled: Serve ``/api/docs`` and ``/api/openapi.json``.
             ``None`` (unset) means "enabled in development only".
+        data_dir: Directory of the SQLite database with registered devices
+            and ingested events. Relative paths are resolved against the
+            working directory.
+        ingest_rate_limit_per_minute: Ingestion requests each device may make
+            per minute; bursts of up to a sixth of this are allowed.
     """
 
     model_config = SettingsConfigDict(
@@ -59,6 +65,8 @@ class Settings(BaseSettings):
     log_format: LogFormat = "json"
     cors_allowed_origins: Annotated[tuple[str, ...] | None, NoDecode] = None
     api_docs_enabled: bool | None = None
+    data_dir: Path = Path("data")
+    ingest_rate_limit_per_minute: int = Field(default=120, ge=1, le=100_000)
 
     @field_validator("environment", "log_format", mode="before")
     @classmethod
@@ -99,6 +107,11 @@ class Settings(BaseSettings):
         if self.api_docs_enabled is not None:
             return self.api_docs_enabled
         return self.environment == "development"
+
+    @property
+    def database_path(self) -> Path:
+        """The SQLite database holding registered devices and ingested events."""
+        return self.data_dir / "debuglens.sqlite3"
 
 
 def normalize_cors_origin(origin: str) -> str:

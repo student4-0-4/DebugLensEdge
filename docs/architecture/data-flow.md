@@ -1,14 +1,54 @@
 # Data flow
 
 This document describes how data moves through DebugLens Edge: first the flows
-that exist today, then the planned evidence pipeline. The decisions behind the
-planned flow are recorded in [ADR-006](decisions/ADR-006-data-flow.md).
+that exist today, then the full evidence pipeline, of which the first stages
+exist. The decisions behind the flow are recorded in
+[ADR-006](decisions/ADR-006-data-flow.md) and, for ingestion,
+[ADR-008](decisions/ADR-008-authenticated-ingestion.md).
+
+## Event ingestion (implemented, Phase 3)
+
+An operator registers each device on the API host. The device's SDK buffers,
+redacts, and batches events and delivers them to the ingestion endpoint, which
+authenticates the device and stores every valid event once.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant O as Operator (on the API host)
+    participant D as Device (SDK EventSender)
+    participant A as API (debuglens-api)
+    participant S as SDK (debuglens, in-process)
+    participant DB as SQLite database
+
+    O->>DB: debuglens-api devices add device-id<br/>(stores the SHA-256 hash of a new token)
+    O-->>D: token, handed over out of band
+    Note over D: submit(event): redact, then buffer (bounded, in memory)
+    D->>A: POST /api/v1/events<br/>Authorization: Bearer token, 1 to 100 events
+    alt token missing, unknown, rotated, or revoked
+        A-->>D: 401: events kept, an operator must act
+    else device over its rate limit
+        A-->>D: 429 with Retry-After: retried later
+    else body over 1 MiB, not JSON, or not a batch
+        A-->>D: 413, 415, or 422: batch dropped
+    else
+        A->>S: decode_batch(body)
+        S-->>A: an Event or an EventValidationError per item
+        A->>DB: store the device's valid events<br/>(one transaction, once per event_id)
+        A-->>D: 200 with a result per event:<br/>stored, duplicate, rejected, or conflict
+    end
+    Note over A: Logs device_id and counts only
+```
+
+Network failures, `429`, and `5xx` answers keep the events in the SDK's
+buffer; they are retried with exponential backoff and the same event ids, so
+the API stores them once.
 
 ## Event validation (implemented, Phase 2)
 
-Producers can check an event against the contract before ingestion exists.
-The API uses the SDK's parser; nothing is stored, and only the outcome is
-logged.
+Producers can check an event against the contract without storing it and
+without a device token. The API uses the SDK's parser; nothing is stored, and
+only the outcome is logged.
 
 ```mermaid
 sequenceDiagram
@@ -62,7 +102,10 @@ Two deployment topologies are supported:
 `vite preview` forwards `/api/*` to `http://127.0.0.1:8000`, reproducing the
 same-origin production topology locally.
 
-## Target: the evidence pipeline (planned)
+## Target: the evidence pipeline
+
+Stages 1 to 5 exist (buffering, ingestion, and storage since Phase 3), with
+the limits noted below; stages 6 to 9 and the query API are planned.
 
 ```mermaid
 flowchart LR
@@ -76,7 +119,7 @@ flowchart LR
 
     subgraph installation ["DebugLens Edge installation"]
         ingest["Ingestion endpoint<br/>auth, schema and size checks,<br/>dedupe by event_id"]
-        store[("Event store")]
+        store[("Event store<br/>(SQLite today)")]
         rules["Rule engine<br/>(deterministic)"]
         findings[("Findings")]
         correlation["Correlation<br/>(time, device, trace)"]
@@ -106,14 +149,16 @@ flowchart LR
    source, before anything leaves the process. Fields are bounded by the
    contract (for example 64 attributes, 8 KiB messages).
 3. **Buffer (SDK).** Events are buffered locally so that network outages do not
-   lose evidence. Delivery is at-least-once.
+   lose evidence. Delivery is at-least-once. Today the buffer is bounded and
+   held in memory: it survives outages, not restarts of the producing process.
 4. **Ingest (API).** The ingestion endpoint authenticates the device,
    validates each event against the schema and size limits, and deduplicates by
    `event_id`, making retries idempotent. Invalid events are rejected with a
    reason, never partially stored.
 5. **Store.** Accepted events are stored with their original timestamps
-   (`occurred_at`) and the time of observation (`observed_at`) to expose clock
-   skew.
+   (`occurred_at`), the time of observation (`observed_at`) to expose clock
+   skew, and the time they were received. Today the store is a SQLite database
+   on the API host; PostgreSQL is planned (Phase 4).
 6. **Detect.** Deterministic, locally evaluated rules turn events into
    findings. Rules are data (declarative files), never executable code from
    imported content.
@@ -145,7 +190,7 @@ These hold for every stage, today and in the future:
 
 | Concern      | Plan                                                                      |
 | ------------ | ------------------------------------------------------------------------- |
-| Retention    | Configurable per event kind; expired events are deleted, not archived elsewhere. |
-| Deletion     | Operators can delete a device's data entirely.                            |
+| Retention    | Configurable per event kind; expired events are deleted, not archived elsewhere. Until then, events are kept until the database is deleted. |
+| Deletion     | Operators can delete a device's data entirely. Revoking a device today stops new events but keeps stored ones. |
 | Export       | Operators can export evidence for an incident (planned "Incident Capsule"). |
 | Access       | Through the authenticated API only; the dashboard never reads storage directly. |

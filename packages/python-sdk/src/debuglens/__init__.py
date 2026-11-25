@@ -19,10 +19,16 @@ Every object validates itself on construction and raises
 :class:`EventValidationError` listing each problem. :meth:`Event.from_json`
 parses untrusted input defensively, and :class:`Redactor` removes secrets and
 personal data before events leave the process.
+
+:class:`EventSender` with an :class:`HttpTransport` delivers events to a
+DebugLens API: buffered, batched, retried with backoff, and redacted by
+default. Nothing is sent unless you create a sender and flush it.
 """
 
+import logging
 from typing import Final
 
+from debuglens._batch import MAX_BATCH_BYTES, MAX_BATCH_EVENTS, decode_batch, encode_batch
 from debuglens._errors import EventValidationError, ValidationIssue
 from debuglens._events import (
     Correlation,
@@ -49,8 +55,19 @@ from debuglens._redaction import (
     RedactionRule,
     Redactor,
 )
+from debuglens._sender import EventSender, FlushReport, Transport
+from debuglens._transport import (
+    DeliveryError,
+    DeliveryErrorKind,
+    DeliveryResult,
+    DeliveryStatus,
+    HttpTransport,
+)
 from debuglens._validation import AttributeValue
 from debuglens._version import __version__
+
+# Library logging convention: the application decides where records go.
+logging.getLogger("debuglens").addHandler(logging.NullHandler())
 
 version: Final[str] = __version__
 """The SDK version as a PEP 440 string. Alias of ``debuglens.__version__``."""
@@ -59,15 +76,24 @@ __all__ = [
     "DEFAULT_REDACTION_RULES",
     "DEFAULT_SENSITIVE_KEYS",
     "IPV4_ADDRESS_RULE",
+    "MAX_BATCH_BYTES",
+    "MAX_BATCH_EVENTS",
     "MAX_EVENT_BYTES",
     "REDACTED",
     "SCHEMA_VERSION",
     "AttributeValue",
     "Correlation",
+    "DeliveryError",
+    "DeliveryErrorKind",
+    "DeliveryResult",
+    "DeliveryStatus",
     "Event",
     "EventKind",
+    "EventSender",
     "EventValidationError",
     "ExceptionInfo",
+    "FlushReport",
+    "HttpTransport",
     "LogPayload",
     "Payload",
     "RedactionRule",
@@ -79,8 +105,11 @@ __all__ = [
     "Severity",
     "Source",
     "TelemetryPayload",
+    "Transport",
     "ValidationIssue",
     "__version__",
+    "decode_batch",
+    "encode_batch",
     "new_event_id",
     "version",
 ]

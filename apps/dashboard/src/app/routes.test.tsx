@@ -79,8 +79,8 @@ describe('routing', () => {
 
 describe('pages without an implemented data source', () => {
   it.each([
-    ['/devices', 'Device inventory is not available yet'],
-    ['/events', 'Event collection is not available yet'],
+    ['/devices', 'The device inventory cannot be shown here yet'],
+    ['/events', 'Stored events cannot be browsed here yet'],
     ['/incidents', 'Incident analysis is not active'],
     ['/rules', 'Detection rules are not available yet'],
   ])('%s says plainly that the capability is not available', async (path, title) => {

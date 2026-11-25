@@ -35,6 +35,51 @@ class Problem(BaseModel):
     detail: str | None = Field(default=None, description="Explanation specific to this request.")
 
 
+class ProblemIssue(BaseModel):
+    """One reason why a request does not match the API contract."""
+
+    path: str = Field(
+        description="JSON Pointer (RFC 6901) to the offending part of the request.",
+        examples=["/events"],
+    )
+    message: str = Field(
+        description="The rule that was violated. Never repeats the offending value.",
+        examples=["is required"],
+    )
+
+
+class ValidationProblem(Problem):
+    """Problem details for a request that does not match the API contract (HTTP 422)."""
+
+    errors: list[ProblemIssue] = Field(description="Every problem found in the request.")
+
+
+class ProblemError(Exception):
+    """Raise while handling a request to answer it with these problem details."""
+
+    def __init__(
+        self,
+        status: int,
+        detail: str | None = None,
+        *,
+        headers: Mapping[str, str] | None = None,
+        extensions: Mapping[str, object] | None = None,
+    ) -> None:
+        """Describe the problem.
+
+        Args:
+            status: HTTP status code of the response.
+            detail: Explanation specific to this request; never request input.
+            headers: Extra response headers, such as ``Retry-After``.
+            extensions: Extra members of the problem object, such as ``errors``.
+        """
+        super().__init__(detail)
+        self.status = status
+        self.detail = detail
+        self.headers = headers
+        self.extensions = extensions
+
+
 def problem_response(
     status: int,
     detail: str | None = None,
@@ -69,6 +114,14 @@ async def _http_error(_request: Request, error: Exception) -> JSONResponse:
     return problem_response(error.status_code, detail, headers=error.headers)
 
 
+async def _problem_error(_request: Request, error: Exception) -> JSONResponse:
+    if not isinstance(error, ProblemError):  # pragma: no cover - routing guarantees it
+        return problem_response(HTTPStatus.INTERNAL_SERVER_ERROR)
+    return problem_response(
+        error.status, error.detail, headers=error.headers, extensions=error.extensions
+    )
+
+
 async def _invalid_request(_request: Request, error: Exception) -> JSONResponse:
     errors: list[dict[str, str]] = []
     if isinstance(error, RequestValidationError):
@@ -94,5 +147,6 @@ async def _unexpected_error(_request: Request, _error: Exception) -> JSONRespons
 def install_problem_handlers(app: FastAPI) -> None:
     """Answer every error raised while handling a request with problem details."""
     app.add_exception_handler(StarletteHTTPException, _http_error)
+    app.add_exception_handler(ProblemError, _problem_error)
     app.add_exception_handler(RequestValidationError, _invalid_request)
     app.add_exception_handler(Exception, _unexpected_error)
