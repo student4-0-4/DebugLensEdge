@@ -5,7 +5,37 @@ that exist today, then the full evidence pipeline, of which the first stages
 exist. The decisions behind the flow are recorded in
 [ADR-006](decisions/ADR-006-data-flow.md) and, for ingestion,
 [ADR-008](decisions/ADR-008-authenticated-ingestion.md); reading and deleting
-stored data in [ADR-010](decisions/ADR-010-operator-access-and-retention.md).
+stored data in [ADR-010](decisions/ADR-010-operator-access-and-retention.md);
+detection rules and findings in
+[ADR-012](decisions/ADR-012-detection-rules.md).
+
+## Detection rules (implemented, Phase 5)
+
+Rule files on the API host turn stored events into findings. Evaluation runs
+in the background, after storage, so ingestion never waits for it.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant D as Device
+    participant A as API (ingestion)
+    participant DB as Database
+    participant E as Rule evaluator (in the API)
+    participant O as Operator (dashboard)
+
+    Note over E: rule files loaded at startup<br/>(invalid files stop the API)
+    D->>A: POST /api/v1/events
+    A->>DB: store the new events and queue them<br/>(one transaction)
+    A-->>D: 200 per-event results
+    loop every second, or at once while events are queued
+        E->>DB: take up to 100 queued events (one transaction,<br/>one evaluator at a time)
+        Note over E: record each event's matches per enabled rule;<br/>join a finding of the same rule and device within<br/>the window, or create one once the threshold is reached
+        E->>DB: commit matches and findings, dequeue the events
+    end
+    Note over E: Logs "finding created" with rule, device,<br/>and number of evidence events, never event content
+    O->>A: GET /api/v1/findings, GET /api/v1/findings/{finding_id}
+    A-->>O: findings, and a finding's evidence events
+```
 
 ## Operators reading stored data (implemented, Phase 4)
 
@@ -161,8 +191,9 @@ same-origin production topology locally.
 ## Target: the evidence pipeline
 
 Stages 1 to 5 exist (buffering, ingestion, and storage since Phase 3), with
-the limits noted below, and so does the part of stage 9 that lists devices and
-events (Phase 4); stages 6 to 8 are planned.
+the limits noted below, and so do stage 6 (detection rules, Phase 5) and the
+part of stage 9 that lists devices, events, rules, and findings (Phases 4 and
+5); stages 7 and 8 are planned.
 
 ```mermaid
 flowchart LR
@@ -218,8 +249,10 @@ flowchart LR
    the API host by default, or a PostgreSQL database
    ([ADR-011](decisions/ADR-011-postgresql-storage.md)).
 6. **Detect.** Deterministic, locally evaluated rules turn events into
-   findings. Rules are data (declarative files), never executable code from
-   imported content.
+   findings. Rules are data (declarative TOML files on the API host), never
+   executable code, and use no regular expressions. Each finding references the
+   events that triggered it. Rules apply to events stored after they were
+   loaded.
 7. **Correlate.** Findings and events are grouped by device, time window, and
    trace context (W3C `trace_id` and `span_id`) into incident hypotheses. Each
    hypothesis references the exact events and findings that support it.
@@ -249,6 +282,7 @@ These hold for every stage, today and in the future:
 | Concern      | Plan                                                                      |
 | ------------ | ------------------------------------------------------------------------- |
 | Retention    | Implemented: days per event kind, counted from receipt, off unless configured. Expired events are deleted at startup and hourly, not archived elsewhere. |
-| Deletion     | Implemented: `debuglens-api devices delete <device-id> --yes` deletes a device and all its events. Revoking a device stops new events but keeps stored ones. Deletion over HTTP is planned with operator roles and an audit log. |
+| Deletion     | Implemented: `debuglens-api devices delete <device-id> --yes` deletes a device, all its events, and its findings. Revoking a device stops new events but keeps stored ones. Deletion over HTTP is planned with operator roles and an audit log. |
+| Findings     | Implemented: kept until their device is deleted. Events deleted by retention leave a finding's evidence; the finding stays and shows how many evidence events remain. Findings have no retention of their own yet. |
 | Export       | Operators can export evidence for an incident (planned "Incident Capsule"). |
 | Access       | Implemented: through the API with an operator token only; the dashboard never reads storage directly. |

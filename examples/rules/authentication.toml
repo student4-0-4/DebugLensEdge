@@ -1,0 +1,42 @@
+#:schema ../../schemas/rules-v1.schema.json
+# Example DebugLens Edge detection rules (rule format version 1).
+#
+# These rules are not active: copy this file into the directory named by
+# DEBUGLENS_API_RULES_DIR on the API host, then check it with
+# `debuglens-api rules check` and restart the API.
+
+format_version = 1
+
+[[rules]]
+id = "auth.repeated-failures"
+title = "Repeated authentication failures"
+description = """
+At least five failed authentication attempts on one device within five \
+minutes: someone may be guessing credentials."""
+severity = "warning"
+threshold = 5
+window_seconds = 300
+
+[rules.match]
+kind = "security"
+category = "authentication"
+outcome = "failure"
+
+[[rules]]
+id = "auth.password-login-success"
+title = "Successful password login"
+description = """
+A password login succeeded where keys or certificates are expected. Disabled \
+until enabled for an installation that forbids password logins."""
+severity = "notice"
+enabled = false
+
+[rules.match]
+kind = "security"
+category = "authentication"
+action = "login"
+outcome = "success"
+
+[[rules.match.attributes]]
+name = "auth.method"
+equals = "password"

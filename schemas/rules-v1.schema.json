@@ -1,0 +1,254 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:debuglens:schema:rules:v1",
+  "title": "DebugLens Edge detection rules, format version 1",
+  "description": "One rule file for the DebugLens Edge API: TOML on disk, described here in its JSON form. A file holds format_version = 1 and one or more [[rules]] tables. Rules are data: conditions on event fields, the severity of the findings they produce, and how many matching events from one device must occur within a time window. The API's loader (debuglens_api.rules) is the reference implementation. Rules that JSON Schema cannot express (unique rule ids across files, at most 32 conditions per rule, at most 500 rules, finite numbers) are normative too: see docs/api/contracts.md and ADR-012.",
+  "$comment": "No condition uses regular expressions: rules match untrusted event text, and matching must stay fast whatever that text contains.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["format_version", "rules"],
+  "properties": {
+    "format_version": {
+      "description": "The rule format version of this file.",
+      "const": 1
+    },
+    "rules": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 500,
+      "items": { "$ref": "#/$defs/rule" }
+    }
+  },
+  "$defs": {
+    "rule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "title", "severity", "match"],
+      "properties": {
+        "id": {
+          "description": "Unique rule id, for example 'auth.repeated-failures'. Findings refer to it.",
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"
+        },
+        "title": {
+          "description": "Short human-readable name; findings carry it.",
+          "type": "string",
+          "maxLength": 200,
+          "pattern": "^[^\\u0000]*\\S[^\\u0000]*$"
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 2000,
+          "pattern": "^[^\\u0000]*\\S[^\\u0000]*$"
+        },
+        "severity": {
+          "description": "Severity of the findings this rule produces.",
+          "$ref": "#/$defs/severity"
+        },
+        "enabled": {
+          "description": "Disabled rules are listed but not evaluated. Default: true.",
+          "type": "boolean"
+        },
+        "threshold": {
+          "description": "Matching events from one device needed within the window. Default: 1.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000
+        },
+        "window_seconds": {
+          "description": "Matching events of one device closer than this (by occurred_at) count towards the threshold and are grouped into one finding. Default: 300.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 86400
+        },
+        "match": { "$ref": "#/$defs/match" }
+      }
+    },
+    "match": {
+      "description": "Conditions on event fields; an event matches when all of them hold. A condition on a value the event does not have never holds.",
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "kind": { "$ref": "#/$defs/kindTest" },
+        "name": { "$ref": "#/$defs/textTest" },
+        "severity": { "$ref": "#/$defs/severityTest" },
+        "device_id": { "$ref": "#/$defs/textTest" },
+        "component": { "$ref": "#/$defs/textTest" },
+        "metric": { "$ref": "#/$defs/textTest" },
+        "value": { "$ref": "#/$defs/numberTest" },
+        "unit": { "$ref": "#/$defs/textTest" },
+        "message": { "$ref": "#/$defs/textTest" },
+        "logger": { "$ref": "#/$defs/textTest" },
+        "exception_type": { "$ref": "#/$defs/textTest" },
+        "category": { "$ref": "#/$defs/categoryTest" },
+        "action": { "$ref": "#/$defs/textTest" },
+        "outcome": { "$ref": "#/$defs/outcomeTest" },
+        "actor": { "$ref": "#/$defs/textTest" },
+        "target": { "$ref": "#/$defs/textTest" },
+        "attributes": {
+          "description": "Conditions on attributes, each naming its attribute.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "items": { "$ref": "#/$defs/attributeTest" }
+        }
+      }
+    },
+    "text": {
+      "type": "string",
+      "maxLength": 1024,
+      "pattern": "^[^\\u0000]*$"
+    },
+    "textList": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 256,
+      "items": { "$ref": "#/$defs/text" }
+    },
+    "textTest": {
+      "description": "Text: a value (equality) or a table of operators.",
+      "anyOf": [
+        { "$ref": "#/$defs/text" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "properties": {
+            "equals": { "$ref": "#/$defs/text" },
+            "one_of": { "$ref": "#/$defs/textList" },
+            "none_of": { "$ref": "#/$defs/textList" },
+            "contains": { "$ref": "#/$defs/text" },
+            "starts_with": { "$ref": "#/$defs/text" }
+          }
+        }
+      ]
+    },
+    "number": { "type": "number" },
+    "numberList": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 256,
+      "items": { "$ref": "#/$defs/number" }
+    },
+    "numberTest": {
+      "description": "A number: a value (equality) or a table of operators.",
+      "anyOf": [
+        { "$ref": "#/$defs/number" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "properties": {
+            "equals": { "$ref": "#/$defs/number" },
+            "one_of": { "$ref": "#/$defs/numberList" },
+            "none_of": { "$ref": "#/$defs/numberList" },
+            "above": { "$ref": "#/$defs/number" },
+            "at_least": { "$ref": "#/$defs/number" },
+            "below": { "$ref": "#/$defs/number" },
+            "at_most": { "$ref": "#/$defs/number" }
+          }
+        }
+      ]
+    },
+    "severity": {
+      "enum": ["debug", "info", "notice", "warning", "error", "critical"]
+    },
+    "severityTest": {
+      "description": "A severity: a value (equality) or a table of operators; at_least and at_most follow the order debug < info < notice < warning < error < critical.",
+      "anyOf": [
+        { "$ref": "#/$defs/severity" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "properties": {
+            "equals": { "$ref": "#/$defs/severity" },
+            "one_of": { "type": "array", "minItems": 1, "maxItems": 256, "items": { "$ref": "#/$defs/severity" } },
+            "none_of": { "type": "array", "minItems": 1, "maxItems": 256, "items": { "$ref": "#/$defs/severity" } },
+            "at_least": { "$ref": "#/$defs/severity" },
+            "at_most": { "$ref": "#/$defs/severity" }
+          }
+        }
+      ]
+    },
+    "kind": { "enum": ["telemetry", "log", "security"] },
+    "kindTest": {
+      "anyOf": [
+        { "$ref": "#/$defs/kind" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "properties": {
+            "equals": { "$ref": "#/$defs/kind" },
+            "one_of": { "type": "array", "minItems": 1, "maxItems": 256, "items": { "$ref": "#/$defs/kind" } },
+            "none_of": { "type": "array", "minItems": 1, "maxItems": 256, "items": { "$ref": "#/$defs/kind" } }
+          }
+        }
+      ]
+    },
+    "category": {
+      "enum": ["authentication", "authorization", "configuration", "integrity", "malware", "network", "other"]
+    },
+    "categoryTest": {
+      "anyOf": [
+        { "$ref": "#/$defs/category" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "properties": {
+            "equals": { "$ref": "#/$defs/category" },
+            "one_of": { "type": "array", "minItems": 1, "maxItems": 256, "items": { "$ref": "#/$defs/category" } },
+            "none_of": { "type": "array", "minItems": 1, "maxItems": 256, "items": { "$ref": "#/$defs/category" } }
+          }
+        }
+      ]
+    },
+    "outcome": { "enum": ["failure", "success", "unknown"] },
+    "outcomeTest": {
+      "anyOf": [
+        { "$ref": "#/$defs/outcome" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "properties": {
+            "equals": { "$ref": "#/$defs/outcome" },
+            "one_of": { "type": "array", "minItems": 1, "maxItems": 256, "items": { "$ref": "#/$defs/outcome" } },
+            "none_of": { "type": "array", "minItems": 1, "maxItems": 256, "items": { "$ref": "#/$defs/outcome" } }
+          }
+        }
+      ]
+    },
+    "scalar": {
+      "type": ["string", "number", "boolean"],
+      "maxLength": 1024,
+      "pattern": "^[^\\u0000]*$"
+    },
+    "attributeTest": {
+      "description": "A condition on one attribute: its name and at least one operator. Text operators need text, order operators numbers; a value of another type never matches.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name"],
+      "minProperties": 2,
+      "properties": {
+        "name": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$"
+        },
+        "equals": { "$ref": "#/$defs/scalar" },
+        "one_of": { "type": "array", "minItems": 1, "maxItems": 256, "items": { "$ref": "#/$defs/scalar" } },
+        "none_of": { "type": "array", "minItems": 1, "maxItems": 256, "items": { "$ref": "#/$defs/scalar" } },
+        "contains": { "$ref": "#/$defs/text" },
+        "starts_with": { "$ref": "#/$defs/text" },
+        "above": { "$ref": "#/$defs/number" },
+        "at_least": { "$ref": "#/$defs/number" },
+        "below": { "$ref": "#/$defs/number" },
+        "at_most": { "$ref": "#/$defs/number" }
+      }
+    }
+  }
+}

@@ -5,6 +5,7 @@ import {
   ListChecks,
   Settings,
   ShieldAlert,
+  Siren,
   type LucideIcon,
 } from 'lucide-react'
 
@@ -29,6 +30,7 @@ export const navigation: readonly NavigationSection[] = [
       { to: '/', label: 'Overview', icon: LayoutDashboard, end: true },
       { to: '/devices', label: 'Devices', icon: Cpu, end: false },
       { to: '/events', label: 'Events', icon: Activity, end: false },
+      { to: '/findings', label: 'Findings', icon: Siren, end: false },
       { to: '/incidents', label: 'Incidents', icon: ShieldAlert, end: false },
     ],
   },

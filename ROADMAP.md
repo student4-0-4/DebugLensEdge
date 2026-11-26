@@ -80,14 +80,19 @@ only when its acceptance criteria are met and documented.
   password is kept out of the URL and never logged.
 - Storage tests on both backends, and CI against PostgreSQL 15 and 19.
 
-## Phase 5: Detection rules (Planned, next)
+## Phase 5: Detection rules (Done)
 
-- Declarative, versioned rule format evaluated locally (rules are data, never
-  executable code).
-- Findings with references to the events that triggered them.
-- Rule management views in the dashboard.
+- Declarative, versioned rule format (TOML, rule format version 1 with a JSON
+  Schema) evaluated locally: rules are data, never executable code, and use no
+  regular expressions (ADR-012).
+- Conditions on event fields and attributes, thresholds of matching events per
+  device within a time window, and `debuglens-api rules check`.
+- Background evaluation of newly stored events; findings that reference the
+  events that triggered them, on SQLite and PostgreSQL.
+- Read-only `GET /api/v1/rules` and `GET /api/v1/findings`, and the Rules and
+  Findings pages in the dashboard. Example rules in `examples/rules/`.
 
-## Phase 6: Correlation and incident hypotheses (Planned)
+## Phase 6: Correlation and incident hypotheses (Planned, next)
 
 - Correlation by device, time window, and trace context.
 - Root-cause hypotheses that cite their supporting evidence.

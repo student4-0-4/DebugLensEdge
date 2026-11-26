@@ -122,6 +122,27 @@ are always listed here). Nothing has been released yet.
   throwaway cluster from a local installation (`DEBUGLENS_TEST_POSTGRESQL_BIN`)
   or use an existing server (`DEBUGLENS_TEST_POSTGRESQL_URL`); CI runs them
   against PostgreSQL 15 and 19.
+- Phase 5: detection rules (ADR-012). Rule files (TOML, rule format version 1,
+  `schemas/rules-v1.schema.json`) in `DEBUGLENS_API_RULES_DIR` hold conditions
+  on event fields and attributes (`equals`, `one_of`, `none_of`, `contains`,
+  `starts_with`, `above`, `at_least`, `below`, `at_most`; no regular
+  expressions) and an optional threshold of matching events per device within
+  a time window. The API loads them at startup and refuses invalid files;
+  `debuglens-api rules check [DIRECTORY]` validates them beforehand.
+- Background evaluation of newly stored events in batches, one transaction
+  each, one evaluator at a time; findings group one rule's matches on one
+  device and reference their evidence events. Schema version 3 (SQLite) and 2
+  (PostgreSQL) add the evaluation queue, rule matches, and findings.
+- Read-only `GET /api/v1/rules`, `GET /api/v1/findings` (filters by rule,
+  device, and minimum severity; cursor pagination), and
+  `GET /api/v1/findings/{finding_id}` (with up to 100 evidence events) for
+  operators.
+- Dashboard: a Rules page that describes each loaded rule in words, and a
+  Findings page with filters, "Load more", and each finding's evidence.
+- Example rules in `examples/rules/` (none active by default), validated by a
+  pre-commit hook, and contract tests that keep the rules schema and the loader
+  in agreement; `examples/sdk/send_login_failures.py` sends failed logins to
+  try them.
 
 ### Changed
 
@@ -149,3 +170,8 @@ are always listed here). Nothing has been released yet.
   SQLite path when PostgreSQL is configured.
 - The development environment (`uv sync --all-packages`) installs the API's
   PostgreSQL extra, and Ruff keeps psycopg out of the SDK and the MQTT bridge.
+- `debuglens-api devices delete` also deletes the device's findings and says
+  how many; its messages use singular and plural forms correctly.
+- The dashboard's Overview lists detection rules as available, and its
+  navigation has a Findings page; the Rules page shows the loaded rules to
+  signed-in operators instead of an empty state.

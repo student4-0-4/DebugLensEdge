@@ -3,12 +3,13 @@
 The HTTP API service of [DebugLens Edge](../../README.md), built with FastAPI
 and Pydantic v2.
 
-> **Status: Phase 4b.** The service ingests event batches from registered
+> **Status: Phase 5.** The service ingests event batches from registered
 > devices, stores them in a local SQLite database or in PostgreSQL (validated
 > with the [Python SDK](../../packages/python-sdk/README.md)'s event model),
-> lets signed-in operators read devices and events, and deletes expired events
-> when retention is configured. Incident and rule endpoints are planned (see
-> the [roadmap](../../ROADMAP.md)) and intentionally do not exist yet.
+> evaluates detection rules that turn stored events into findings, lets
+> signed-in operators read devices, events, rules, and findings, and deletes
+> expired events when retention is configured. Incident endpoints are planned
+> (see the [roadmap](../../ROADMAP.md)) and intentionally do not exist yet.
 
 ## Endpoints
 
@@ -21,6 +22,9 @@ and Pydantic v2.
 | GET    | `/api/v1/operators/me`     | operator | Names the signed-in operator.                       |
 | GET    | `/api/v1/devices`          | operator | Lists devices with status, event count, and last receipt. |
 | GET    | `/api/v1/events`           | operator | Lists stored events, newest first, with filters and cursor pagination. |
+| GET    | `/api/v1/rules`            | operator | Lists the loaded detection rules with their conditions and findings. |
+| GET    | `/api/v1/findings`         | operator | Lists findings, newest first, by rule, device, and minimum severity. |
+| GET    | `/api/v1/findings/{finding_id}` | operator | One finding with up to 100 of its evidence events. |
 | GET    | `/api/openapi.json`        | none     | OpenAPI document (development default only).        |
 | GET    | `/api/docs`                | none     | Swagger UI (development default only; loads its assets from a CDN). |
 
@@ -29,7 +33,8 @@ echo request input. The contracts are documented in
 [docs/api/contracts.md](../../docs/api/contracts.md), the design in
 [ADR-008](../../docs/architecture/decisions/ADR-008-authenticated-ingestion.md),
 [ADR-010](../../docs/architecture/decisions/ADR-010-operator-access-and-retention.md),
-and [ADR-011](../../docs/architecture/decisions/ADR-011-postgresql-storage.md).
+[ADR-011](../../docs/architecture/decisions/ADR-011-postgresql-storage.md), and
+[ADR-012](../../docs/architecture/decisions/ADR-012-detection-rules.md).
 
 ## Running
 
@@ -101,7 +106,8 @@ uv run debuglens-api devices revoke greenhouse-node-07  # token stops working; e
 uv run debuglens-api devices delete greenhouse-node-07 --yes   # device and all its events, for good
 ```
 
-Without `--yes`, `devices delete` only says how many events it would delete.
+Without `--yes`, `devices delete` only says how many events and findings it
+would delete.
 
 The token is the only output on standard output, so it can be captured, for
 example with `TOKEN=$(uv run debuglens-api devices add node-2)` in POSIX shells
@@ -133,6 +139,48 @@ place of the other. Every operator can read every device's data. In the
 dashboard, the token is kept in the browser tab only and forgotten when the tab
 closes.
 
+## Detection rules
+
+Rules turn stored events into findings. They are TOML files (rule format
+version 1) in a directory on the API host; nothing is detected until a
+directory is configured. Start from the examples in
+[`examples/rules/`](../../examples/rules/):
+
+```bash
+uv run debuglens-api rules check examples/rules     # validate files and list their rules
+```
+
+Then set `DEBUGLENS_API_RULES_DIR` to the directory with the rules you want and
+restart the API. It loads every `*.toml` file there at startup and refuses to
+start if one is invalid; `rules check` (without a directory, it checks
+`DEBUGLENS_API_RULES_DIR`) lists every problem with its file and key and exits
+with `1`.
+
+```toml
+format_version = 1
+
+[[rules]]
+id = "auth.repeated-failures"
+title = "Repeated authentication failures"
+severity = "warning"
+threshold = 5            # matching events from one device ...
+window_seconds = 300     # ... within five minutes
+
+[rules.match]
+kind = "security"
+category = "authentication"
+outcome = "failure"
+```
+
+The API evaluates newly stored events in the background, usually within a
+few seconds; ingestion never waits for it. A finding groups one rule's matching
+events on one device, and operators read rules and findings with
+`GET /api/v1/rules` and `GET /api/v1/findings` or in the dashboard. Rules are
+data: they are never executed and use no regular expressions. Adding or
+changing a rule does not evaluate events that are already stored. The format,
+its fields and operators, and how findings form are specified in
+[docs/api/contracts.md](../../docs/api/contracts.md#detection-rule-format-v1).
+
 ## Retention
 
 Events are kept until they are deleted, unless a retention period is set for
@@ -160,6 +208,7 @@ All settings come from environment variables prefixed with `DEBUGLENS_API_`
 | `DEBUGLENS_API_POSTGRESQL_URL`       | unset: SQLite in `DEBUGLENS_API_DATA_DIR`       |
 | `DEBUGLENS_API_POSTGRESQL_PASSWORD`  | unset (a PostgreSQL password file may provide it) |
 | `DEBUGLENS_API_POSTGRESQL_ALLOW_INSECURE` | `false`: remote servers need verified TLS  |
+| `DEBUGLENS_API_RULES_DIR`            | unset: no detection rules are evaluated         |
 | `DEBUGLENS_API_INGEST_RATE_LIMIT_PER_MINUTE` | `120` requests per device and minute    |
 | `DEBUGLENS_API_RETENTION_DAYS_TELEMETRY`, `..._LOG`, `..._SECURITY` | unset: keep events of that kind |
 
@@ -172,9 +221,12 @@ Logs go to standard output, one record per line: JSON by default, or readable
 text with `DEBUGLENS_API_LOG_FORMAT=console`. Each HTTP request produces one
 `request completed` record with method, path, status code, and duration;
 ingestion adds an `events ingested` record with the device id and counts, and
-operator queries an `events listed` or `devices listed` record with the
-operator's name and the number of items. Client addresses, query strings,
-headers, bodies, tokens, and event content are never logged.
+operator queries an `events listed`, `devices listed`, `rules listed`, or
+`findings listed` record with the operator's name and the number of items. At
+startup, `detection rules loaded` gives the number of rule files and rules;
+each new finding is logged as `finding created` with its rule, device, and
+number of evidence events. Client addresses, query strings, headers, bodies,
+tokens, and event content are never logged.
 
 ## Exposing the API
 

@@ -12,6 +12,7 @@ from urllib.parse import quote
 import pytest
 from postgresql_testing import PostgresqlDatabase
 
+import debuglens_api.storage.postgresql as postgresql_module
 from debuglens import Event, Source, TelemetryPayload
 from debuglens_api.storage.base import EventQuery, StoreError
 from debuglens_api.storage.postgresql import (
@@ -136,10 +137,23 @@ def test_opening_creates_the_current_schema(postgresql: PostgresqlDatabase) -> N
         ).fetchall()
 
     assert version == [(SCHEMA_VERSION,)]
-    assert [name for (name,) in tables] == ["debuglens_schema", "devices", "events", "operators"]
-    assert {"events_by_device_and_time", "events_by_time", "events_by_kind_and_receipt"} <= {
-        name for (name,) in indexes
-    }
+    assert [name for (name,) in tables] == [
+        "debuglens_schema",
+        "devices",
+        "events",
+        "findings",
+        "operators",
+        "rule_matches",
+        "rule_queue",
+    ]
+    assert {
+        "events_by_device_and_time",
+        "events_by_time",
+        "events_by_kind_and_receipt",
+        "findings_by_rule_and_device",
+        "rule_matches_by_device_and_time",
+        "rule_matches_by_event",
+    } <= {name for (name,) in indexes}
 
 
 def test_data_survives_reopening(postgresql: PostgresqlDatabase) -> None:
@@ -170,6 +184,35 @@ def test_a_database_from_a_newer_version_is_refused_and_left_unchanged(
     with postgresql.connect() as connection:
         version = connection.execute("SELECT version FROM debuglens_schema").fetchall()
     assert version == [(SCHEMA_VERSION + 1,)]
+
+
+def test_a_version_1_database_is_migrated_and_keeps_its_data(
+    postgresql: PostgresqlDatabase,
+) -> None:
+    with postgresql.connect() as connection:
+        connection.execute(postgresql_module._CREATE_VERSION_TABLE)
+        connection.execute("INSERT INTO debuglens_schema (version) VALUES (1)")
+        for statement in postgresql_module._MIGRATIONS[0]:
+            connection.execute(statement)
+        connection.execute(
+            "INSERT INTO devices (device_id, token_hash, created_at) VALUES (%s, %s, %s)",
+            ("node-1", HASH_A, NOW),
+        )
+
+    store = open_store(postgresql)
+    try:
+        assert [device.device_id for device in store.list_devices()] == ["node-1"]
+        assert store.count_pending_events() == 0
+        store.store_events("node-1", [reading()], NOW)
+        assert store.count_pending_events() == 1
+        store.check()
+    finally:
+        store.close()
+
+    with postgresql.connect() as connection:
+        version = connection.execute("SELECT version FROM debuglens_schema").fetchall()
+    assert version == [(SCHEMA_VERSION,)]
+    assert SCHEMA_VERSION == 2
 
 
 def test_the_check_notices_a_schema_changed_underneath(postgresql: PostgresqlDatabase) -> None:

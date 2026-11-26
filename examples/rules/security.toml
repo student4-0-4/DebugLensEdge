@@ -1,0 +1,46 @@
+#:schema ../../schemas/rules-v1.schema.json
+# Example DebugLens Edge detection rules (rule format version 1).
+#
+# These rules are not active: copy this file into the directory named by
+# DEBUGLENS_API_RULES_DIR on the API host, then check it with
+# `debuglens-api rules check` and restart the API.
+
+format_version = 1
+
+[[rules]]
+id = "security.severe-event"
+title = "Severe security event"
+description = "A device reported a security event of severity error or critical."
+severity = "error"
+
+[rules.match]
+kind = "security"
+severity = { at_least = "error" }
+
+[[rules]]
+id = "security.integrity-failure"
+title = "Integrity check failed"
+description = """
+A firmware, configuration, or file integrity check failed: the device may be \
+running modified software."""
+severity = "critical"
+window_seconds = 3600
+
+[rules.match]
+kind = "security"
+category = "integrity"
+outcome = "failure"
+
+[[rules]]
+id = "security.malware"
+title = "Malware reported"
+description = """
+A device reported malware, and the action the event describes (for example a \
+quarantine) failed or has an unknown outcome."""
+severity = "critical"
+window_seconds = 3600
+
+[rules.match]
+kind = "security"
+category = "malware"
+outcome = { none_of = ["success"] }

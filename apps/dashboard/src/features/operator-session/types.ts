@@ -54,3 +54,87 @@ export interface EventFilters {
   readonly kind?: EventKind | undefined
   readonly minSeverity?: Severity | undefined
 }
+
+/** How a rule condition compares an event's value (rule format version 1, ADR-012). */
+export type RuleOperator =
+  | 'equals'
+  | 'one_of'
+  | 'none_of'
+  | 'contains'
+  | 'starts_with'
+  | 'above'
+  | 'at_least'
+  | 'below'
+  | 'at_most'
+
+export const RULE_OPERATORS: readonly RuleOperator[] = [
+  'equals',
+  'one_of',
+  'none_of',
+  'contains',
+  'starts_with',
+  'above',
+  'at_least',
+  'below',
+  'at_most',
+]
+
+export type ConditionScalar = string | number | boolean
+
+export interface RuleCondition {
+  /** An event field, or `attributes.<name>`. */
+  readonly field: string
+  readonly operator: RuleOperator
+  readonly value: ConditionScalar | readonly ConditionScalar[]
+}
+
+/** A detection rule, as listed by `GET /api/v1/rules`. */
+export interface RuleInfo {
+  readonly ruleId: string
+  readonly title: string
+  readonly description: string | null
+  readonly severity: Severity
+  readonly enabled: boolean
+  readonly threshold: number
+  readonly windowSeconds: number
+  readonly source: string
+  readonly conditions: readonly RuleCondition[]
+  readonly findingCount: number
+  readonly lastFindingAt: string | null
+}
+
+export interface RuleList {
+  /** Whether the API host has a rules directory configured. */
+  readonly configured: boolean
+  readonly rules: readonly RuleInfo[]
+}
+
+/** What a rule detected on one device, from `GET /api/v1/findings`. */
+export interface FindingRecord {
+  readonly findingId: string
+  readonly ruleId: string
+  readonly title: string
+  readonly severity: Severity
+  readonly deviceId: string
+  readonly firstSeenAt: string
+  readonly lastSeenAt: string
+  readonly eventCount: number
+  readonly createdAt: string
+  readonly updatedAt: string
+}
+
+export interface FindingPage {
+  readonly findings: readonly FindingRecord[]
+  readonly nextCursor: string | null
+}
+
+/** A finding with its evidence, from `GET /api/v1/findings/{finding_id}`. */
+export interface FindingDetail extends FindingRecord {
+  readonly evidence: readonly EventRecord[]
+}
+
+export interface FindingFilters {
+  readonly ruleId?: string | undefined
+  readonly deviceId?: string | undefined
+  readonly minSeverity?: Severity | undefined
+}

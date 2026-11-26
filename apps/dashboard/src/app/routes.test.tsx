@@ -7,6 +7,7 @@ const pages = [
   { path: '/', heading: 'Overview' },
   { path: '/devices', heading: 'Devices' },
   { path: '/events', heading: 'Events' },
+  { path: '/findings', heading: 'Findings' },
   { path: '/incidents', heading: 'Incidents' },
   { path: '/rules', heading: 'Rules' },
   { path: '/settings', heading: 'Settings' },
@@ -81,6 +82,8 @@ describe('pages for signed-in operators', () => {
   it.each([
     ['/devices', 'Sign in to see devices'],
     ['/events', 'Sign in to see events'],
+    ['/findings', 'Sign in to see findings'],
+    ['/rules', 'Sign in to see rules'],
   ])('%s asks visitors who are not signed in to sign in', async (path, title) => {
     renderApp({ path })
 
@@ -90,14 +93,14 @@ describe('pages for signed-in operators', () => {
 })
 
 describe('pages without an implemented data source', () => {
-  it.each([
-    ['/incidents', 'Incident analysis is not active'],
-    ['/rules', 'Detection rules are not available yet'],
-  ])('%s says plainly that the capability is not available', async (path, title) => {
-    renderApp({ path })
+  it.each([['/incidents', 'Incident analysis is not active']])(
+    '%s says plainly that the capability is not available',
+    async (path, title) => {
+      renderApp({ path })
 
-    expect(await screen.findByRole('heading', { level: 2, name: title })).toBeInTheDocument()
-  })
+      expect(await screen.findByRole('heading', { level: 2, name: title })).toBeInTheDocument()
+    },
+  )
 
   it('never presents an empty incident list as an all-clear', async () => {
     renderApp({ path: '/incidents' })

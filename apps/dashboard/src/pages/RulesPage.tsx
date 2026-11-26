@@ -1,21 +1,151 @@
-import { ListChecks } from 'lucide-react'
+import { RefreshCw } from 'lucide-react'
+import { useState } from 'react'
+import { Link } from 'react-router'
 
-import { EmptyState } from '../components/ui/EmptyState'
+import { Button } from '../components/ui/Button'
+import { LoadingState } from '../components/ui/LoadingState'
 import { PageHeader } from '../components/ui/PageHeader'
+import { Panel } from '../components/ui/Panel'
+import { StatusBadge } from '../components/ui/StatusBadge'
+import { severityTone } from '../features/operator-session/eventSummary'
+import { parseRules, RULES_PATH } from '../features/operator-session/queryClient'
+import { RequireOperator } from '../features/operator-session/RequireOperator'
+import type { RuleInfo, RuleList } from '../features/operator-session/types'
+import { useOperatorRequest } from '../features/operator-session/useOperatorRequest'
+import { describeCondition, describeTrigger } from '../features/rules/describeRule'
+import { formatDateTime } from '../lib/format'
 
 export function RulesPage() {
   return (
     <>
       <PageHeader
         title="Rules"
-        description="Detection rules that turn collected events into findings."
+        description="Detection rules that turn stored events into findings. They are loaded from rule files on the API host and evaluated locally."
       />
-      <EmptyState icon={ListChecks} title="Detection rules are not available yet">
-        <p>
-          The rule engine is not implemented in this release, so no rules are loaded or evaluated.
-        </p>
-        <p>Rules are planned to run locally, without sending data to external services.</p>
-      </EmptyState>
+      <RequireOperator what="rules">
+        <RuleCatalog />
+      </RequireOperator>
     </>
+  )
+}
+
+function RuleCatalog() {
+  const [reloadKey, setReloadKey] = useState(0)
+  const request = useOperatorRequest(RULES_PATH, parseRules, reloadKey)
+
+  return (
+    <Panel
+      title="Loaded rules"
+      description="Rules change when the rule files on the API host change and the API restarts."
+      actions={
+        <Button
+          onClick={() => {
+            setReloadKey((key) => key + 1)
+          }}
+          disabled={request.status === 'loading'}
+        >
+          <RefreshCw aria-hidden="true" className="size-4" />
+          Refresh
+        </Button>
+      }
+    >
+      {request.status === 'loading' ? <LoadingState label="Loading rules…" /> : null}
+      {request.status === 'failed' ? (
+        <p role="alert" className="text-sm text-critical">
+          The rules could not be loaded. {request.reason}
+        </p>
+      ) : null}
+      {request.status === 'ready' ? <RuleCards list={request.data} /> : null}
+    </Panel>
+  )
+}
+
+function RuleCards({ list }: { readonly list: RuleList }) {
+  if (!list.configured) {
+    return (
+      <div className="space-y-2 text-sm text-fg-muted">
+        <p>No rules are evaluated: the API host has no rules directory configured.</p>
+        <p>
+          Rules are TOML files in the directory named by <code>DEBUGLENS_API_RULES_DIR</code>. The
+          repository&apos;s <code>examples/rules</code> directory holds examples. Check rule files
+          with <code>debuglens-api rules check</code>, then restart the API.
+        </p>
+      </div>
+    )
+  }
+  if (list.rules.length === 0) {
+    return (
+      <p className="text-sm text-fg-muted">
+        The rules directory holds no rule files, so no rules are evaluated.
+      </p>
+    )
+  }
+  const enabled = list.rules.filter((rule) => rule.enabled).length
+  return (
+    <div className="space-y-3">
+      <p className="text-xs text-fg-subtle">
+        {list.rules.length === 1 ? 'One rule' : `${String(list.rules.length)} rules`},{' '}
+        {enabled === list.rules.length ? 'all enabled' : `${String(enabled)} enabled`}.
+      </p>
+      <ul className="space-y-3" aria-label="Detection rules">
+        {list.rules.map((rule) => (
+          <RuleCard key={rule.ruleId} rule={rule} />
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+function RuleCard({ rule }: { readonly rule: RuleInfo }) {
+  return (
+    <li className="rounded-lg border border-line bg-surface-raised/40 p-4">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+        <StatusBadge tone={severityTone[rule.severity]}>{rule.severity}</StatusBadge>
+        <h3 className="text-sm font-semibold text-fg">{rule.title}</h3>
+        <StatusBadge tone={rule.enabled ? 'success' : 'neutral'}>
+          {rule.enabled ? 'Enabled' : 'Disabled'}
+        </StatusBadge>
+        <span className="ml-auto font-mono text-xs text-fg-subtle">{rule.ruleId}</span>
+      </div>
+      {rule.description === null ? null : (
+        <p className="mt-2 text-sm whitespace-pre-line text-fg-muted">{rule.description}</p>
+      )}
+      <p className="mt-3 text-xs font-medium tracking-wider text-fg-subtle uppercase">
+        Matches events where
+      </p>
+      <ul
+        className="mt-1 list-disc space-y-0.5 pl-5 text-sm text-fg-muted"
+        aria-label={`Conditions of ${rule.title}`}
+      >
+        {rule.conditions.map((condition, index) => (
+          <li key={`${condition.field}:${condition.operator}:${String(index)}`}>
+            {describeCondition(condition)}
+          </li>
+        ))}
+      </ul>
+      <p className="mt-2 text-sm text-fg-muted">{describeTrigger(rule)}</p>
+      <p className="mt-2 text-xs text-fg-subtle">
+        From <span className="font-mono">{rule.source}</span>.{' '}
+        {rule.findingCount === 0 ? (
+          'No findings yet.'
+        ) : (
+          <>
+            <Link
+              to={`/findings?rule_id=${encodeURIComponent(rule.ruleId)}`}
+              className="text-accent underline-offset-2 hover:underline"
+            >
+              {rule.findingCount === 1 ? 'One finding' : `${String(rule.findingCount)} findings`}
+            </Link>
+            {rule.lastFindingAt === null ? null : (
+              <>
+                , latest change{' '}
+                <time dateTime={rule.lastFindingAt}>{formatDateTime(rule.lastFindingAt)}</time>
+              </>
+            )}
+            .
+          </>
+        )}
+      </p>
+    </li>
   )
 }

@@ -12,6 +12,7 @@ change.
 | HTTP API        | URL prefix `/api/v1`                   | New endpoints; new optional request fields; new response fields | Removing or renaming fields or endpoints; changing types or semantics: new `/api/v2` |
 | Event format    | `schema_version` and schema file name  | New optional members (minor version, e.g. `1.1`)         | Anything else: new `event-v2.schema.json`          |
 | MQTT topics     | Topic prefix `debuglens/v1`            | New topics beside `events`                               | Another layout or payload: new prefix `debuglens/v2` |
+| Rule format     | `format_version` and schema file name  | New optional keys, fields, and operators                 | Anything else: `format_version = 2` and `rules-v2.schema.json` |
 | SDK Python API  | Package version (PEP 440)              | Additions                                                | Removals or signature changes (allowed in 0.x with a CHANGELOG entry) |
 
 Clients must ignore response fields they do not know. Deprecated endpoints
@@ -27,7 +28,8 @@ sending members of a newer minor version.
   `/api/docs` when API docs are enabled (development default).
 - **Authentication:** `POST /api/v1/events` requires a device token, and the
   operator endpoints (`GET /api/v1/operators/me`, `GET /api/v1/devices`,
-  `GET /api/v1/events`) require an operator token (see
+  `GET /api/v1/events`, `GET /api/v1/rules`, `GET /api/v1/findings`,
+  `GET /api/v1/findings/{finding_id}`) require an operator token (see
   [Operator endpoints](#operator-endpoints)). The health endpoints and
   `POST /api/v1/events/validate` need no token. The API binds to `127.0.0.1`
   by default and speaks plain HTTP: do not expose it beyond trusted networks
@@ -331,6 +333,92 @@ Invoke-RestMethod -Uri 'http://127.0.0.1:8000/api/v1/events?kind=log&min_severit
   -Headers @{ Authorization = "Bearer $env:DEBUGLENS_OPERATOR_TOKEN" }
 ```
 
+#### `GET /api/v1/rules`
+
+`200 OK` with the detection rules that the API loaded at startup
+([rule format](#detection-rule-format-v1)), in file and position order, and
+each rule's findings:
+
+```json
+{
+  "rules_configured": true,
+  "rules": [
+    {
+      "rule_id": "auth.repeated-failures",
+      "title": "Repeated authentication failures",
+      "description": "At least five failed authentication attempts ...",
+      "severity": "warning",
+      "enabled": true,
+      "threshold": 5,
+      "window_seconds": 300,
+      "source": "authentication.toml",
+      "conditions": [
+        { "field": "kind", "operator": "equals", "value": "security" },
+        { "field": "category", "operator": "equals", "value": "authentication" },
+        { "field": "outcome", "operator": "equals", "value": "failure" }
+      ],
+      "finding_count": 1,
+      "last_finding_at": "2026-11-25T12:02:01.204317Z"
+    }
+  ]
+}
+```
+
+`rules_configured` is `false` when no rules directory is set
+(`DEBUGLENS_API_RULES_DIR`); `rules` is then empty. Attribute conditions name
+their field `attributes.<name>`; `one_of` and `none_of` values are lists.
+Rules cannot be changed over HTTP.
+
+#### `GET /api/v1/findings`
+
+`200 OK` with one page of findings, newest first:
+
+```json
+{
+  "findings": [
+    {
+      "finding_id": "019cb3a4-5b6c-7d8e-9f00-112233445566",
+      "rule_id": "auth.repeated-failures",
+      "title": "Repeated authentication failures",
+      "severity": "warning",
+      "device_id": "gateway-01",
+      "first_seen_at": "2026-11-25T12:00:00Z",
+      "last_seen_at": "2026-11-25T12:01:30Z",
+      "event_count": 5,
+      "created_at": "2026-11-25T12:01:31.004512Z",
+      "updated_at": "2026-11-25T12:01:31.004512Z"
+    }
+  ],
+  "next_cursor": null
+}
+```
+
+A finding groups one rule's matching events on one device. `title` and
+`severity` are the rule's when the finding was created. `first_seen_at` and
+`last_seen_at` are the `occurred_at` of the earliest and latest evidence
+events; `event_count` counts the evidence events that are still stored (events
+deleted by retention or with their device leave the finding). `updated_at`
+changes when evidence is added. Findings cannot be changed or deleted over
+HTTP.
+
+| Query parameter | Meaning                                                            |
+| --------------- | ------------------------------------------------------------------ |
+| `rule_id`       | Only findings of this rule.                                        |
+| `device_id`     | Only findings of this device.                                      |
+| `min_severity`  | Only findings at least this severe.                                |
+| `limit`         | Findings per page, 1 to 100 (default 50).                          |
+| `cursor`        | `next_cursor` of the previous page.                                |
+
+Unknown parameters and cursors that this API did not issue are answered with
+`422`, as for events.
+
+#### `GET /api/v1/findings/{finding_id}`
+
+`200 OK` with the finding, as listed, plus `evidence`: up to 100 of its
+evidence events that are still stored, oldest `occurred_at` first, each as in
+`GET /api/v1/events` (`received_at` and `event`). An unknown or malformed
+finding id gets `404`.
+
 ### Errors
 
 Every error response is an RFC 9457 problem details document with the media
@@ -397,6 +485,100 @@ What happens to a message:
 Dropped messages are acknowledged so that they do not block others; the
 bridge logs a throttled warning with the reason and the device id, never the
 payload.
+
+## Detection rule format v1
+
+Detection rules are TOML files in the directory named by
+`DEBUGLENS_API_RULES_DIR` on the API host
+([ADR-012](../architecture/decisions/ADR-012-detection-rules.md)). The API
+loads every `*.toml` file there at startup and refuses to start if one is
+invalid; `debuglens-api rules check` validates files beforehand.
+[`schemas/rules-v1.schema.json`](../../schemas/rules-v1.schema.json) describes
+the format (TOML in its JSON form), and
+[`examples/rules/`](../../examples/rules/) holds examples. Rules are data: they
+are parsed, never executed, and no condition uses regular expressions.
+
+```toml
+format_version = 1
+
+[[rules]]
+id = "auth.repeated-failures"
+title = "Repeated authentication failures"
+severity = "warning"
+threshold = 5
+window_seconds = 300
+
+[rules.match]
+kind = "security"
+category = "authentication"
+outcome = "failure"
+action = { one_of = ["login", "sudo"] }
+
+[[rules.match.attributes]]
+name = "auth.method"
+equals = "password"
+```
+
+### Rule keys
+
+| Key              | Required | Meaning                                                                    |
+| ---------------- | -------- | -------------------------------------------------------------------------- |
+| `id`             | yes      | Unique across all files: 1 to 64 lowercase letters, digits, `.`, `_`, `-`. |
+| `title`          | yes      | Up to 200 characters; findings carry it.                                   |
+| `description`    | no       | Up to 2000 characters.                                                     |
+| `severity`       | yes      | Severity of the findings, `debug` to `critical`.                           |
+| `enabled`        | no       | `false` lists the rule without evaluating it. Default `true`.              |
+| `threshold`      | no       | Matching events from one device needed within the window, 1 to 10,000. Default 1. |
+| `window_seconds` | no       | 1 to 86,400. Default 300.                                                  |
+| `match`          | yes      | The conditions; an event matches when all of them hold.                    |
+
+### Conditions
+
+Each key of `match` names an event field. Its value is either a value, which
+the field must equal, or a table of operators that must all hold, such as
+`value = { above = 80, below = 120 }`.
+
+| Field                                         | Value                                    | Operators                                                  |
+| --------------------------------------------- | ---------------------------------------- | ---------------------------------------------------------- |
+| `kind`                                        | `telemetry`, `log`, `security`           | `equals`, `one_of`, `none_of`                              |
+| `severity`                                    | `debug` < `info` < `notice` < `warning` < `error` < `critical` | `equals`, `one_of`, `none_of`, `at_least`, `at_most` |
+| `name`, `device_id`, `component`              | text                                     | `equals`, `one_of`, `none_of`, `contains`, `starts_with`   |
+| `metric`, `unit` (telemetry)                  | text                                     | as for text                                                |
+| `value` (telemetry)                           | number                                   | `equals`, `one_of`, `none_of`, `above`, `at_least`, `below`, `at_most` |
+| `message`, `logger`, `exception_type` (log)   | text                                     | as for text                                                |
+| `category` (security)                         | `authentication`, `authorization`, `configuration`, `integrity`, `malware`, `network`, `other` | `equals`, `one_of`, `none_of` |
+| `action`, `actor`, `target` (security)        | text                                     | as for text                                                |
+| `outcome` (security)                          | `success`, `failure`, `unknown`          | `equals`, `one_of`, `none_of`                              |
+| `attributes`                                  | a list of `{ name = "...", <operator> = ... }` | every operator                                       |
+
+- A condition on a value that the event does not have (a log message of a
+  telemetry event, a missing attribute) never holds, whatever the operator.
+- Text comparisons are case-sensitive. Text, numbers, and booleans never equal
+  each other; order operators need numbers, and text operators need text.
+- Attribute conditions are a list, so attribute names with dots need no
+  quoting: `[[rules.match.attributes]]` with `name = "wifi.rssi"`.
+
+### How findings are formed
+
+The API evaluates every newly stored event against the enabled rules in the
+background, usually within a few seconds; ingestion never waits for it. A
+finding groups one rule's matching events on one device:
+
+- A matching event within `window_seconds` of an existing finding of the same
+  rule and device joins that finding.
+- Otherwise, once `threshold` matching events of the device lie within one
+  window, they become a new finding.
+
+Windows use the events' `occurred_at`, so events delivered late count where
+they belong. Rules apply to events stored after they were loaded: adding or
+changing a rule does not evaluate stored events again.
+
+### Constraints beyond the JSON Schema
+
+- Rule ids are unique across all files of the directory.
+- A rule has at most 32 conditions (fields and attributes together). The
+  directory holds at most 500 rules, in at most 200 files of at most 256 KiB.
+- Numbers are finite (TOML allows `inf` and `nan`).
 
 ## Event contract v1.0
 

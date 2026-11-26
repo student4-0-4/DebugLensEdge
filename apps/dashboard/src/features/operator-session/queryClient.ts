@@ -2,19 +2,32 @@ import { apiConfig, apiUrl, type ApiConfig } from '../../lib/config'
 import { summarizeEvent } from './eventSummary'
 import {
   EVENT_KINDS,
+  RULE_OPERATORS,
   SEVERITIES,
+  type ConditionScalar,
   type DeviceInfo,
   type EventFilters,
   type EventKind,
   type EventPage,
   type EventRecord,
+  type FindingDetail,
+  type FindingFilters,
+  type FindingPage,
+  type FindingRecord,
+  type RuleCondition,
+  type RuleInfo,
+  type RuleList,
+  type RuleOperator,
   type Severity,
 } from './types'
 
 export const OPERATOR_PATH = '/api/v1/operators/me'
 export const DEVICES_PATH = '/api/v1/devices'
 export const EVENTS_PATH = '/api/v1/events'
+export const RULES_PATH = '/api/v1/rules'
+export const FINDINGS_PATH = '/api/v1/findings'
 export const EVENTS_PAGE_SIZE = 50
+export const FINDINGS_PAGE_SIZE = 50
 
 export type QueryResult<T> =
   | { readonly kind: 'ok'; readonly data: T }
@@ -183,6 +196,163 @@ export function parseEventPage(value: unknown): EventPage | null {
     return null
   }
   return { events, nextCursor: value.next_cursor }
+}
+
+function isCount(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0
+}
+
+function isScalar(value: unknown): value is ConditionScalar {
+  return (
+    typeof value === 'string' ||
+    typeof value === 'boolean' ||
+    (typeof value === 'number' && Number.isFinite(value))
+  )
+}
+
+function isRuleOperator(value: unknown): value is RuleOperator {
+  return RULE_OPERATORS.some((operator) => operator === value)
+}
+
+function parseCondition(value: unknown): RuleCondition | null {
+  if (!isRecord(value) || !isNonEmptyString(value.field) || !isRuleOperator(value.operator)) {
+    return null
+  }
+  const operand: unknown = value.value
+  if (isScalar(operand)) {
+    return { field: value.field, operator: value.operator, value: operand }
+  }
+  if (Array.isArray(operand) && operand.every(isScalar)) {
+    return { field: value.field, operator: value.operator, value: operand }
+  }
+  return null
+}
+
+function parseRule(value: unknown): RuleInfo | null {
+  if (
+    !isRecord(value) ||
+    !isNonEmptyString(value.rule_id) ||
+    !isNonEmptyString(value.title) ||
+    !isOptionalString(value.description) ||
+    !isSeverity(value.severity) ||
+    typeof value.enabled !== 'boolean' ||
+    !isCount(value.threshold) ||
+    !isCount(value.window_seconds) ||
+    !isNonEmptyString(value.source) ||
+    !Array.isArray(value.conditions) ||
+    !isCount(value.finding_count) ||
+    !isOptionalString(value.last_finding_at)
+  ) {
+    return null
+  }
+  const conditions = value.conditions.map(parseCondition)
+  if (!conditions.every((condition) => condition !== null)) {
+    return null
+  }
+  return {
+    ruleId: value.rule_id,
+    title: value.title,
+    description: value.description,
+    severity: value.severity,
+    enabled: value.enabled,
+    threshold: value.threshold,
+    windowSeconds: value.window_seconds,
+    source: value.source,
+    conditions,
+    findingCount: value.finding_count,
+    lastFindingAt: value.last_finding_at,
+  }
+}
+
+/** Payload of `GET /api/v1/rules`. */
+export function parseRules(value: unknown): RuleList | null {
+  if (!isRecord(value) || typeof value.rules_configured !== 'boolean') {
+    return null
+  }
+  if (!Array.isArray(value.rules)) {
+    return null
+  }
+  const rules = value.rules.map(parseRule)
+  return rules.every((rule) => rule !== null) ? { configured: value.rules_configured, rules } : null
+}
+
+function parseFinding(value: unknown): FindingRecord | null {
+  if (
+    !isRecord(value) ||
+    !isNonEmptyString(value.finding_id) ||
+    !isNonEmptyString(value.rule_id) ||
+    !isNonEmptyString(value.title) ||
+    !isSeverity(value.severity) ||
+    !isNonEmptyString(value.device_id) ||
+    !isNonEmptyString(value.first_seen_at) ||
+    !isNonEmptyString(value.last_seen_at) ||
+    !isCount(value.event_count) ||
+    !isNonEmptyString(value.created_at) ||
+    !isNonEmptyString(value.updated_at)
+  ) {
+    return null
+  }
+  return {
+    findingId: value.finding_id,
+    ruleId: value.rule_id,
+    title: value.title,
+    severity: value.severity,
+    deviceId: value.device_id,
+    firstSeenAt: value.first_seen_at,
+    lastSeenAt: value.last_seen_at,
+    eventCount: value.event_count,
+    createdAt: value.created_at,
+    updatedAt: value.updated_at,
+  }
+}
+
+/** Payload of `GET /api/v1/findings`. */
+export function parseFindingPage(value: unknown): FindingPage | null {
+  if (!isRecord(value) || !Array.isArray(value.findings) || !isOptionalString(value.next_cursor)) {
+    return null
+  }
+  const findings = value.findings.map(parseFinding)
+  return findings.every((finding) => finding !== null)
+    ? { findings, nextCursor: value.next_cursor }
+    : null
+}
+
+/** Payload of `GET /api/v1/findings/{finding_id}`. */
+export function parseFindingDetail(value: unknown): FindingDetail | null {
+  const finding = parseFinding(value)
+  if (finding === null || !isRecord(value) || !Array.isArray(value.evidence)) {
+    return null
+  }
+  const evidence = value.evidence.map(parseStoredEvent)
+  return evidence.every((event) => event !== null) ? { ...finding, evidence } : null
+}
+
+/** Path and query of one page of findings. */
+export function findingsPath(
+  filters: FindingFilters,
+  cursor: string | null = null,
+  limit: number = FINDINGS_PAGE_SIZE,
+): string {
+  const query = new URLSearchParams()
+  if (filters.ruleId) {
+    query.set('rule_id', filters.ruleId)
+  }
+  if (filters.deviceId) {
+    query.set('device_id', filters.deviceId)
+  }
+  if (filters.minSeverity) {
+    query.set('min_severity', filters.minSeverity)
+  }
+  query.set('limit', String(limit))
+  if (cursor !== null) {
+    query.set('cursor', cursor)
+  }
+  return `${FINDINGS_PATH}?${query.toString()}`
+}
+
+/** Path of one finding. */
+export function findingPath(findingId: string): string {
+  return `${FINDINGS_PATH}/${encodeURIComponent(findingId)}`
 }
 
 /** Path and query of one page of events. */

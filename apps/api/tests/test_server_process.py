@@ -3,6 +3,7 @@
 import http.client
 import json
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -24,6 +25,10 @@ from debuglens import (
     EventSender,
     HttpTransport,
     LogPayload,
+    SecurityCategory,
+    SecurityOutcome,
+    SecurityPayload,
+    Severity,
     Source,
     TelemetryPayload,
 )
@@ -294,3 +299,66 @@ def test_a_server_on_postgresql_stores_and_serves_events(
     for secret in (device_token, operator_token, postgresql.password):
         if secret is not None:
             assert secret not in server.output
+
+
+EXAMPLE_RULES = Path(__file__).resolve().parents[3] / "examples" / "rules"
+
+
+def _login_failure(device_id: str) -> Event:
+    return Event(
+        name="auth.login_failed",
+        source=Source(device_id=device_id, component="sshd"),
+        payload=SecurityPayload(
+            category=SecurityCategory.AUTHENTICATION,
+            action="login",
+            outcome=SecurityOutcome.FAILURE,
+            actor="principal:canary-actor",
+        ),
+        severity=Severity.WARNING,
+    )
+
+
+def test_a_server_with_rules_turns_events_into_findings(tmp_path: Path) -> None:
+    rules = tmp_path / "rules"
+    rules.mkdir()
+    shutil.copy(EXAMPLE_RULES / "authentication.toml", rules)
+    device_token = _register("e2e-node")
+    operator_token = _register("alice", "operators")
+    failures = [_login_failure("e2e-node") for _ in range(5)]
+
+    with _server(DEBUGLENS_API_RULES_DIR=str(rules)) as server:
+        HttpTransport(server.url, device_token).send(failures)
+        deadline = time.monotonic() + 20
+        findings: list[dict[str, object]] = []
+        while time.monotonic() < deadline and not findings:
+            _, body = _get_json(server.port, "/api/v1/findings", operator_token)
+            page = body["findings"]
+            assert isinstance(page, list)
+            findings = page
+            time.sleep(0.2)
+        _, rule_list = _get_json(server.port, "/api/v1/rules", operator_token)
+
+    [finding] = findings
+    assert (finding["rule_id"], finding["device_id"], finding["event_count"]) == (
+        "auth.repeated-failures",
+        "e2e-node",
+        5,
+    )
+    listed = rule_list["rules"]
+    assert isinstance(listed, list)
+    assert [(rule["rule_id"], rule["finding_count"]) for rule in listed] == [
+        ("auth.repeated-failures", 1),
+        ("auth.password-login-success", 0),
+    ]
+    records = server.records()
+    [loaded] = [r for r in records if r["message"] == "detection rules loaded"]
+    assert (loaded["rules"], loaded["enabled"], loaded["files"]) == (2, 1, 1)
+    [created] = [r for r in records if r["message"] == "finding created"]
+    assert (created["rule_id"], created["device_id"], created["event_count"]) == (
+        "auth.repeated-failures",
+        "e2e-node",
+        5,
+    )
+    assert device_token not in server.output
+    assert operator_token not in server.output
+    assert "canary-actor" not in server.output

@@ -28,8 +28,9 @@ structural changes.
 
 1. **Stay within the current phase.** Implement only what the task asks for.
    Do not start future-phase features (operator roles, audit log, deletion
-   over HTTP, copying SQLite data into PostgreSQL, payload mappings in the MQTT
-   bridge, detection rules, correlation, Incident Capsule, AI) unless asked.
+   over HTTP, managing rules or findings over HTTP, copying SQLite data into
+   PostgreSQL, payload mappings in the MQTT bridge, correlation, Incident
+   Capsule, AI) unless asked.
 2. **No fake functionality.** No placeholder APIs that pretend to work, no
    decorative controls that do nothing, and no fabricated data in the
    dashboard (device counts, incidents, scores, traffic). Missing capabilities
@@ -73,6 +74,14 @@ structural changes.
   `storage/sqlite.py` and `storage/postgresql.py`; never edit a released
   migration. psycopg is an optional dependency: import it only in
   `storage/postgresql.py`.
+- Detection rules are data (ADR-012): TOML files read with `tomllib`, never
+  executed, and no condition uses regular expressions. A change to the rule
+  format touches both `schemas/rules-v1.schema.json` and
+  `debuglens_api/rules/` (`model.py`, `loader.py`);
+  `tests/test_rules_schema_contract.py` fails if they disagree. Rules run in
+  the background after storage (`rules/engine.py`, through the `RuleWork`
+  port) and must never slow down or fail ingestion. Rules and findings are
+  read-only over HTTP.
 - Architectural changes need a new ADR in `docs/architecture/decisions/`.
 
 ## Security rules
@@ -122,6 +131,7 @@ uv run debuglens-api devices add <device-id>     # prints the token once
 uv run debuglens-api devices list                # also: rotate, revoke, delete --yes
 uv run debuglens-api operators add <name>        # operator token for the dashboard
 uv run debuglens-api operators list              # also: rotate, revoke
+uv run debuglens-api rules check examples/rules  # validate rule files (DEBUGLENS_API_RULES_DIR)
 
 # MQTT bridge (needs DEBUGLENS_BRIDGE_TOKENS_FILE and an MQTT broker)
 uv run debuglens-mqtt-bridge

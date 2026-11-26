@@ -51,6 +51,12 @@ repos:
         name: Validate example events against the event v1 schema
         files: ^examples/events/v1/.*\.json$
         args: [--schemafile, schemas/event-v1.schema.json]
+      - id: check-jsonschema
+        name: Validate example rules against the rules v1 schema
+        files: ^examples/rules/.*\.toml$
+        # The hook only takes JSON and YAML by default; check-jsonschema reads TOML too.
+        types_or: [toml]
+        args: [--schemafile, schemas/rules-v1.schema.json]
 
   - repo: https://github.com/zizmorcore/zizmor-pre-commit
     rev: c7d31dc612dffdd4d3b2f2b88b9660d3ab057ee8 # frozen: v1.33.1

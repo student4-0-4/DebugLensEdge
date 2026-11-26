@@ -61,6 +61,8 @@ class Settings(BaseSettings):
         postgresql_allow_insecure: Allow a connection to a PostgreSQL server
             on another machine that does not verify the server's TLS
             certificate (an explicit ``sslmode`` weaker than ``verify-ca``).
+        rules_dir: Directory of detection rule files (``*.toml``, ADR-012).
+            ``None`` (unset) evaluates no rules.
         ingest_rate_limit_per_minute: Ingestion requests each device may make
             per minute; bursts of up to a sixth of this are allowed.
         retention_days_telemetry: Days to keep telemetry events, counted from
@@ -89,6 +91,7 @@ class Settings(BaseSettings):
     postgresql_url: str | None = None
     postgresql_password: SecretStr | None = None
     postgresql_allow_insecure: bool = False
+    rules_dir: Path | None = None
     ingest_rate_limit_per_minute: int = Field(default=120, ge=1, le=100_000)
     retention_days_telemetry: int | None = Field(default=None, ge=1, le=36_500)
     retention_days_log: int | None = Field(default=None, ge=1, le=36_500)
@@ -118,7 +121,7 @@ class Settings(BaseSettings):
             return None
         return tuple(normalize_cors_origin(origin) for origin in value)
 
-    @field_validator("postgresql_url", "postgresql_password", mode="before")
+    @field_validator("postgresql_url", "postgresql_password", "rules_dir", mode="before")
     @classmethod
     def _blank_is_unset(cls, value: object) -> object:
         # An empty assignment, as in a copied .env.example, configures nothing.

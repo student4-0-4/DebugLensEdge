@@ -1,6 +1,6 @@
 # Security baseline
 
-This document lists the security controls in place as of Phase 4b, how each is
+This document lists the security controls in place as of Phase 5, how each is
 enforced, and what is deliberately not implemented yet. It is a living document:
 every phase updates it. To report a vulnerability, follow
 [SECURITY.md](../../SECURITY.md).
@@ -17,7 +17,7 @@ DebugLens Edge is a **defensive** tool. These commitments hold in every phase:
 | No automatic network scanning             | No discovery or scanning code exists. Ingestion is push-based: devices send events; the platform never connects to them ([ADR-006](../architecture/decisions/ADR-006-data-flow.md)). |
 | No remote device commands                 | Data flows one way, from devices to the platform; no command endpoints exist or are planned. Ingestion responses only report what happened to the submitted events. The MQTT bridge only subscribes and acknowledges; it never publishes to the broker. |
 | No automatic remediation                  | Findings and hypotheses are advisory only ([ADR-005](../architecture/decisions/ADR-005-optional-ai.md), [ADR-006](../architecture/decisions/ADR-006-data-flow.md)). |
-| No execution of imported content          | Imported content is parsed as JSON data only, by the SDK's hardened parser (below), and stored as data. Values reach SQL only as bound parameters. Ruff's `flake8-bandit` rules (`S`) reject `eval`, `exec`, unsafe `pickle`/`yaml` loading, SQL queries assembled with string formatting, and shell execution in Python code. Planned detection rules are declarative data, never code. |
+| No execution of imported content          | Imported content is parsed as JSON data only, by the SDK's hardened parser (below), and stored as data. Values reach SQL only as bound parameters. Ruff's `flake8-bandit` rules (`S`) reject `eval`, `exec`, unsafe `pickle`/`yaml` loading, SQL queries assembled with string formatting, and shell execution in Python code. Detection rules are declarative TOML data, read with the standard library's `tomllib` and never executed (below). |
 | No unnecessary data collection            | Request logs record method, path, status, and duration only; client addresses, query strings, headers, and bodies are never logged, and uvicorn's access log is disabled (verified against a real server process in `apps/api/tests/test_server_process.py`). Event validation logs only the outcome and the number of issues; ingestion logs only the device id and counts. Tokens and event content never appear in logs (tested). Configuration errors, validation issues, and problem details never echo input values. The event contract forbids raw personal identifiers, and the SDK redacts common secrets and e-mail addresses before sending. |
 
 ## Additional controls
@@ -123,6 +123,26 @@ DebugLens Edge is a **defensive** tool. These commitments hold in every phase:
 - `EventSender` holds at most `max_buffered` events (10,000 by default) and
   drops the oldest, counting them, instead of growing without bound.
 
+**Detection rules** ([ADR-012](../architecture/decisions/ADR-012-detection-rules.md))
+
+- Rules are read only from the directory that `DEBUGLENS_API_RULES_DIR` names
+  on the API host; they cannot be changed over HTTP. Files are bounded (at most
+  200 files of 256 KiB, 500 rules, 32 conditions per rule, lists of 256 values,
+  texts of 1024 characters) and validated completely; an invalid file stops the
+  API at startup instead of being partly applied.
+- Rule conditions use no regular expressions. Matching hostile event text costs
+  time in proportion to its length, whatever the text contains (tested by the
+  matching tests and enforced by the rule format, which has no pattern
+  operator).
+- Rules run in the background after events are stored, in batches of 100, one
+  transaction each and one evaluator at a time. They cannot slow down or fail
+  ingestion. A failing batch is rolled back, stays queued, and is retried after
+  30 seconds, so a persistent problem does not flood the log.
+- Findings are advice for operators: they trigger nothing on devices. They are
+  readable over HTTP only with an operator token and cannot be changed there.
+- Evaluation logs the rule id, device id, and number of evidence events of each
+  new finding, never event content (tested on a real server process).
+
 **MQTT bridge** ([ADR-009](../architecture/decisions/ADR-009-mqtt-bridge.md))
 
 - Reaches the API only through `POST /api/v1/events` with the SDK's
@@ -188,6 +208,8 @@ DebugLens Edge is a **defensive** tool. These commitments hold in every phase:
 | PostgreSQL role separation           | The API uses one PostgreSQL role for migrations and requests, so the role must be allowed to create tables in its schema. Give it a dedicated database and nothing else. |
 | Security headers (CSP, HSTS) for the served dashboard | Configure them at the reverse proxy for now; documented when the API serves the dashboard. |
 | Audit logging                        | Registration, rotation, and revocation times are kept per device and operator in the database, and operator queries are logged with the operator's name; a dedicated audit log of administration and deletions is planned together with operator roles. |
+| Retention of findings                | Findings stay until their device is deleted; retention deletes only their evidence events. Rule matches below a threshold stay until their events are deleted. |
+| Rule changes                         | Rule files change on the API host and apply after a restart; nothing records who changed a rule. Keep the rules directory writable only by the account that administers the API, and under version control where possible. |
 | Broker access control                | The MQTT bridge trusts the topic to identify the device. Configure the broker so that each device can publish only to its own `debuglens/v1/<device-id>/events` topic (for example a Mosquitto `pattern write debuglens/v1/%u/events` ACL); otherwise a device could send events in another device's name. |
 | Bridge token file                    | Holds the plaintext token of every device the bridge serves. Restrict it to the bridge's account (`chmod 600`) and keep it out of backups that others can read. |
 | MQTT client certificates             | The bridge authenticates to the broker with username and password only; client certificates (mutual TLS) are not supported yet. |
@@ -207,6 +229,8 @@ DebugLens Edge is a **defensive** tool. These commitments hold in every phase:
 - Do not log client addresses, query strings, headers, bodies, tokens, event
   content, or other secrets.
 - Keep the SDK free of runtime dependencies.
+- Keep detection rules declarative: no regular expressions, no code, and no
+  conditions whose cost grows faster than the size of the event they test.
 
 Changes that touch these rules require an update to this document and, where
 applicable, an ADR.

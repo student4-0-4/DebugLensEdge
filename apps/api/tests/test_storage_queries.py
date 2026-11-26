@@ -83,10 +83,53 @@ def test_a_version_1_database_is_migrated_and_keeps_its_data(database: Path) -> 
     finally:
         store.close()
 
-    assert SCHEMA_VERSION == 2
-    assert query(database, "PRAGMA user_version") == [(2,)]
-    indexes = {name for (name,) in query(database, "SELECT name FROM sqlite_master")}
-    assert {"operators", "events_by_time", "events_by_kind_and_receipt"} <= indexes
+    assert SCHEMA_VERSION == 3
+    assert query(database, "PRAGMA user_version") == [(3,)]
+    names = {name for (name,) in query(database, "SELECT name FROM sqlite_master")}
+    assert {"operators", "events_by_time", "events_by_kind_and_receipt"} <= names
+    assert {"rule_queue", "rule_matches", "findings"} <= names
+
+
+def test_a_version_2_database_is_migrated_without_evaluating_old_events(database: Path) -> None:
+    database.parent.mkdir()
+    connection = sqlite3.connect(database)
+    for migration in sqlite_module._MIGRATIONS[:2]:
+        for statement in migration:
+            connection.execute(statement)
+    connection.execute(
+        "INSERT INTO devices (device_id, token_hash, created_at) VALUES (?, ?, ?)",
+        ("node-1", HASH_A, NOW.isoformat()),
+    )
+    old = telemetry()
+    connection.execute(
+        "INSERT INTO events (event_id, device_id, kind, name, severity, occurred_at_us, "
+        "received_at, document) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            str(old.event_id),
+            "node-1",
+            "telemetry",
+            old.name,
+            "info",
+            microseconds_since_epoch(old.occurred_at),
+            NOW.isoformat(),
+            old.to_json(),
+        ),
+    )
+    connection.execute("PRAGMA user_version = 2")
+    connection.commit()
+    connection.close()
+
+    store = SqliteStore.open(database)
+    try:
+        assert store.count_events() == 1
+        assert store.count_pending_events() == 0  # rules apply to events stored from now on
+        store.store_events("node-1", [telemetry(minutes_ago=1)], NOW)
+        assert store.count_pending_events() == 1
+        store.check()
+    finally:
+        store.close()
+
+    assert query(database, "PRAGMA user_version") == [(SCHEMA_VERSION,)]
 
 
 # -- health -----------------------------------------------------------------

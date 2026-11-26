@@ -18,6 +18,9 @@ from debuglens_api.logging_config import configure_logging
 from debuglens_api.middleware import RequestLoggingMiddleware
 from debuglens_api.problems import install_problem_handlers
 from debuglens_api.retention import run_retention
+from debuglens_api.rules.engine import run_rule_evaluation
+from debuglens_api.rules.loader import load_rules
+from debuglens_api.rules.model import RuleSet
 from debuglens_api.security.rate_limit import TokenBucketLimiter
 from debuglens_api.storage.factory import describe_store, open_store
 
@@ -51,11 +54,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     Returns:
         The configured application, ready to be served by an ASGI server.
+
+    Raises:
+        RuleError: If the rule files in ``DEBUGLENS_API_RULES_DIR`` are invalid.
     """
     if settings is None:
         settings = get_settings()
     configure_logging(level=settings.log_level, log_format=settings.log_format)
     retention_days = settings.retention_days
+    rules = load_rules(settings.rules_dir)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -67,20 +74,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "event store opened",
             extra={"backend": settings.storage_backend, "database": describe_store(settings)},
         )
-        retention: asyncio.Task[None] | None = None
+        _log_rules(rules)
+        # Always runs, also without rules, so that the evaluation queue drains.
+        tasks = [asyncio.create_task(run_rule_evaluation(store, rules.active))]
         if retention_days:
             logger.info(
                 "event retention enabled",
                 extra={f"{kind.value}_days": days for kind, days in retention_days.items()},
             )
-            retention = asyncio.create_task(run_retention(store, retention_days))
+            tasks.append(asyncio.create_task(run_retention(store, retention_days)))
         try:
             yield
         finally:
-            if retention is not None:
-                retention.cancel()
+            for task in tasks:
+                task.cancel()
+            for task in tasks:
                 with contextlib.suppress(asyncio.CancelledError):
-                    await retention
+                    await task
             store.close()
 
     docs_enabled = settings.resolved_api_docs_enabled
@@ -95,6 +105,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         lifespan=lifespan,
     )
     app.state.settings = settings
+    app.state.rules = rules
     app.state.ingest_limiter = TokenBucketLimiter(per_minute=settings.ingest_rate_limit_per_minute)
     install_problem_handlers(app)
     app.include_router(api_v1_router)
@@ -125,3 +136,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         },
     )
     return app
+
+
+def _log_rules(rules: RuleSet) -> None:
+    if rules.directory is None:
+        logger.info("detection rules not configured; no rules are evaluated")
+        return
+    logger.info(
+        "detection rules loaded",
+        extra={
+            "rules_dir": str(rules.directory.resolve()),
+            "files": len(rules.files),
+            "rules": len(rules.rules),
+            "enabled": len(rules.active),
+        },
+    )

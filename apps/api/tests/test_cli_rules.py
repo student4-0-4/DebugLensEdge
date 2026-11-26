@@ -1,0 +1,102 @@
+"""``debuglens-api rules check``, and refusing to serve with invalid rule files (ADR-012)."""
+
+from pathlib import Path
+
+import pytest
+import uvicorn
+
+from debuglens_api.cli import main
+
+REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
+EXAMPLE_RULES = REPOSITORY_ROOT / "examples" / "rules"
+
+
+def run(capsys: pytest.CaptureFixture[str], *arguments: str) -> tuple[int, str, str]:
+    code = main(list(arguments))
+    captured = capsys.readouterr()
+    return code, captured.out, captured.err
+
+
+def test_the_example_rules_are_valid(capsys: pytest.CaptureFixture[str]) -> None:
+    code, out, err = run(capsys, "rules", "check", str(EXAMPLE_RULES))
+
+    assert code == 0
+    lines = out.splitlines()
+    assert lines[0].split() == ["RULE", "ID", "SEVERITY", "THRESHOLD", "WINDOW", "ENABLED", "FILE"]
+    assert lines[1].split() == [
+        "auth.repeated-failures",
+        "warning",
+        "5",
+        "300",
+        "s",
+        "yes",
+        "authentication.toml",
+    ]
+    assert len(lines) == 9
+    assert f"Rules directory: {EXAMPLE_RULES}" in err
+    assert "8 rules in 3 files are valid; 7 are enabled." in err
+
+
+def test_the_configured_directory_is_checked_by_default(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("DEBUGLENS_API_RULES_DIR", str(EXAMPLE_RULES))
+
+    code, out, _ = run(capsys, "rules", "check")
+
+    assert code == 0
+    assert "auth.repeated-failures" in out
+
+
+def test_without_a_rules_directory_there_is_nothing_to_check(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    code, out, err = run(capsys, "rules", "check")
+
+    assert (code, out) == (0, "")
+    assert "No rules directory is configured (DEBUGLENS_API_RULES_DIR)" in err
+
+
+def test_an_empty_directory_has_no_rules(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    code, out, err = run(capsys, "rules", "check", str(tmp_path))
+
+    assert (code, out) == (0, "")
+    assert "holds no rule files" in err
+
+
+def test_problems_are_listed_and_fail_the_check(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    (tmp_path / "bad.toml").write_text(
+        'format_version = 1\n[[rules]]\nid = "x"\ntitle = "X"\nseverity = "fatal"\n'
+        '[rules.match]\nkind = "log"\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "broken.toml").write_text("[[rules", encoding="utf-8")
+
+    code, out, err = run(capsys, "rules", "check", str(tmp_path))
+
+    assert (code, out) == (1, "")
+    assert "error: bad.toml: rules[0] (x).severity: is required; use one of" in err
+    assert "error: broken.toml: is not valid TOML" in err
+    assert "Found 2 problems: the API does not start with these rule files." in err
+
+
+def test_the_server_refuses_to_start_with_invalid_rules(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    (tmp_path / "bad.toml").write_text("format_version = 1\n", encoding="utf-8")
+    monkeypatch.setenv("DEBUGLENS_API_RULES_DIR", str(tmp_path))
+
+    def must_not_run(*_: object, **__: object) -> None:
+        pytest.fail("the server was started")
+
+    monkeypatch.setattr(uvicorn, "run", must_not_run)
+
+    code, _, err = run(capsys)
+
+    assert code == 2
+    assert "Invalid detection rules (DEBUGLENS_API_RULES_DIR):" in err
+    assert "bad.toml: rules: must hold at least one [[rules]] table" in err

@@ -1,8 +1,9 @@
 """Command-line entry point: ``debuglens-api`` (or ``python -m debuglens_api``).
 
 Without a command, ``debuglens-api`` runs the API server. ``debuglens-api
-devices ...`` manages the devices allowed to send events, and ``debuglens-api
-operators ...`` the operators allowed to read stored data.
+devices ...`` manages the devices allowed to send events, ``debuglens-api
+operators ...`` the operators allowed to read stored data, and ``debuglens-api
+rules check`` validates detection rule files.
 """
 
 import argparse
@@ -31,6 +32,7 @@ from debuglens_api.operators import (
     rotate_operator_token,
     validate_operator_name,
 )
+from debuglens_api.rules.loader import RuleError, load_rules
 from debuglens_api.storage.base import (
     DeviceExistsError,
     OperatorExistsError,
@@ -47,7 +49,6 @@ APP_FACTORY: Final = "debuglens_api.app:create_app"
 _PACKAGE_DIR: Final = Path(__file__).resolve().parent
 _PORT_RANGE: Final = range(1, 65536)
 _TIME_FORMAT: Final = "%Y-%m-%dT%H:%M:%SZ"
-_STORE_COMMANDS: Final = frozenset({"devices", "operators"})
 
 logger = logging.getLogger(__name__)
 
@@ -94,6 +95,7 @@ def build_parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", title="commands", metavar="COMMAND")
     _add_device_commands(commands)
     _add_operator_commands(commands)
+    _add_rule_commands(commands)
     return parser
 
 
@@ -184,12 +186,37 @@ def _add_operator_commands(
     revoke.add_argument("name", type=_operator_name, help="a registered operator")
 
 
+def _add_rule_commands(commands: "argparse._SubParsersAction[argparse.ArgumentParser]") -> None:
+    rules = commands.add_parser(
+        "rules",
+        help="check detection rule files",
+        description="Check detection rule files (TOML, rule format version 1).",
+    )
+    actions = rules.add_subparsers(dest="action", required=True, metavar="ACTION")
+    check = actions.add_parser(
+        "check",
+        help="validate rule files and list their rules",
+        description=(
+            "Validate the rule files in DIRECTORY (default: DEBUGLENS_API_RULES_DIR) and list "
+            "their rules on standard output. Exits with 1 if a file is invalid: the server does "
+            "not start with it."
+        ),
+    )
+    check.add_argument(
+        "directory",
+        nargs="?",
+        type=Path,
+        help="a rules directory to check (default: DEBUGLENS_API_RULES_DIR)",
+    )
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the API server until it is stopped, or run a device or operator command.
 
     Returns:
-        The process exit code: ``0`` on success, ``1`` when a command fails or
-        a deletion is not confirmed, ``2`` when arguments or the configuration
+        The process exit code: ``0`` on success, ``1`` when a command fails, a
+        deletion is not confirmed, or ``rules check`` finds problems, ``2``
+        when arguments, the configuration, or (for the server) the rule files
         are invalid.
     """
     parser = build_parser()
@@ -201,9 +228,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         sys.stderr.write(format_validation_error(error) + "\n")
         return 2
 
-    if args.command in _STORE_COMMANDS:
+    if args.command is not None:
         if args.host is not None or args.port is not None or args.reload:
             parser.error("--host, --port, and --reload only apply when running the server")
+        if args.command == "rules":
+            directory: Path | None = args.directory or settings.rules_dir
+            return _check_rules(directory)
         return _run_store_command(args, settings)
     return _serve(parser, args, settings)
 
@@ -215,6 +245,12 @@ def _serve(parser: argparse.ArgumentParser, args: argparse.Namespace, settings: 
     if port not in _PORT_RANGE:
         parser.error(f"--port must be between 1 and 65535, got {port}")
     host: str = args.host or settings.host
+    try:
+        load_rules(settings.rules_dir)  # refuse to start with broken rule files
+    except RuleError as error:
+        sys.stderr.write("Invalid detection rules (DEBUGLENS_API_RULES_DIR):\n")
+        sys.stderr.write("".join(f"  {problem}\n" for problem in error.problems))
+        return 2
 
     configure_logging(level=settings.log_level, log_format=settings.log_format)
     logger.info(
@@ -296,19 +332,68 @@ def _device_command(store: Store, args: argparse.Namespace) -> int:
 
 
 def _delete_device(store: Store, device_id: str, *, confirmed: bool) -> int:
+    summaries = {summary.device.device_id: summary for summary in store.device_summaries()}
+    summary = summaries.get(device_id)
+    if summary is None:
+        raise UnknownDeviceError(device_id)
+    findings = _quantity(store.count_findings(device_id), "finding")
     if not confirmed:
-        summaries = {summary.device.device_id: summary for summary in store.device_summaries()}
-        summary = summaries.get(device_id)
-        if summary is None:
-            raise UnknownDeviceError(device_id)
         sys.stderr.write(
-            f"This permanently deletes device {device_id!r}, its token, and its "
-            f"{summary.event_count} stored events. It cannot be undone. Run the "
-            "command again with --yes to confirm.\n"
+            f"This permanently deletes device {device_id!r}, its token, its "
+            f"{_quantity(summary.event_count, 'stored event')}, and its {findings}. It cannot "
+            "be undone. Run the command again with --yes to confirm.\n"
         )
         return 1
     deleted = store.delete_device(device_id)
-    sys.stderr.write(f"Deleted device {device_id!r} and its {deleted} stored events.\n")
+    sys.stderr.write(
+        f"Deleted device {device_id!r}, its {_quantity(deleted, 'stored event')}, "
+        f"and its {findings}.\n"
+    )
+    return 0
+
+
+def _quantity(count: int, noun: str) -> str:
+    return f"{count} {noun}" if count == 1 else f"{count} {noun}s"
+
+
+def _check_rules(directory: Path | None) -> int:
+    if directory is None:
+        sys.stderr.write(
+            "No rules directory is configured (DEBUGLENS_API_RULES_DIR): the API evaluates "
+            "no rules.\n"
+        )
+        return 0
+    sys.stderr.write(f"Rules directory: {directory.resolve()}\n")
+    try:
+        rule_set = load_rules(directory)
+    except RuleError as error:
+        sys.stderr.write("".join(f"error: {problem}\n" for problem in error.problems))
+        count = len(error.problems)
+        sys.stderr.write(
+            f"Found {count} {'problem' if count == 1 else 'problems'}: the API does not start "
+            "with these rule files.\n"
+        )
+        return 1
+    if not rule_set.rules:
+        sys.stderr.write("The directory holds no rule files (*.toml): no rules are evaluated.\n")
+        return 0
+    rows = [("RULE ID", "SEVERITY", "THRESHOLD", "WINDOW", "ENABLED", "FILE")]
+    rows.extend(
+        (
+            rule.rule_id,
+            rule.severity.value,
+            str(rule.threshold),
+            f"{rule.window_seconds} s",
+            "yes" if rule.enabled else "no",
+            rule.source,
+        )
+        for rule in rule_set.rules
+    )
+    _print_table(rows)
+    sys.stderr.write(
+        f"{len(rule_set.rules)} rules in {len(rule_set.files)} files are valid; "
+        f"{len(rule_set.active)} are enabled.\n"
+    )
     return 0
 
 

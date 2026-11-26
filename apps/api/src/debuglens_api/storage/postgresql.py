@@ -32,8 +32,16 @@ from debuglens_api.storage.base import (
     EventPage,
     EventPosition,
     EventQuery,
+    Finding,
+    FindingPage,
+    FindingQuery,
+    FindingSpan,
+    NewFinding,
     Operator,
     OperatorExistsError,
+    PendingEvent,
+    RuleActivity,
+    RuleWork,
     StoredEvent,
     StoreError,
     StoreOutcome,
@@ -51,6 +59,7 @@ _CONNECT_TIMEOUT_SECONDS: Final = 5
 _DELETE_CHUNK: Final = 5_000
 _APPLICATION_NAME: Final = "debuglens-api"
 _MIGRATION_LOCK: Final = 0x44_42_4C_45_4E_53  # advisory lock key ("DBLENS") for migrations
+_EVALUATION_LOCK: Final = 0x44_42_52_55_4C_45  # advisory lock key ("DBRULE"): one rule evaluator
 _VERIFIED_SSL_MODES: Final = frozenset({"verify-ca", "verify-full"})
 
 # One tuple of statements per schema version. Never edit a released
@@ -92,6 +101,45 @@ _MIGRATIONS: Final[tuple[tuple[str, ...], ...]] = (
         "CREATE INDEX events_by_time ON events (occurred_at_us, event_id)",
         "CREATE INDEX events_by_kind_and_receipt ON events (kind, received_at)",
     ),
+    (
+        """
+        CREATE TABLE rule_queue (
+            seq      BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+            event_id TEXT COLLATE "C" NOT NULL UNIQUE
+                     REFERENCES events (event_id) ON DELETE CASCADE
+        )
+        """,
+        """
+        CREATE TABLE findings (
+            finding_id    TEXT COLLATE "C" PRIMARY KEY,
+            rule_id       TEXT COLLATE "C" NOT NULL,
+            title         TEXT NOT NULL,
+            severity      TEXT NOT NULL,
+            device_id     TEXT COLLATE "C" NOT NULL REFERENCES devices (device_id),
+            first_seen_us BIGINT NOT NULL,
+            last_seen_us  BIGINT NOT NULL,
+            created_at    TIMESTAMPTZ NOT NULL,
+            updated_at    TIMESTAMPTZ NOT NULL
+        )
+        """,
+        "CREATE INDEX findings_by_rule_and_device ON findings (rule_id, device_id, last_seen_us)",
+        "CREATE INDEX findings_by_device ON findings (device_id)",
+        """
+        CREATE TABLE rule_matches (
+            rule_id        TEXT COLLATE "C" NOT NULL,
+            event_id       TEXT COLLATE "C" NOT NULL
+                           REFERENCES events (event_id) ON DELETE CASCADE,
+            device_id      TEXT COLLATE "C" NOT NULL,
+            occurred_at_us BIGINT NOT NULL,
+            finding_id     TEXT COLLATE "C" REFERENCES findings (finding_id) ON DELETE CASCADE,
+            PRIMARY KEY (rule_id, event_id)
+        )
+        """,
+        "CREATE INDEX rule_matches_by_device_and_time "
+        "ON rule_matches (rule_id, device_id, occurred_at_us)",
+        "CREATE INDEX rule_matches_by_event ON rule_matches (event_id)",
+        "CREATE INDEX rule_matches_by_finding ON rule_matches (finding_id)",
+    ),
 )
 
 SCHEMA_VERSION: Final = len(_MIGRATIONS)
@@ -120,6 +168,27 @@ _QUERY_EVENTS: Final = """
       )
     ORDER BY occurred_at_us DESC, event_id DESC
     LIMIT %(limit)s
+"""
+_QUERY_FINDINGS: Final = """
+    SELECT f.finding_id, f.rule_id, f.title, f.severity, f.device_id, f.first_seen_us,
+           f.last_seen_us,
+           (SELECT COUNT(*) FROM rule_matches AS m WHERE m.finding_id = f.finding_id),
+           f.created_at, f.updated_at
+    FROM findings AS f
+    WHERE (%(rule_id)s::text IS NULL OR f.rule_id = %(rule_id)s::text)
+      AND (%(device_id)s::text IS NULL OR f.device_id = %(device_id)s::text)
+      AND f.severity = ANY (%(severities)s::text[])
+      AND (%(after)s::text IS NULL OR f.finding_id < %(after)s::text)
+    ORDER BY f.finding_id DESC
+    LIMIT %(limit)s
+"""
+_GET_FINDING: Final = """
+    SELECT f.finding_id, f.rule_id, f.title, f.severity, f.device_id, f.first_seen_us,
+           f.last_seen_us,
+           (SELECT COUNT(*) FROM rule_matches AS m WHERE m.finding_id = f.finding_id),
+           f.created_at, f.updated_at
+    FROM findings AS f
+    WHERE f.finding_id = %s
 """
 
 
@@ -323,9 +392,9 @@ class PostgresqlStore:
             raise UnknownDeviceError(device_id)
 
     def delete_device(self, device_id: str) -> int:
-        """Delete a device and its events in one transaction; return the event count.
+        """Delete a device, its events, and its findings in one transaction.
 
-        Raises :class:`UnknownDeviceError`.
+        Returns the number of deleted events. Raises :class:`UnknownDeviceError`.
         """
         with self._transaction() as db:
             # Locking the device row makes concurrent ingestion for it wait,
@@ -335,6 +404,7 @@ class PostgresqlStore:
             ).fetchone()
             if exists is None:
                 raise UnknownDeviceError(device_id)
+            db.execute("DELETE FROM findings WHERE device_id = %s", (device_id,))
             deleted = db.execute("DELETE FROM events WHERE device_id = %s", (device_id,)).rowcount
             db.execute("DELETE FROM devices WHERE device_id = %s", (device_id,))
         return deleted
@@ -463,6 +533,7 @@ class PostgresqlStore:
                     ),
                 ).rowcount
                 if inserted == 1:
+                    db.execute("INSERT INTO rule_queue (event_id) VALUES (%s)", (event_id,))
                     outcomes.append(StoreOutcome.STORED)
                     continue
                 existing = db.execute(
@@ -525,6 +596,206 @@ class PostgresqlStore:
             total += deleted
             if deleted < _DELETE_CHUNK:
                 return total
+
+    # -- rules and findings ------------------------------------------------
+
+    @contextmanager
+    def rule_work(self) -> Iterator[RuleWork]:
+        """Start one step of rule evaluation; one evaluator at a time, across processes."""
+        with self._transaction() as db:
+            db.execute("SELECT pg_advisory_xact_lock(%s::bigint)", (_EVALUATION_LOCK,))
+            yield _PostgresqlRuleWork(db)
+
+    def count_pending_events(self) -> int:
+        """Number of stored events waiting for rule evaluation."""
+        with self._connection() as db:
+            row = db.execute("SELECT COUNT(*) FROM rule_queue").fetchone()
+        count: int = _single(row)
+        return count
+
+    def query_findings(self, query: FindingQuery) -> FindingPage:
+        """List findings, newest first (by finding id, which grows with time)."""
+        severities = Severity if query.severities is None else query.severities
+        parameters: dict[str, object] = {
+            "rule_id": query.rule_id,
+            "device_id": query.device_id,
+            "severities": [severity.value for severity in severities],
+            "after": query.after,
+            "limit": query.limit + 1,
+        }
+        with self._connection() as db:
+            rows = db.execute(_QUERY_FINDINGS, parameters).fetchall()
+        return FindingPage(
+            findings=[_finding(row) for row in rows[: query.limit]],
+            has_more=len(rows) > query.limit,
+        )
+
+    def get_finding(self, finding_id: str) -> Finding | None:
+        """The finding with this id, if any."""
+        with self._connection() as db:
+            row = db.execute(_GET_FINDING, (finding_id,)).fetchone()
+        return None if row is None else _finding(row)
+
+    def finding_evidence(self, finding_id: str, limit: int) -> list[StoredEvent]:
+        """The finding's evidence events that are still stored, oldest first."""
+        with self._connection() as db:
+            rows = db.execute(
+                "SELECT e.event_id, e.occurred_at_us, e.received_at, e.document "
+                "FROM rule_matches AS m JOIN events AS e ON e.event_id = m.event_id "
+                "WHERE m.finding_id = %s ORDER BY e.occurred_at_us, e.event_id LIMIT %s",
+                (finding_id, limit),
+            ).fetchall()
+        return [
+            StoredEvent(
+                document=document,
+                received_at=_utc(received_at),
+                position=EventPosition(occurred_at_us=occurred_at_us, event_id=event_id),
+            )
+            for event_id, occurred_at_us, received_at, document in rows
+        ]
+
+    def rule_activity(self) -> dict[str, RuleActivity]:
+        """Finding counts and latest activity per rule id."""
+        with self._connection() as db:
+            rows = db.execute(
+                "SELECT rule_id, COUNT(*), MAX(updated_at) FROM findings GROUP BY rule_id"
+            ).fetchall()
+        return {
+            rule_id: RuleActivity(finding_count=count, last_finding_at=_optional_utc(last))
+            for rule_id, count, last in rows
+        }
+
+    def count_findings(self, device_id: str | None = None) -> int:
+        """Number of findings, optionally for one device."""
+        with self._connection() as db:
+            if device_id is None:
+                row = db.execute("SELECT COUNT(*) FROM findings").fetchone()
+            else:
+                row = db.execute(
+                    "SELECT COUNT(*) FROM findings WHERE device_id = %s", (device_id,)
+                ).fetchone()
+        count: int = _single(row)
+        return count
+
+
+class _PostgresqlRuleWork:
+    """:class:`RuleWork` on a connection inside a transaction that holds the evaluator lock."""
+
+    def __init__(self, connection: Connection) -> None:
+        self._db = connection
+
+    def pending_events(self, limit: int) -> list[PendingEvent]:
+        rows = self._db.execute(
+            "SELECT e.event_id, e.device_id, e.occurred_at_us, e.document "
+            "FROM rule_queue AS q JOIN events AS e ON e.event_id = q.event_id "
+            "ORDER BY q.seq LIMIT %s",
+            (limit,),
+        ).fetchall()
+        return [PendingEvent(*row) for row in rows]
+
+    def record_match(self, rule_id: str, event: PendingEvent) -> None:
+        self._db.execute(
+            "INSERT INTO rule_matches (rule_id, event_id, device_id, occurred_at_us) "
+            "VALUES (%s, %s, %s, %s) ON CONFLICT (rule_id, event_id) DO NOTHING",
+            (rule_id, event.event_id, event.device_id, event.occurred_at_us),
+        )
+
+    def finding_overlapping(
+        self, rule_id: str, device_id: str, start_us: int, end_us: int
+    ) -> FindingSpan | None:
+        row = self._db.execute(
+            "SELECT finding_id, first_seen_us, last_seen_us FROM findings "
+            "WHERE rule_id = %s AND device_id = %s AND first_seen_us <= %s "
+            "AND last_seen_us >= %s ORDER BY last_seen_us DESC LIMIT 1",
+            (rule_id, device_id, end_us, start_us),
+        ).fetchone()
+        return None if row is None else FindingSpan(*row)
+
+    def unassigned_matches(
+        self, rule_id: str, device_id: str, start_us: int, end_us: int, limit: int
+    ) -> list[tuple[int, str]]:
+        rows = self._db.execute(
+            "SELECT occurred_at_us, event_id FROM rule_matches "
+            "WHERE rule_id = %s AND device_id = %s AND finding_id IS NULL "
+            "AND occurred_at_us BETWEEN %s AND %s ORDER BY occurred_at_us, event_id LIMIT %s",
+            (rule_id, device_id, start_us, end_us, limit),
+        ).fetchall()
+        return [(occurred_at_us, event_id) for occurred_at_us, event_id in rows]
+
+    def create_finding(self, finding: NewFinding, event_ids: Sequence[str]) -> None:
+        self._db.execute(
+            "INSERT INTO findings (finding_id, rule_id, title, severity, device_id, "
+            "first_seen_us, last_seen_us, created_at, updated_at) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            (
+                finding.finding_id,
+                finding.rule_id,
+                finding.title,
+                finding.severity.value,
+                finding.device_id,
+                finding.first_seen_us,
+                finding.last_seen_us,
+                finding.created_at,
+                finding.created_at,
+            ),
+        )
+        self._assign(finding.finding_id, finding.rule_id, event_ids)
+
+    def add_to_finding(
+        self,
+        finding_id: str,
+        rule_id: str,
+        event_ids: Sequence[str],
+        span: tuple[int, int],
+        now: datetime,
+    ) -> None:
+        self._assign(finding_id, rule_id, event_ids)
+        self._db.execute(
+            "UPDATE findings SET first_seen_us = LEAST(first_seen_us, %s), "
+            "last_seen_us = GREATEST(last_seen_us, %s), updated_at = %s WHERE finding_id = %s",
+            (span[0], span[1], now, finding_id),
+        )
+
+    def mark_evaluated(self, event_ids: Sequence[str]) -> None:
+        with self._db.cursor() as cursor:
+            cursor.executemany(
+                "DELETE FROM rule_queue WHERE event_id = %s",
+                [(event_id,) for event_id in event_ids],
+            )
+
+    def _assign(self, finding_id: str, rule_id: str, event_ids: Sequence[str]) -> None:
+        with self._db.cursor() as cursor:
+            cursor.executemany(
+                "UPDATE rule_matches SET finding_id = %s WHERE rule_id = %s AND event_id = %s",
+                [(finding_id, rule_id, event_id) for event_id in event_ids],
+            )
+
+
+def _finding(row: TupleRow) -> Finding:
+    (
+        finding_id,
+        rule_id,
+        title,
+        severity,
+        device_id,
+        first_seen_us,
+        last_seen_us,
+        event_count,
+        created_at,
+        updated_at,
+    ) = row
+    return Finding(
+        finding_id=finding_id,
+        rule_id=rule_id,
+        title=title,
+        severity=Severity(severity),
+        device_id=device_id,
+        first_seen_us=first_seen_us,
+        last_seen_us=last_seen_us,
+        event_count=event_count,
+        created_at=_utc(created_at),
+        updated_at=_utc(updated_at),
+    )
 
 
 def _utc(value: datetime) -> datetime:

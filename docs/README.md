@@ -5,7 +5,7 @@
 | [Architecture overview](architecture/overview.md)              | Start here: principles, component map, implementation status.   |
 | [System design](architecture/system-design.md)                 | Responsibilities, module boundaries, security boundaries.       |
 | [Data flow](architecture/data-flow.md)                         | Today's flow and the planned evidence pipeline.                 |
-| [Architecture decisions](architecture/decisions/)              | ADR-001 to ADR-011: why the system is shaped this way.          |
+| [Architecture decisions](architecture/decisions/)              | ADR-001 to ADR-012: why the system is shaped this way.          |
 | [API and event contracts](api/contracts.md)                    | HTTP API v1, event contract v1.0, SDK public API.               |
 | [Security baseline](security/baseline.md)                      | Implemented controls, known gaps, rules for contributors.       |
 | [Development guide](development.md)                            | Setup, commands, troubleshooting (PowerShell and POSIX shells). |
@@ -23,3 +23,4 @@ Architecture decision records:
 9. [ADR-009: MQTT bridge as a separate, at-least-once HTTP client](architecture/decisions/ADR-009-mqtt-bridge.md)
 10. [ADR-010: Operator tokens, a read-only query API, and retention](architecture/decisions/ADR-010-operator-access-and-retention.md)
 11. [ADR-011: PostgreSQL storage adapter](architecture/decisions/ADR-011-postgresql-storage.md)
+12. [ADR-012: Declarative detection rules and findings](architecture/decisions/ADR-012-detection-rules.md)

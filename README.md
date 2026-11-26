@@ -8,16 +8,17 @@ logs, and security-relevant events into **evidence-backed incident
 hypotheses**. It runs entirely on infrastructure you control. AI assistance is
 optional and never required.
 
-> **Project status: Phase 4b, PostgreSQL storage.**
+> **Project status: Phase 5, detection rules.**
 > DebugLens Edge collects events from registered devices, over HTTP or through
 > an MQTT broker, stores them in SQLite or PostgreSQL on infrastructure you
-> control, and shows them to signed-in operators, but does **not** detect
-> threats or analyze incidents yet. It provides a stable event contract (v1.0),
-> a Python SDK that builds, validates, redacts, and delivers events, an API that
-> authenticates devices and operators, stores each event once, and deletes
-> expired events when configured, an MQTT bridge, and a dashboard that lists
-> devices and events. See [Current status](#current-status) and the
-> [roadmap](ROADMAP.md).
+> control, turns them into findings with detection rules that you write, and
+> shows devices, events, rules, and findings to signed-in operators. It does
+> **not** correlate findings into incident hypotheses yet. It provides a stable
+> event contract (v1.0), a Python SDK that builds, validates, redacts, and
+> delivers events, an API that authenticates devices and operators, stores
+> each event once, evaluates rule files locally, and deletes expired events
+> when configured, an MQTT bridge, and a dashboard. See
+> [Current status](#current-status) and the [roadmap](ROADMAP.md).
 
 ## The problem
 
@@ -55,17 +56,19 @@ flowchart LR
     broker --> bridge["MQTT bridge"]
     bridge -- "event batches<br/>(device tokens)" --> api
     api --> store[("Event store<br/>SQLite or PostgreSQL")]
-    api -. "planned" .-> pipeline["Rules, correlation,<br/>incident hypotheses"]
+    rules["Detection rules<br/>(TOML rule files)"] --> api
+    api --> findings[("Findings")]
+    findings -. "planned" .-> pipeline["Correlation,<br/>incident hypotheses"]
     dashboard["Web dashboard<br/>(React)"] -- "HTTP /api/v1" --> api
 ```
 
 | Component       | Path                   | Description                                                              |
 | --------------- | ---------------------- | ------------------------------------------------------------------------ |
 | Python SDK      | `packages/python-sdk/` | Standalone package `debuglens`: event model, validation, JSON, redaction, buffered delivery with retries. Zero runtime dependencies, typed. |
-| API service     | `apps/api/`            | FastAPI service `debuglens-api`: health and readiness, authenticated event ingestion into SQLite or PostgreSQL, a read-only query API for operators, retention, device and operator management commands, problem details, configuration, logging. |
+| API service     | `apps/api/`            | FastAPI service `debuglens-api`: health and readiness, authenticated event ingestion into SQLite or PostgreSQL, detection rules that turn stored events into findings, a read-only query API for operators, retention, device, operator, and rule-check commands, problem details, configuration, logging. |
 | MQTT bridge     | `apps/mqtt-bridge/`    | Service `debuglens-mqtt-bridge`: forwards v1 events from an MQTT broker to the API with each device's token, at least once. |
-| Dashboard       | `apps/dashboard/`      | React + TypeScript dashboard: live API connection state, operator sign-in, devices, and stored events. |
-| Contracts       | `schemas/`, `docs/api/` | Versioned HTTP API and event contract v1.0.                              |
+| Dashboard       | `apps/dashboard/`      | React + TypeScript dashboard: live API connection state, operator sign-in, devices, stored events, rules, and findings with their evidence. |
+| Contracts       | `schemas/`, `docs/api/` | Versioned HTTP API, event contract v1.0, and rule format v1.             |
 
 Read more in the [architecture overview](docs/architecture/overview.md), the
 [system design](docs/architecture/system-design.md), the
@@ -103,15 +106,15 @@ Read more in the [architecture overview](docs/architecture/overview.md), the
 | Readiness probe `GET /api/v1/health/ready` (database) | Implemented            |
 | Retention per event kind (off unless configured), `debuglens-api devices delete` | Implemented |
 | PostgreSQL storage instead of SQLite (`DEBUGLENS_API_POSTGRESQL_URL`, optional extra `debuglens-api[postgresql]`) | Implemented |
-| Detection rules                              | Planned                         |
+| Detection rules: TOML rule files, findings with evidence, `debuglens-api rules check` | Implemented |
 | Correlation and incident hypotheses (root-cause analysis) | Planned            |
 | Incident Capsule (evidence export)           | Planned                         |
 | Optional AI adapters                         | Planned                         |
 | Operator roles and an audit log              | Planned. **Every operator can read all data, and the API has no built-in TLS: do not expose it beyond trusted networks without a TLS-terminating reverse proxy.** |
 
-The Devices and Events pages show stored data to signed-in operators only; the
-Incidents and Rules pages show explicit empty states that say what is missing.
-The dashboard never displays sample or fabricated data.
+The Devices, Events, Rules, and Findings pages show stored data to signed-in
+operators only; the Incidents page shows an explicit empty state that says what
+is missing. The dashboard never displays sample or fabricated data.
 
 ## Installation
 
@@ -179,7 +182,10 @@ To see stored devices and events in the dashboard, create an operator token
 with `uv run debuglens-api operators add <name>` and paste it on the dashboard's
 sign-in page. The API keeps its data in a SQLite file under `data/`; to use a
 PostgreSQL database instead, set `DEBUGLENS_API_POSTGRESQL_URL` (see the
-[API README](apps/api/README.md)).
+[API README](apps/api/README.md)). To get findings, copy rule files from
+[`examples/rules/`](examples/rules/) into a directory, check them with
+`uv run debuglens-api rules check <directory>`, and point
+`DEBUGLENS_API_RULES_DIR` at it.
 
 Run the quality checks (one command per line, so they work in PowerShell and
 POSIX shells alike):
@@ -210,8 +216,8 @@ covers every command, the configuration variables (all optional, documented in
 4. **Operator access and retention** (done): operator tokens, query API,
    readiness, retention, devices and events in the dashboard; **4b.
    PostgreSQL** (done): optional PostgreSQL storage.
-5. **Detection rules** (next),
-   6. **Correlation and incident hypotheses**, 7. **Incident Capsule**,
+5. **Detection rules** (done), 6. **Correlation and incident hypotheses**
+   (next), 7. **Incident Capsule**,
    8. **Optional AI adapters**.
 
 Details and non-goals are in [ROADMAP.md](ROADMAP.md).

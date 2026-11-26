@@ -5,10 +5,12 @@ from pathlib import Path
 
 import pytest
 
-from debuglens import Event, Source, TelemetryPayload
+from debuglens import Event, Severity, Source, TelemetryPayload
 from debuglens_api.cli import main
 from debuglens_api.devices import register_device
 from debuglens_api.operators import authenticate_operator
+from debuglens_api.rules.engine import evaluate_pending_events
+from debuglens_api.rules.model import Condition, Operator, Rule
 from debuglens_api.security.tokens import is_well_formed_operator_token
 from debuglens_api.storage.sqlite import SqliteStore
 
@@ -141,7 +143,10 @@ def test_deleting_a_device_needs_confirmation(
     code, out, err = run(capsys, "devices", "delete", "node-1")
 
     assert (code, out) == (1, "")
-    assert "permanently deletes device 'node-1', its token, and its 2 stored events" in err
+    assert (
+        "permanently deletes device 'node-1', its token, its 2 stored events, and its 0 findings"
+        in err
+    )
     assert "--yes" in err
     store = with_store(database)
     try:
@@ -150,19 +155,31 @@ def test_deleting_a_device_needs_confirmation(
         store.close()
 
 
-def test_a_confirmed_deletion_removes_the_device_and_its_events(
+def test_a_confirmed_deletion_removes_the_device_its_events_and_findings(
     capsys: pytest.CaptureFixture[str], database: Path
 ) -> None:
     store_two_events(database)
+    every_event = Rule(
+        "every.event",
+        "Every event",
+        Severity.INFO,
+        (Condition("kind", Operator.EQUALS, "telemetry"),),
+    )
+    store = with_store(database)
+    try:
+        evaluate_pending_events(store, [every_event], datetime.now(UTC))
+    finally:
+        store.close()
 
     code, _, err = run(capsys, "devices", "delete", "node-1", "--yes")
 
     assert code == 0
-    assert "Deleted device 'node-1' and its 2 stored events." in err
+    assert "Deleted device 'node-1', its 2 stored events, and its 1 finding." in err
     store = with_store(database)
     try:
         assert store.list_devices() == []
         assert store.count_events() == 0
+        assert store.count_findings() == 0
     finally:
         store.close()
 

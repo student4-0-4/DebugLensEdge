@@ -25,7 +25,7 @@ describe('OverviewPage', () => {
     expect(statusOf('Browsing devices and events')).toHaveTextContent('Available')
     expect(statusOf('Event retention')).toHaveTextContent('Available')
     expect(statusOf('PostgreSQL storage')).toHaveTextContent('Available')
-    expect(statusOf('Detection rules')).toHaveTextContent('Planned')
+    expect(statusOf('Detection rules')).toHaveTextContent('Available')
     expect(statusOf('Incident correlation')).toHaveTextContent('Planned')
   })
 })

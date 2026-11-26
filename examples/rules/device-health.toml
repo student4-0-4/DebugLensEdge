@@ -1,0 +1,48 @@
+#:schema ../../schemas/rules-v1.schema.json
+# Example DebugLens Edge detection rules (rule format version 1).
+#
+# These rules are not active: copy this file into the directory named by
+# DEBUGLENS_API_RULES_DIR on the API host, then check it with
+# `debuglens-api rules check` and restart the API.
+
+format_version = 1
+
+[[rules]]
+id = "health.overheating"
+title = "Device overheating"
+description = "A temperature reading above 85 °C."
+severity = "error"
+window_seconds = 900
+
+[rules.match]
+kind = "telemetry"
+metric = "temperature"
+unit = "Cel"
+value = { above = 85 }
+
+[[rules]]
+id = "health.error-burst"
+title = "Burst of application errors"
+description = """
+Ten or more log entries of severity error or worse from one device within ten \
+minutes."""
+severity = "warning"
+threshold = 10
+window_seconds = 600
+
+[rules.match]
+kind = "log"
+severity = { at_least = "error" }
+
+[[rules]]
+id = "health.weak-wifi"
+title = "Weak Wi-Fi signal"
+description = "Three readings of a received signal strength below -80 dBm within 15 minutes."
+severity = "notice"
+threshold = 3
+window_seconds = 900
+
+[rules.match]
+kind = "telemetry"
+metric = "wifi.rssi"
+value = { below = -80 }

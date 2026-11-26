@@ -61,12 +61,12 @@ const capabilities: readonly Capability[] = [
   {
     name: 'PostgreSQL storage',
     status: 'available',
-    detail: 'Optional: keeps devices and events in PostgreSQL instead of SQLite.',
+    detail: 'Optional: keeps all stored data in PostgreSQL instead of SQLite.',
   },
   {
     name: 'Detection rules',
-    status: 'planned',
-    detail: 'Locally evaluated rules that turn events into findings.',
+    status: 'available',
+    detail: 'Rule files on the API host turn stored events into findings, evaluated locally.',
   },
   {
     name: 'Incident correlation',
@@ -94,7 +94,7 @@ export function OverviewPage() {
         <ApiHealthPanel className="xl:col-span-3" />
         <Panel
           title="Release capabilities"
-          description="What this release (Phase 4b: PostgreSQL storage) provides."
+          description="What this release (Phase 5: detection rules) provides."
           className="xl:col-span-2"
         >
           <ul className="divide-y divide-line">
