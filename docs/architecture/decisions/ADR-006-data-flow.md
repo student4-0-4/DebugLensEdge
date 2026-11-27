@@ -6,9 +6,11 @@
   see [ADR-009](ADR-009-mqtt-bridge.md), Phase 4 the operators' query API,
   see [ADR-010](ADR-010-operator-access-and-retention.md), Phase 5 the
   deterministic rules that turn stored events into findings, see
-  [ADR-012](ADR-012-detection-rules.md), and Phase 6 the correlation of
-  findings into incidents with hypotheses, see
-  [ADR-013](ADR-013-correlation-and-hypotheses.md); AI enrichment is planned)
+  [ADR-012](ADR-012-detection-rules.md), Phase 6 the correlation of findings
+  into incidents with hypotheses, see
+  [ADR-013](ADR-013-correlation-and-hypotheses.md), and Phase 7 the export of
+  an incident's evidence, see [ADR-014](ADR-014-incident-capsule.md); AI
+  enrichment is planned)
 - **Date:** 2026-11-24
 
 ## Context

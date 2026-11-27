@@ -1,6 +1,8 @@
 """End-to-end checks against real ``debuglens-api`` processes."""
 
+import hashlib
 import http.client
+import io
 import json
 import os
 import shutil
@@ -9,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import zipfile
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -383,6 +386,36 @@ def _wait_for_incident(port: int, token: str) -> dict[str, object]:
     pytest.fail("no incident with two findings and two hypotheses appeared")
 
 
+def _get_bytes(port: int, path: str, token: str) -> tuple[int, bytes]:
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    try:
+        connection.request("GET", path, headers={"Authorization": f"Bearer {token}"})
+        response = connection.getresponse()
+        return response.status, response.read()
+    finally:
+        connection.close()
+
+
+def _check_capsule(data: bytes, incident_id: str) -> None:
+    """The capsule holds the story, and its checksums match its files."""
+    archive = zipfile.ZipFile(io.BytesIO(data))
+    folder = f"debuglens-capsule-{incident_id}"
+    files = {name.removeprefix(folder + "/"): archive.read(name) for name in archive.namelist()}
+    for line in files.pop("SHA256SUMS").decode("ascii").splitlines():
+        digest, name = line.split("  ")
+        assert hashlib.sha256(files[name]).hexdigest() == digest, name
+    manifest = json.loads(files["capsule.json"])
+    assert manifest["contents"] == {
+        "findings": 2,
+        "hypotheses": 2,
+        "events": 12,
+        "evidence_events": 11,
+        "trace_events": 1,
+    }
+    assert manifest["complete"] is True
+    assert "fan.stalled" in files["report.html"].decode("utf-8")
+
+
 def test_a_server_correlates_the_example_story_into_an_incident(tmp_path: Path) -> None:
     rules = tmp_path / "rules"
     shutil.copytree(EXAMPLE_RULES, rules)
@@ -404,6 +437,9 @@ def test_a_server_correlates_the_example_story_into_an_incident(tmp_path: Path) 
         _, detail = _get_json(
             server.port, f"/api/v1/incidents/{incident['incident_id']}", operator_token
         )
+        capsule_status, capsule = _get_bytes(
+            server.port, f"/api/v1/incidents/{incident['incident_id']}/capsule", operator_token
+        )
 
     assert incident["titles"] == ["Device overheating", "Burst of application errors"]
     assert (incident["severity"], incident["device_ids"]) == ("error", ["gateway-01"])
@@ -423,9 +459,13 @@ def test_a_server_correlates_the_example_story_into_an_incident(tmp_path: Path) 
     assert isinstance(trace_events, list)
     names = [item["event"]["name"] for item in trace_events]
     assert names == ["fan.stalled", "sensor.temperature", *["storage.write_failed"] * 10]
+    assert capsule_status == 200
+    _check_capsule(capsule, str(incident["incident_id"]))
     records = server.records()
     [loaded] = [r for r in records if r["message"] == "detection rules loaded"]
     assert (loaded["rules"], loaded["hypothesis_rules"]) == (8, 3)
     assert [r for r in records if r["message"] == "incident created"]
+    [exported] = [r for r in records if r["message"] == "capsule exported"]
+    assert (exported["operator"], exported["events"], exported["complete"]) == ("alice", 12, True)
     assert device_token not in server.output
     assert operator_token not in server.output

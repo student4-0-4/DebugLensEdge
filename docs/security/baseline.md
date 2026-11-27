@@ -164,6 +164,24 @@ DebugLens Edge is a **defensive** tool. These commitments hold in every phase:
   Hypothesis rules are declarative data in the rule files, checked like rules.
 - Correlation logs incident ids and counts, never event content or trace ids.
 
+**Incident Capsule** ([ADR-014](../architecture/decisions/ADR-014-incident-capsule.md))
+
+- A capsule deliberately copies an incident's event content, as stored, out of
+  the installation. Only signed-in operators can export one (operator token);
+  the dashboard and the documentation say that it contains event content and
+  must be shared only with people who may see it.
+- Every export is logged as `capsule exported` with the operator's name, the
+  incident id, and counts, never content (tested on a real server process).
+- Exports are bounded: at most 1,000 findings, 10,000 events, and 50 MiB of
+  event documents per capsule; the ZIP is built in a temporary file that spills
+  to disk above 16 MiB and is deleted when the response ends.
+- The report is one static page: every value is escaped as text (tested with
+  markup in event content), it contains no scripts and loads nothing, and its
+  Content Security Policy allows only its own inline styles.
+- SHA-256 checksums of every file show whether a capsule was changed or
+  damaged; they do not prove who exported it. The response is not cached
+  (`Cache-Control: no-store`).
+
 **MQTT bridge** ([ADR-009](../architecture/decisions/ADR-009-mqtt-bridge.md))
 
 - Reaches the API only through `POST /api/v1/events` with the SDK's
@@ -231,6 +249,7 @@ DebugLens Edge is a **defensive** tool. These commitments hold in every phase:
 | Audit logging                        | Registration, rotation, and revocation times are kept per device and operator in the database, and operator queries are logged with the operator's name; a dedicated audit log of administration and deletions is planned together with operator roles. |
 | Retention of findings and incidents  | Findings stay until their device is deleted, and incidents until a device whose findings they hold is deleted; retention deletes only evidence events and trace context. Rule matches below a threshold stay until their events are deleted. Hypotheses keep a snapshot of their cause event (device, name, severity, time) after the event itself expires. |
 | Rule changes                         | Rule files change on the API host and apply after a restart; nothing records who changed a rule. Keep the rules directory writable only by the account that administers the API, and under version control where possible. |
+| Shared Incident Capsules             | Once shared, a capsule is outside the installation's access control and retention, and its checksums do not prove who exported it (capsules are not signed). Share capsules only with people who may see the content, through channels you trust, and delete copies that are no longer needed. |
 | Broker access control                | The MQTT bridge trusts the topic to identify the device. Configure the broker so that each device can publish only to its own `debuglens/v1/<device-id>/events` topic (for example a Mosquitto `pattern write debuglens/v1/%u/events` ACL); otherwise a device could send events in another device's name. |
 | Bridge token file                    | Holds the plaintext token of every device the bridge serves. Restrict it to the bridge's account (`chmod 600`) and keep it out of backups that others can read. |
 | MQTT client certificates             | The bridge authenticates to the broker with username and password only; client certificates (mutual TLS) are not supported yet. |

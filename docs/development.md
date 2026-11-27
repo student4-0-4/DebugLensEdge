@@ -107,6 +107,8 @@ Useful API URLs in development:
 - `GET http://127.0.0.1:8000/api/v1/devices`, `.../api/v1/events`,
   `.../api/v1/rules`, `.../api/v1/findings`, and `.../api/v1/incidents`:
   stored data, rules, findings, and incidents (needs an operator token)
+- `GET http://127.0.0.1:8000/api/v1/incidents/{incident_id}/capsule`: an
+  incident as an Incident Capsule (ZIP; needs an operator token)
 - `POST http://127.0.0.1:8000/api/v1/events`: ingest a batch of events (needs
   a device token)
 - `POST http://127.0.0.1:8000/api/v1/events/validate`: validate an event

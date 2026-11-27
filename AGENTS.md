@@ -29,8 +29,8 @@ structural changes.
 1. **Stay within the current phase.** Implement only what the task asks for.
    Do not start future-phase features (operator roles, audit log, deletion
    over HTTP, managing rules, findings, or incidents over HTTP, copying SQLite
-   data into PostgreSQL, payload mappings in the MQTT bridge, Incident Capsule,
-   AI) unless asked.
+   data into PostgreSQL, payload mappings in the MQTT bridge, signed or
+   pseudonymized capsules, AI) unless asked.
 2. **No fake functionality.** No placeholder APIs that pretend to work, no
    decorative controls that do nothing, and no fabricated data in the
    dashboard (device counts, incidents, scores, traffic). Missing capabilities
@@ -90,6 +90,12 @@ structural changes.
   grouped only through explicit links (trace ids, parent events), never by
   time alone. Hypothesis rules are part of the rule format (`[[hypotheses]]`)
   and follow the rule-format rule above.
+- Incident Capsules (ADR-014) are a versioned contract: a change to their
+  documents touches both `schemas/capsule-v1.schema.json` and
+  `debuglens_api/capsule/` (`writer.py`); `tests/test_capsule_schema_contract.py`
+  fails if they disagree. Events go into a capsule byte for byte as stored, the
+  report stays static (escaped text, no scripts, no external resources), and
+  exports stay bounded and logged.
 - Architectural changes need a new ADR in `docs/architecture/decisions/`.
 
 ## Security rules

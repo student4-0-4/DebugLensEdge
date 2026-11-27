@@ -8,19 +8,19 @@ logs, and security-relevant events into **evidence-backed incident
 hypotheses**. It runs entirely on infrastructure you control. AI assistance is
 optional and never required.
 
-> **Project status: Phase 6, correlation and incident hypotheses.**
+> **Project status: Phase 7, Incident Capsule.**
 > DebugLens Edge collects events from registered devices, over HTTP or through
 > an MQTT broker, stores them in SQLite or PostgreSQL on infrastructure you
 > control, turns them into findings with detection rules that you write, groups
 > related findings into incidents with deterministic root-cause hypotheses that
-> cite their evidence, and shows devices, events, rules, findings, and incidents
-> to signed-in operators. It provides a stable event contract (v1.0), a Python
-> SDK that builds, validates, redacts, and delivers events, an API that
-> authenticates devices and operators, stores each event once, evaluates rule
-> files and correlates findings locally, and deletes expired events when
-> configured, an MQTT bridge, and a dashboard. It cannot export incidents yet,
-> and it has no AI. See [Current status](#current-status) and the
-> [roadmap](ROADMAP.md).
+> cite their evidence, shows devices, events, rules, findings, and incidents to
+> signed-in operators, and exports an incident as an Incident Capsule: a ZIP
+> file with its evidence and a report for offline review. It provides a stable
+> event contract (v1.0), a Python SDK that builds, validates, redacts, and
+> delivers events, an API that authenticates devices and operators, stores each
+> event once, evaluates rule files and correlates findings locally, and deletes
+> expired events when configured, an MQTT bridge, and a dashboard. It has no AI.
+> See [Current status](#current-status) and the [roadmap](ROADMAP.md).
 
 ## The problem
 
@@ -61,17 +61,18 @@ flowchart LR
     rules["Detection rules<br/>(TOML rule files)"] --> api
     api --> findings[("Findings")]
     findings --> incidents[("Incidents and<br/>hypotheses")]
-    incidents -. "planned" .-> capsule["Incident Capsule,<br/>optional AI"]
+    incidents --> capsule["Incident Capsule<br/>(ZIP export)"]
+    incidents -. "planned" .-> ai["Optional AI"]
     dashboard["Web dashboard<br/>(React)"] -- "HTTP /api/v1" --> api
 ```
 
 | Component       | Path                   | Description                                                              |
 | --------------- | ---------------------- | ------------------------------------------------------------------------ |
 | Python SDK      | `packages/python-sdk/` | Standalone package `debuglens`: event model, validation, JSON, redaction, buffered delivery with retries. Zero runtime dependencies, typed. |
-| API service     | `apps/api/`            | FastAPI service `debuglens-api`: health and readiness, authenticated event ingestion into SQLite or PostgreSQL, detection rules that turn stored events into findings, correlation of findings into incidents with root-cause hypotheses, a read-only query API for operators, retention, device, operator, and rule-check commands, problem details, configuration, logging. |
+| API service     | `apps/api/`            | FastAPI service `debuglens-api`: health and readiness, authenticated event ingestion into SQLite or PostgreSQL, detection rules that turn stored events into findings, correlation of findings into incidents with root-cause hypotheses, Incident Capsule export, a read-only query API for operators, retention, device, operator, and rule-check commands, problem details, configuration, logging. |
 | MQTT bridge     | `apps/mqtt-bridge/`    | Service `debuglens-mqtt-bridge`: forwards v1 events from an MQTT broker to the API with each device's token, at least once. |
-| Dashboard       | `apps/dashboard/`      | React + TypeScript dashboard: live API connection state, operator sign-in, devices, stored events, rules, findings with their evidence, and incidents with hypotheses and trace context. |
-| Contracts       | `schemas/`, `docs/api/` | Versioned HTTP API, event contract v1.0, and rule format v1.             |
+| Dashboard       | `apps/dashboard/`      | React + TypeScript dashboard: live API connection state, operator sign-in, devices, stored events, rules, findings with their evidence, and incidents with hypotheses, trace context, and capsule export. |
+| Contracts       | `schemas/`, `docs/api/` | Versioned HTTP API, event contract v1.0, rule format v1, and Incident Capsule format v1. |
 
 Read more in the [architecture overview](docs/architecture/overview.md), the
 [system design](docs/architecture/system-design.md), the
@@ -111,7 +112,7 @@ Read more in the [architecture overview](docs/architecture/overview.md), the
 | PostgreSQL storage instead of SQLite (`DEBUGLENS_API_POSTGRESQL_URL`, optional extra `debuglens-api[postgresql]`) | Implemented |
 | Detection rules: TOML rule files, findings with evidence, `debuglens-api rules check` | Implemented |
 | Correlation: incidents by device, time, and trace context, with deterministic root-cause hypotheses (declared relations, trace order, time order) | Implemented |
-| Incident Capsule (evidence export)           | Planned                         |
+| Incident Capsule: one incident as a ZIP file (JSON documents, events as stored, offline report, SHA-256 checksums), exported from the dashboard or the API | Implemented |
 | Optional AI adapters                         | Planned                         |
 | Operator roles and an audit log              | Planned. **Every operator can read all data, and the API has no built-in TLS: do not expose it beyond trusted networks without a TLS-terminating reverse proxy.** |
 
@@ -222,7 +223,7 @@ covers every command, the configuration variables (all optional, documented in
    readiness, retention, devices and events in the dashboard; **4b.
    PostgreSQL** (done): optional PostgreSQL storage.
 5. **Detection rules** (done), 6. **Correlation and incident hypotheses**
-   (done), 7. **Incident Capsule** (next), 8. **Optional AI adapters**.
+   (done), 7. **Incident Capsule** (done), 8. **Optional AI adapters** (next).
 
 Details and non-goals are in [ROADMAP.md](ROADMAP.md).
 

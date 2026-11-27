@@ -172,6 +172,20 @@ are always listed here). Nothing has been released yet.
 - Example hypothesis rules in `examples/rules/hypotheses.toml`, and
   `examples/sdk/send_overheating_incident.py`, which sends a short overheating
   story in one trace to try them.
+- Phase 7: Incident Capsule (ADR-014). `GET /api/v1/incidents/{incident_id}/capsule`
+  exports an incident as a ZIP file for sharing and offline review:
+  `capsule.json` (manifest: export time and operator, counts, limits, and the
+  SHA-256 digest of every file), `incident.json` (incident, findings,
+  hypotheses), `events.jsonl` (evidence and trace context, byte for byte as
+  stored), `rules.json` (the rule and hypothesis rule definitions involved), a
+  static `report.html` without scripts or external resources, and
+  `SHA256SUMS`. Capsule format version 1 with `schemas/capsule-v1.schema.json`
+  and contract tests.
+- Capsules hold at most 1,000 findings, 10,000 events, and 50 MiB of event
+  documents, and say when the limits left something out. Every export is
+  logged with the operator's name, the incident id, and counts.
+- Dashboard: an "Export capsule" panel on the incident page, with a notice
+  that a capsule contains event content as stored.
 
 ### Changed
 
@@ -214,3 +228,5 @@ are always listed here). Nothing has been released yet.
 - The dashboard's Overview lists incident correlation as available and the
   Incident Capsule as planned; the Incidents page lists incidents to signed-in
   operators instead of saying that incident analysis is not active.
+- The dashboard's Overview lists the Incident Capsule as available and the
+  optional AI adapters as planned.

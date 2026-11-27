@@ -76,8 +76,14 @@ const capabilities: readonly Capability[] = [
   },
   {
     name: 'Incident Capsule',
+    status: 'available',
+    detail:
+      'Exports an incident with its evidence, hypotheses, and an offline report as a ZIP file.',
+  },
+  {
+    name: 'Optional AI adapters',
     status: 'planned',
-    detail: 'An exportable bundle of the evidence, findings, and hypotheses of one incident.',
+    detail: 'Advisory summaries of incidents; never required, off by default.',
   },
 ]
 
@@ -100,7 +106,7 @@ export function OverviewPage() {
         <ApiHealthPanel className="xl:col-span-3" />
         <Panel
           title="Release capabilities"
-          description="What this release (Phase 6: correlation and incident hypotheses) provides."
+          description="What this release (Phase 7: Incident Capsule) provides."
           className="xl:col-span-2"
         >
           <ul className="divide-y divide-line">

@@ -58,23 +58,20 @@ export interface QueryOptions {
 
 type Parser<T> = (value: unknown) => T | null
 
-/**
- * GET an operator endpoint and validate the payload at runtime.
- *
- * Never throws: network failures, HTTP errors, and malformed payloads are
- * results. A `401` is reported separately so that callers can sign out.
- */
-export async function getJson<T>(
+type Failure = Exclude<QueryResult<never>, { readonly kind: 'ok' }>
+
+/** GET an operator endpoint: the response if it succeeded, else why it did not. */
+async function send(
   path: string,
-  parse: Parser<T>,
+  accept: string,
   options: QueryOptions,
-): Promise<QueryResult<T>> {
+): Promise<Response | Failure> {
   const fetchFn = options.fetchFn ?? fetch
   let response: Response
   try {
     response = await fetchFn(apiUrl(path, options.config ?? apiConfig), {
       method: 'GET',
-      headers: { Accept: 'application/json', Authorization: `Bearer ${options.token}` },
+      headers: { Accept: accept, Authorization: `Bearer ${options.token}` },
       cache: 'no-store',
       credentials: 'omit',
       signal: options.signal ?? null,
@@ -93,6 +90,44 @@ export async function getJson<T>(
   }
   if (!response.ok) {
     return { kind: 'failed', reason: `The API responded with HTTP ${response.status}.` }
+  }
+  return response
+}
+
+/**
+ * GET an operator endpoint that answers with a file, such as an Incident Capsule.
+ *
+ * Never throws, like {@link getJson}.
+ */
+export async function getBlob(path: string, options: QueryOptions): Promise<QueryResult<Blob>> {
+  const response = await send(path, '*/*', options)
+  if (!(response instanceof Response)) {
+    return response
+  }
+  try {
+    return { kind: 'ok', data: await response.blob() }
+  } catch {
+    if (options.signal?.aborted) {
+      return { kind: 'aborted' }
+    }
+    return { kind: 'failed', reason: 'The download was interrupted.' }
+  }
+}
+
+/**
+ * GET an operator endpoint and validate the payload at runtime.
+ *
+ * Never throws: network failures, HTTP errors, and malformed payloads are
+ * results. A `401` is reported separately so that callers can sign out.
+ */
+export async function getJson<T>(
+  path: string,
+  parse: Parser<T>,
+  options: QueryOptions,
+): Promise<QueryResult<T>> {
+  const response = await send(path, 'application/json', options)
+  if (!(response instanceof Response)) {
+    return response
   }
   let payload: unknown
   try {
@@ -587,6 +622,16 @@ export function incidentsPath(
 /** Path of one incident. */
 export function incidentPath(incidentId: string): string {
   return `${INCIDENTS_PATH}/${encodeURIComponent(incidentId)}`
+}
+
+/** Path of an incident's Incident Capsule (a ZIP file, ADR-014). */
+export function incidentCapsulePath(incidentId: string): string {
+  return `${incidentPath(incidentId)}/capsule`
+}
+
+/** The file name of an incident's capsule, as the API names it. */
+export function capsuleFileName(incidentId: string): string {
+  return `debuglens-capsule-${incidentId}.zip`
 }
 
 /** Path and query of one page of events. */

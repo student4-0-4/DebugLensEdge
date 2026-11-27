@@ -27,6 +27,7 @@ describe('OverviewPage', () => {
     expect(statusOf('PostgreSQL storage')).toHaveTextContent('Available')
     expect(statusOf('Detection rules')).toHaveTextContent('Available')
     expect(statusOf('Incident correlation')).toHaveTextContent('Available')
-    expect(statusOf('Incident Capsule')).toHaveTextContent('Planned')
+    expect(statusOf('Incident Capsule')).toHaveTextContent('Available')
+    expect(statusOf('Optional AI adapters')).toHaveTextContent('Planned')
   })
 })

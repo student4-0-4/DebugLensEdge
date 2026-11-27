@@ -2,20 +2,25 @@
 
 ``GET /api/v1/incidents`` lists incidents, newest first;
 ``GET /api/v1/incidents/{incident_id}`` returns one incident with its
-findings, hypotheses, cited events, and trace context. Incidents cannot be
-changed over HTTP.
+findings, hypotheses, cited events, and trace context; and
+``GET /api/v1/incidents/{incident_id}/capsule`` exports it as an Incident
+Capsule (ADR-014). Incidents cannot be changed over HTTP.
 """
 
 import json
 import logging
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
-from typing import Annotated, Final
+from tempfile import SpooledTemporaryFile
+from typing import IO, Annotated, Final
 
 from fastapi import APIRouter, HTTPException, Path, Query, Request
 from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from debuglens import EventKind, Severity
+from debuglens_api import __version__
 from debuglens_api.api.v1.dependencies import (
     OPERATOR_RESPONSES,
     SignedInOperator,
@@ -30,9 +35,12 @@ from debuglens_api.api.v1.findings import (
     finding_fields,
     is_uuid_text,
 )
+from debuglens_api.capsule.builder import assemble_capsule
+from debuglens_api.capsule.writer import MEDIA_TYPE, file_name, write_capsule
 from debuglens_api.config import Settings
 from debuglens_api.correlation.hypotheses import Basis, Hypothesis
 from debuglens_api.problems import Problem, ProblemError, ValidationProblem
+from debuglens_api.rules.model import RuleSet
 from debuglens_api.storage.base import (
     EventSnapshot,
     Incident,
@@ -366,4 +374,92 @@ async def get_incident(
                 for item in trace_events
             ],
         }
+    )
+
+
+_SPOOL_BYTES: Final = 16 * 1024 * 1024
+_CHUNK_BYTES: Final = 64 * 1024
+
+
+def _chunks(spool: IO[bytes]) -> Iterator[bytes]:
+    """The spooled capsule in chunks; the spool is closed when the response ends."""
+    try:
+        while chunk := spool.read(_CHUNK_BYTES):
+            yield chunk
+    finally:
+        spool.close()
+
+
+@router.get(
+    "/{incident_id}/capsule",
+    summary="Export an incident as an Incident Capsule (ZIP)",
+    response_class=StreamingResponse,
+    responses={
+        200: {
+            "content": {MEDIA_TYPE: {}},
+            "description": "The capsule: a ZIP file with the incident's manifest, documents, "
+            "events, offline report, and checksums (capsule format version 1).",
+        },
+        **OPERATOR_RESPONSES,
+        _NOT_FOUND: {"model": Problem, "description": "There is no incident with this id."},
+    },
+)
+async def export_capsule(
+    request: Request,
+    operator: SignedInOperator,
+    incident_id: Annotated[str, Path(max_length=36, description="The incident's id.")],
+) -> StreamingResponse:
+    """Export one incident as an Incident Capsule (ADR-014).
+
+    The capsule holds event content as stored; share it only with people who
+    may see it. An incident that was merged into another one exports as that
+    one. Every export is logged with the operator's name.
+    """
+    if not is_uuid_text(incident_id):
+        raise HTTPException(_NOT_FOUND, "There is no incident with this id.")
+    settings: Settings = request.app.state.settings
+    rule_set: RuleSet = request.app.state.rules
+    try:
+        content = await run_in_threadpool(
+            assemble_capsule,
+            store_of(request),
+            incident_id,
+            rule_set,
+            exported_by=operator.name,
+            now=datetime.now(UTC),
+            window_seconds=settings.correlation_window_seconds,
+        )
+    except StoreError as error:
+        raise store_unavailable(error) from error
+    if content is None:
+        raise HTTPException(_NOT_FOUND, "There is no incident with this id.")
+    spool: IO[bytes] = SpooledTemporaryFile(max_size=_SPOOL_BYTES)  # noqa: SIM115 (closed by _chunks)
+    try:
+        await run_in_threadpool(write_capsule, content, spool, producer_version=__version__)
+        size = spool.tell()
+        spool.seek(0)
+    except BaseException:
+        spool.close()
+        raise
+    exported = content.incident.incident_id
+    logger.info(
+        "capsule exported",
+        extra={
+            "operator": operator.name,
+            "incident_id": exported,
+            "findings": len(content.findings),
+            "events": len(content.events),
+            "complete": content.complete,
+            "bytes": size,
+        },
+    )
+    return StreamingResponse(
+        _chunks(spool),
+        media_type=MEDIA_TYPE,
+        headers={
+            "Content-Disposition": f'attachment; filename="{file_name(exported)}"',
+            "Content-Length": str(size),
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
     )

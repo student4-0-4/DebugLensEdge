@@ -21,11 +21,12 @@ today.
 | Python SDK (`debuglens`)      | `packages/python-sdk/` | Implemented: event model, validation, JSON parsing and serialization, redaction, batching, HTTP delivery with buffering and retries. |
 | API service (`debuglens-api`) | `apps/api/`            | Implemented: liveness and readiness, event validation, authenticated batch ingestion with per-device rate limits, read-only query API for operators, retention, device and operator management commands, problem details, configuration, logging, CORS. |
 | Event storage                 | `apps/api/` (`storage/`) | Implemented behind storage ports: a SQLite database on the API host by default (schema version 4, ADR-008, ADR-010, ADR-012, ADR-013), or a PostgreSQL database with the optional `postgresql` extra (schema version 3, ADR-011). |
-| Web dashboard                 | `apps/dashboard/`      | Implemented: shell, navigation, live API connection state, operator sign-in, devices, stored events, rules, findings with their evidence, incidents with hypotheses and trace context, empty states. |
+| Web dashboard                 | `apps/dashboard/`      | Implemented: shell, navigation, live API connection state, operator sign-in, devices, stored events, rules, findings with their evidence, incidents with hypotheses, trace context, and capsule export, empty states. |
 | Event contract v1.0           | `schemas/`             | Implemented: stable JSON Schema, kept in sync with the SDK by contract tests. |
 | MQTT bridge (`debuglens-mqtt-bridge`) | `apps/mqtt-bridge/` | Implemented: forwards v1 events from an MQTT broker to the API with per-device tokens, at least once (ADR-009). |
 | Detection rules and findings  | `apps/api/` (`rules/`), `schemas/`, `examples/rules/` | Implemented: TOML rule files (rule format v1 with a JSON Schema), evaluated in the background against newly stored events; findings that reference their evidence; `debuglens-api rules check` (ADR-012). |
 | Correlation and hypotheses    | `apps/api/` (`correlation/`) | Implemented: findings grouped into incidents by device and time, and across devices by W3C trace context and parent events; deterministic root-cause hypotheses (declared relations, trace order, time order) that cite their evidence (ADR-013). |
+| Incident Capsule              | `apps/api/` (`capsule/`), `schemas/` | Implemented: one incident as a ZIP file for sharing and offline review: JSON documents (capsule format v1 with a JSON Schema), events as stored, a static offline report, and SHA-256 checksums, exported over the API and from the dashboard (ADR-014). |
 | Optional AI adapters          | -                      | Planned; never required (ADR-005).                                         |
 
 ## Architectural principles
@@ -75,20 +76,25 @@ flowchart LR
         rules["Rule engine<br/>(TOML rule files)"]
         findings[("Findings")]
         correlate["Correlation: incidents<br/>and hypotheses"]
+        capsule["Incident Capsule<br/>(ZIP export)"]
         ai["AI adapter<br/>(optional, planned)"]
         ingest --> store --> rules --> findings --> correlate
+        correlate --> capsule
         correlate -.-> ai
         api --- ingest
         api --- findings
         api --- correlate
+        api --- capsule
     end
 
     dashboard["Web dashboard<br/>(React, TypeScript)"]
+    recipient["Reviewer<br/>(offline, outside the installation)"]
 
     sdk -- "event batches<br/>POST /api/v1/events" --> ingest
     mqttDevice -- "v1 events" --> broker --> bridge
     bridge -- "event batches<br/>POST /api/v1/events" --> ingest
     dashboard -- "HTTP JSON /api/v1" --> api
+    capsule -. "shared by an operator" .-> recipient
 
     classDef planned stroke-dasharray: 5 5
     class ai planned

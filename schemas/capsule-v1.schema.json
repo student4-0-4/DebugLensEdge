@@ -1,0 +1,391 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:debuglens:schema:capsule:v1",
+  "title": "DebugLens Edge Incident Capsule, format version 1",
+  "description": "The manifest (capsule.json) of an Incident Capsule: a ZIP file that holds one incident for sharing and offline review (ADR-014). The other JSON documents of a capsule are described in $defs: incident (incident.json), rules (rules.json), and eventLine (each line of events.jsonl). report.html is a readable report, and SHA256SUMS lists the SHA-256 digest of every file in the format of sha256sum -c. The API's capsule writer (debuglens_api.capsule) is the reference implementation; docs/api/contracts.md specifies what JSON Schema cannot express.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "format",
+    "format_version",
+    "incident_id",
+    "exported_at",
+    "exported_by",
+    "producer",
+    "complete",
+    "contents",
+    "omitted",
+    "limits",
+    "files",
+    "notice"
+  ],
+  "properties": {
+    "format": { "const": "debuglens-incident-capsule" },
+    "format_version": {
+      "description": "The capsule format version of this capsule.",
+      "const": 1
+    },
+    "incident_id": {
+      "description": "The exported incident. An incident merged into another one is exported as that one.",
+      "$ref": "#/$defs/uuid"
+    },
+    "exported_at": { "$ref": "#/$defs/timestamp" },
+    "exported_by": {
+      "description": "The name of the operator who exported the capsule.",
+      "type": "string",
+      "minLength": 1
+    },
+    "producer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "version"],
+      "properties": {
+        "name": { "const": "debuglens-api" },
+        "version": { "type": "string", "minLength": 1 }
+      }
+    },
+    "complete": {
+      "description": "False when a limit left findings, evidence events, or trace events out; omitted says what is known about them.",
+      "type": "boolean"
+    },
+    "contents": {
+      "description": "What the capsule holds.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["findings", "hypotheses", "events", "evidence_events", "trace_events"],
+      "properties": {
+        "findings": { "$ref": "#/$defs/count" },
+        "hypotheses": { "$ref": "#/$defs/count" },
+        "events": {
+          "description": "Lines of events.jsonl: every event once.",
+          "$ref": "#/$defs/count"
+        },
+        "evidence_events": {
+          "description": "Events that are evidence of at least one finding in the capsule.",
+          "$ref": "#/$defs/count"
+        },
+        "trace_events": {
+          "description": "Events of the incident's traces that are not evidence of a finding in the capsule.",
+          "$ref": "#/$defs/count"
+        }
+      }
+    },
+    "omitted": {
+      "description": "What the limits left out.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["findings", "evidence_events", "trace_events"],
+      "properties": {
+        "findings": {
+          "description": "Findings of the incident that are not in the capsule.",
+          "$ref": "#/$defs/count"
+        },
+        "evidence_events": {
+          "description": "Stored evidence events of the capsule's findings that are not in the capsule.",
+          "$ref": "#/$defs/count"
+        },
+        "trace_events": {
+          "description": "Whether stored events of the incident's traces may be missing because of the limits.",
+          "type": "boolean"
+        }
+      }
+    },
+    "limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["findings", "events", "event_bytes"],
+      "properties": {
+        "findings": { "$ref": "#/$defs/count" },
+        "events": { "$ref": "#/$defs/count" },
+        "event_bytes": {
+          "description": "Bytes of event documents (UTF-8 JSON) at most.",
+          "$ref": "#/$defs/count"
+        }
+      }
+    },
+    "files": {
+      "description": "Every other file of the capsule, with its SHA-256 digest and size.",
+      "type": "array",
+      "minItems": 4,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "sha256", "bytes", "media_type"],
+        "properties": {
+          "path": { "enum": ["incident.json", "events.jsonl", "rules.json", "report.html"] },
+          "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "bytes": { "$ref": "#/$defs/count" },
+          "media_type": {
+            "enum": ["application/json", "application/x-ndjson", "text/html"]
+          }
+        }
+      }
+    },
+    "notice": {
+      "description": "Who may see the capsule: it holds event content as stored.",
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "$defs": {
+    "count": { "type": "integer", "minimum": 0 },
+    "uuid": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    "timestamp": {
+      "description": "An RFC 3339 time in UTC.",
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?Z$"
+    },
+    "severity": {
+      "enum": ["debug", "info", "notice", "warning", "error", "critical"]
+    },
+    "ids": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/uuid" }
+    },
+    "incident": {
+      "description": "incident.json: the incident, its findings, hypotheses, and trace ids, in the shapes of GET /api/v1/incidents/{incident_id}.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["incident", "findings", "hypotheses", "trace_ids"],
+      "properties": {
+        "incident": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "incident_id",
+            "severity",
+            "first_seen_at",
+            "last_seen_at",
+            "finding_count",
+            "device_ids",
+            "device_count",
+            "titles",
+            "hypothesis_count",
+            "created_at",
+            "updated_at"
+          ],
+          "properties": {
+            "incident_id": { "$ref": "#/$defs/uuid" },
+            "severity": { "$ref": "#/$defs/severity" },
+            "first_seen_at": { "$ref": "#/$defs/timestamp" },
+            "last_seen_at": { "$ref": "#/$defs/timestamp" },
+            "finding_count": { "$ref": "#/$defs/count" },
+            "device_ids": { "type": "array", "items": { "type": "string" } },
+            "device_count": { "$ref": "#/$defs/count" },
+            "titles": { "type": "array", "items": { "type": "string" } },
+            "hypothesis_count": { "$ref": "#/$defs/count" },
+            "created_at": { "$ref": "#/$defs/timestamp" },
+            "updated_at": { "$ref": "#/$defs/timestamp" }
+          }
+        },
+        "findings": { "type": "array", "items": { "$ref": "#/$defs/finding" } },
+        "hypotheses": { "type": "array", "items": { "$ref": "#/$defs/hypothesis" } },
+        "trace_ids": {
+          "type": "array",
+          "items": { "type": "string", "pattern": "^[0-9a-f]{32}$" }
+        }
+      }
+    },
+    "finding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "finding_id",
+        "rule_id",
+        "title",
+        "severity",
+        "device_id",
+        "first_seen_at",
+        "last_seen_at",
+        "event_count",
+        "created_at",
+        "updated_at"
+      ],
+      "properties": {
+        "finding_id": { "$ref": "#/$defs/uuid" },
+        "rule_id": { "type": "string", "minLength": 1 },
+        "title": { "type": "string", "minLength": 1 },
+        "severity": { "$ref": "#/$defs/severity" },
+        "device_id": { "type": "string", "minLength": 1 },
+        "first_seen_at": { "$ref": "#/$defs/timestamp" },
+        "last_seen_at": { "$ref": "#/$defs/timestamp" },
+        "event_count": {
+          "description": "Evidence events of the finding that were stored when the capsule was exported.",
+          "$ref": "#/$defs/count"
+        },
+        "created_at": { "$ref": "#/$defs/timestamp" },
+        "updated_at": { "$ref": "#/$defs/timestamp" }
+      }
+    },
+    "eventSnapshot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["event_id", "device_id", "kind", "name", "severity", "occurred_at"],
+      "properties": {
+        "event_id": { "$ref": "#/$defs/uuid" },
+        "device_id": { "type": "string", "minLength": 1 },
+        "kind": { "enum": ["telemetry", "log", "security"] },
+        "name": { "type": "string", "minLength": 1 },
+        "severity": { "$ref": "#/$defs/severity" },
+        "occurred_at": { "$ref": "#/$defs/timestamp" }
+      }
+    },
+    "hypothesis": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "rank",
+        "basis",
+        "relation",
+        "trace_id",
+        "cause_finding_id",
+        "cause_event",
+        "effect_finding_ids",
+        "evidence_event_ids"
+      ],
+      "properties": {
+        "rank": { "type": "integer", "minimum": 1 },
+        "basis": { "enum": ["declared", "trace", "time"] },
+        "relation": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["rule_id", "title", "description"],
+              "properties": {
+                "rule_id": { "type": "string", "minLength": 1 },
+                "title": { "type": "string", "minLength": 1 },
+                "description": { "type": ["string", "null"] }
+              }
+            }
+          ]
+        },
+        "trace_id": {
+          "oneOf": [{ "type": "null" }, { "type": "string", "pattern": "^[0-9a-f]{32}$" }]
+        },
+        "cause_finding_id": {
+          "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/uuid" }]
+        },
+        "cause_event": {
+          "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/eventSnapshot" }]
+        },
+        "effect_finding_ids": { "$ref": "#/$defs/ids" },
+        "evidence_event_ids": { "$ref": "#/$defs/ids" }
+      }
+    },
+    "condition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["field", "operator", "value"],
+      "properties": {
+        "field": { "type": "string", "minLength": 1 },
+        "operator": {
+          "enum": [
+            "equals",
+            "one_of",
+            "none_of",
+            "contains",
+            "starts_with",
+            "above",
+            "at_least",
+            "below",
+            "at_most"
+          ]
+        },
+        "value": {
+          "oneOf": [
+            { "type": ["string", "number", "boolean"] },
+            { "type": "array", "items": { "type": ["string", "number", "boolean"] } }
+          ]
+        }
+      }
+    },
+    "rules": {
+      "description": "rules.json: the rules and hypothesis rules that the capsule's findings and hypotheses refer to, as loaded when it was exported.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["rules", "hypothesis_rules", "missing_rule_ids"],
+      "properties": {
+        "rules": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "rule_id",
+              "title",
+              "description",
+              "severity",
+              "enabled",
+              "threshold",
+              "window_seconds",
+              "source",
+              "conditions"
+            ],
+            "properties": {
+              "rule_id": { "type": "string", "minLength": 1 },
+              "title": { "type": "string", "minLength": 1 },
+              "description": { "type": ["string", "null"] },
+              "severity": { "$ref": "#/$defs/severity" },
+              "enabled": { "type": "boolean" },
+              "threshold": { "type": "integer", "minimum": 1 },
+              "window_seconds": { "type": "integer", "minimum": 1 },
+              "source": { "type": "string" },
+              "conditions": { "type": "array", "items": { "$ref": "#/$defs/condition" } }
+            }
+          }
+        },
+        "hypothesis_rules": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "rule_id",
+              "title",
+              "description",
+              "cause_rule_id",
+              "effect_rule_id",
+              "max_delay_seconds",
+              "same_device",
+              "source"
+            ],
+            "properties": {
+              "rule_id": { "type": "string", "minLength": 1 },
+              "title": { "type": "string", "minLength": 1 },
+              "description": { "type": ["string", "null"] },
+              "cause_rule_id": { "type": "string", "minLength": 1 },
+              "effect_rule_id": { "type": "string", "minLength": 1 },
+              "max_delay_seconds": { "type": "integer", "minimum": 1 },
+              "same_device": { "type": "boolean" },
+              "source": { "type": "string" }
+            }
+          }
+        },
+        "missing_rule_ids": {
+          "description": "Ids of rules and hypothesis rules that the capsule refers to but that were no longer loaded.",
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "eventLine": {
+      "description": "One line of events.jsonl: a stored event as accepted, and the capsule's findings it is evidence of (empty for trace context).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["received_at", "event", "finding_ids"],
+      "properties": {
+        "received_at": { "$ref": "#/$defs/timestamp" },
+        "event": {
+          "description": "The stored document of the event contract v1.0 (schemas/event-v1.schema.json), exactly as accepted.",
+          "type": "object"
+        },
+        "finding_ids": { "$ref": "#/$defs/ids" }
+      }
+    }
+  }
+}

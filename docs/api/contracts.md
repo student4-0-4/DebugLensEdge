@@ -13,6 +13,7 @@ change.
 | Event format    | `schema_version` and schema file name  | New optional members (minor version, e.g. `1.1`)         | Anything else: new `event-v2.schema.json`          |
 | MQTT topics     | Topic prefix `debuglens/v1`            | New topics beside `events`                               | Another layout or payload: new prefix `debuglens/v2` |
 | Rule format     | `format_version` and schema file name  | New optional keys, fields, and operators                 | Anything else: `format_version = 2` and `rules-v2.schema.json` |
+| Incident Capsule | `format_version` in `capsule.json` and schema file name | New optional members and new files       | Anything else: `format_version` 2 and `capsule-v2.schema.json` |
 | SDK Python API  | Package version (PEP 440)              | Additions                                                | Removals or signature changes (allowed in 0.x with a CHANGELOG entry) |
 
 Clients must ignore response fields they do not know. Deprecated endpoints
@@ -30,7 +31,8 @@ sending members of a newer minor version.
   operator endpoints (`GET /api/v1/operators/me`, `GET /api/v1/devices`,
   `GET /api/v1/events`, `GET /api/v1/rules`, `GET /api/v1/findings`,
   `GET /api/v1/findings/{finding_id}`, `GET /api/v1/incidents`,
-  `GET /api/v1/incidents/{incident_id}`) require an operator token (see
+  `GET /api/v1/incidents/{incident_id}`,
+  `GET /api/v1/incidents/{incident_id}/capsule`) require an operator token (see
   [Operator endpoints](#operator-endpoints)). The health endpoints and
   `POST /api/v1/events/validate` need no token. The API binds to `127.0.0.1`
   by default and speaks plain HTTP: do not expose it beyond trusted networks
@@ -530,6 +532,29 @@ no numeric confidence, and nothing acts on them. An incident that was merged
 into another one is answered with that one (its `incident_id` differs from the
 requested id); an unknown or malformed incident id gets `404`.
 
+#### `GET /api/v1/incidents/{incident_id}/capsule`
+
+`200 OK` with the incident's [Incident Capsule](#incident-capsule-format-v1):
+`Content-Type: application/zip`,
+`Content-Disposition: attachment; filename="debuglens-capsule-<incident-id>.zip"`,
+and `Cache-Control: no-store`
+([ADR-014](../architecture/decisions/ADR-014-incident-capsule.md)). The capsule
+holds event content as stored: share it only with people who may see it. An
+incident that was merged into another one exports as that one; an unknown or
+malformed incident id gets `404`. Every export is logged as
+`capsule exported` with the operator's name, the incident id, and counts.
+
+```bash
+curl -sOJ "http://127.0.0.1:8000/api/v1/incidents/$INCIDENT_ID/capsule" \
+  -H "Authorization: Bearer $DEBUGLENS_OPERATOR_TOKEN"
+```
+
+```powershell
+Invoke-WebRequest -Uri "http://127.0.0.1:8000/api/v1/incidents/$env:INCIDENT_ID/capsule" `
+  -Headers @{ Authorization = "Bearer $env:DEBUGLENS_OPERATOR_TOKEN" } `
+  -OutFile "debuglens-capsule-$env:INCIDENT_ID.zip"
+```
+
 ### Errors
 
 Every error response is an RFC 9457 problem details document with the media
@@ -727,6 +752,35 @@ effect finding is attributed to its closest preceding cause finding.
   directory holds at most 500 rules and 500 hypothesis rules, in at most 200
   files of at most 256 KiB.
 - Numbers are finite (TOML allows `inf` and `nan`).
+
+## Incident Capsule format v1
+
+An Incident Capsule is a ZIP file that holds one incident for sharing and
+offline review ([ADR-014](../architecture/decisions/ADR-014-incident-capsule.md)).
+[`schemas/capsule-v1.schema.json`](../../schemas/capsule-v1.schema.json)
+describes its JSON documents. `debuglens-capsule-<incident-id>.zip` holds one
+folder, `debuglens-capsule-<incident-id>/`, with:
+
+| File           | Content                                                                    |
+| -------------- | -------------------------------------------------------------------------- |
+| `capsule.json` | The manifest (the schema's root): `format` (`debuglens-incident-capsule`), `format_version` (1), `incident_id`, `exported_at`, `exported_by` (the operator), `producer`, `complete`, `contents` (counts), `omitted` (what the limits left out), `limits`, `files` (path, SHA-256, size, and media type of every other file), and `notice`. |
+| `incident.json` | `incident`, `findings`, `hypotheses`, and `trace_ids`, in the shapes of `GET /api/v1/incidents/{incident_id}` (schema `$defs/incident`). |
+| `events.jsonl` | One JSON object per line, oldest `occurred_at` first: `received_at`, `event` (the stored document of the event contract v1.0, byte for byte as stored), and `finding_ids` (the capsule's findings it is evidence of; empty for trace context). Schema `$defs/eventLine`. |
+| `rules.json`   | `rules` and `hypothesis_rules`: the definitions that the findings and declared hypotheses refer to, as loaded when the capsule was exported, in the shapes of `GET /api/v1/rules` without their finding counts; and `missing_rule_ids`, those no longer loaded. Schema `$defs/rules`. |
+| `report.html`  | A readable report: summary, hypotheses in words with their cited events, findings, a timeline of up to 1,000 events, and the rule definitions. No scripts, no external resources, all content escaped, and a Content Security Policy that allows only its inline styles. Times are in UTC. |
+| `SHA256SUMS`   | `<sha256>  <file>` for every other file, as written by `sha256sum`; check with `sha256sum -c SHA256SUMS` in the folder. |
+
+- A capsule holds every stored evidence event of the incident's findings and
+  the stored events of the incident's traces from one correlation window
+  before it to one after it, each event once. It holds at most 1,000 findings
+  (the earliest), 10,000 events, and 50 MiB of event documents; evidence comes
+  first, finding by finding, and trace context fills what is left.
+- `complete` is `false` when the limits left something out; `omitted` counts
+  the findings and evidence events left out and says whether trace events may
+  be missing.
+- `contents.events` = `contents.evidence_events` + `contents.trace_events`.
+- The checksums show whether a file was changed or damaged after the export.
+  They are not signatures: they do not prove who exported a capsule.
 
 ## Event contract v1.0
 

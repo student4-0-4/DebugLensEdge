@@ -64,7 +64,7 @@ evidence, run analysis, and serve results to the dashboard.
 | `api/v1/events.py`         | `POST /api/v1/events` (authenticated, rate-limited batch ingestion with per-event results), `GET /api/v1/events` (operators: filters, cursor pagination), and `POST /api/v1/events/validate` (stores nothing). |
 | `api/v1/devices.py`, `api/v1/operators.py` | `GET /api/v1/devices` and `GET /api/v1/operators/me` for operators.            |
 | `api/v1/rules.py`, `api/v1/findings.py` | `GET /api/v1/rules` (with the hypothesis rules), `GET /api/v1/findings` (filters, cursor pagination), and `GET /api/v1/findings/{finding_id}` (with evidence) for operators; read-only. |
-| `api/v1/incidents.py`      | `GET /api/v1/incidents` (filters, cursor pagination) and `GET /api/v1/incidents/{incident_id}` (findings, hypotheses, cited events, trace context; merged incidents answer as the one they joined) for operators; read-only (ADR-013). |
+| `api/v1/incidents.py`      | `GET /api/v1/incidents` (filters, cursor pagination), `GET /api/v1/incidents/{incident_id}` (findings, hypotheses, cited events, trace context; merged incidents answer as the one they joined), and `GET /api/v1/incidents/{incident_id}/capsule` (the Incident Capsule, streamed from a spooled temporary file) for operators; read-only (ADR-013, ADR-014). |
 | `api/v1/dependencies.py`   | Shared request dependencies: operator sign-in (`SignedInOperator`) and storage access.      |
 | `devices.py`               | Device use cases: register, rotate, revoke, authenticate; device ids follow the event contract. |
 | `operators.py`             | Operator use cases: register, rotate, revoke, authenticate (ADR-010).                       |
@@ -74,6 +74,8 @@ evidence, run analysis, and serve results to the dashboard.
 | `rules/engine.py`          | Evaluates queued events in batches through the storage ports, records matches, groups them into findings, queues new evidence for correlation, and runs as a background task. |
 | `correlation/hypotheses.py` | Proposes an incident's root-cause hypotheses from its findings, traces, and the hypothesis rules: declared relations, trace order, time order (pure functions, ADR-013). |
 | `correlation/engine.py`    | Correlates queued evidence in batches through the storage ports: records trace ids and parent events, groups related findings into incidents (merging incidents a finding relates), recomputes hypotheses, and runs as a background task. |
+| `capsule/builder.py`       | Assembles an Incident Capsule's content from the store ports: the incident, its findings, hypotheses, evidence and trace events, and rule definitions, within the limits (ADR-014). |
+| `capsule/writer.py`, `capsule/report.py` | Write the capsule's ZIP: the JSON documents (capsule format v1), the events byte for byte as stored, the static offline report (escaped, no scripts), and the SHA-256 checksums. |
 | `security/tokens.py`       | Device tokens: generation, format check, SHA-256 hashing.                                   |
 | `security/rate_limit.py`   | `TokenBucketLimiter`: per-device, in-process token buckets.                                 |
 | `storage/base.py`          | Storage ports (`DeviceStore`, `OperatorStore`, `EventStore`, `FindingStore`, `IncidentStore`, `Store`, `RuleWork` for one evaluation step, and `CorrelationWork` for one correlation step), event, finding, and incident queries and pages, errors, and outcomes. |
@@ -146,6 +148,8 @@ and "Load more". The Rules page describes each loaded rule in words, and the
 Findings page lists findings with filters, "Load more", and each finding's
 evidence on request ([ADR-012](decisions/ADR-012-detection-rules.md)). The
 Incidents page lists incidents with filters and "Load more"; an incident's page
+exports it as an Incident Capsule
+([ADR-014](decisions/ADR-014-incident-capsule.md)) and
 shows its hypotheses in words with their cited evidence, its findings, and the
 events of its traces ([ADR-013](decisions/ADR-013-correlation-and-hypotheses.md)).
 These pages ask visitors who are not signed in to sign in, and a `401` signs
@@ -159,7 +163,7 @@ data, and it renders event content as text only.
 | `src/features/api-health/` | Framework-agnostic health client and monitor, React provider, status views.   |
 | `src/features/operator-session/` | Operator session store (tab session storage), query client with runtime validation, React provider, request hook, sign-in guard, top-bar status, stored-event and finding items. |
 | `src/features/rules/`    | Describes rule conditions, thresholds, and hypothesis rules in words (framework-independent). |
-| `src/features/incidents/` | Describes incidents and hypotheses in words (framework-independent).            |
+| `src/features/incidents/` | Describes incidents and hypotheses in words (framework-independent), and exports Incident Capsules. |
 | `src/components/layout/` | Shell, sidebar (fixed column or modal drawer), top bar, brand.                   |
 | `src/components/ui/`     | Reusable primitives: panel, status badge, empty, loading, and error states, button. |
 | `src/pages/`             | One component per route.                                                         |
@@ -308,6 +312,11 @@ flowchart LR
   is bounded (100 queued evidence events, at most 200 findings and 20 traces
   analyzed per incident), and incidents and hypotheses are read-only over HTTP
   and advisory ([ADR-013](decisions/ADR-013-correlation-and-hypotheses.md)).
+- An Incident Capsule deliberately takes event content out of the
+  installation's access control: only signed-in operators can export one,
+  every export is logged, its size is bounded, and its report is a static page
+  (escaped content, no scripts, a Content Security Policy that allows only its
+  inline styles) ([ADR-014](decisions/ADR-014-incident-capsule.md)).
 - Ingestion is authenticated per device: tokens are stored only as hashes,
   every event must name the authenticated device, and each device has its own
   rate limit ([ADR-008](decisions/ADR-008-authenticated-ingestion.md)).
@@ -354,19 +363,19 @@ small:
 
 | Level                  | Tooling                                    | Examples                                                    |
 | ---------------------- | ------------------------------------------ | ----------------------------------------------------------- |
-| Unit (Python)          | Pytest                                     | Settings validation, formatters, CLI argument handling; rule matching (every field and operator, absent values, mixed types, severity order) and rule file validation (every error, every file, hypothesis rules and their references); hypotheses (each basis, delays, ranking, limits, stored form). |
-| HTTP (API)             | FastAPI `TestClient`                       | Health and readiness contracts, CORS policy, OpenAPI exposure; ingestion authentication, rate limits, partial acceptance, idempotency; operator authentication, query filters, cursor pagination, retention at startup; rules, findings, and incidents endpoints, findings created by the background evaluator after ingestion, merged incidents. |
+| Unit (Python)          | Pytest                                     | Settings validation, formatters, CLI argument handling; rule matching (every field and operator, absent values, mixed types, severity order) and rule file validation (every error, every file, hypothesis rules and their references); hypotheses (each basis, delays, ranking, limits, stored form); capsules (assembly on both backends, limits, ZIP layout and checksums, events as stored, report wording and escaping). |
+| HTTP (API)             | FastAPI `TestClient`                       | Health and readiness contracts, CORS policy, OpenAPI exposure; ingestion authentication, rate limits, partial acceptance, idempotency; operator authentication, query filters, cursor pagination, retention at startup; rules, findings, and incidents endpoints, findings created by the background evaluator after ingestion, merged incidents; capsule export (headers, logging, unknown incidents). |
 | Storage (API)          | Pytest with temporary SQLite databases and a PostgreSQL test database (a throwaway local cluster or a server; skipped without one) | The same behavior tests on both backends: duplicates and conflicts, rollback, concurrent writers, byte-order listings, queries and paging, retention; rule evaluation (grouping, thresholds, late events, atomic batches, cascading deletes); correlation (device and time, traces and parents across devices, merges and aliases, trace context, device deletion, expired evidence); SQLite migrations and files; PostgreSQL TLS rules, schema versions, concurrent migrations, time zones, replaced connections. |
-| Process (API)          | Real `debuglens-api` subprocesses          | Logs contain no client addresses or query strings; devices registered with the CLI deliver events with the SDK exactly once, and logs contain no tokens or event content; the same on PostgreSQL; with example rules, failed logins become a finding, and the example overheating story becomes an incident with declared and trace hypotheses. |
+| Process (API)          | Real `debuglens-api` subprocesses          | Logs contain no client addresses or query strings; devices registered with the CLI deliver events with the SDK exactly once, and logs contain no tokens or event content; the same on PostgreSQL; with example rules, failed logins become a finding, and the example overheating story becomes an incident with declared and trace hypotheses, whose exported capsule's checksums match its files. |
 | Unit (MQTT bridge)     | Pytest with fake transports and clocks     | Message classification, batching limits, retries and backoff, acknowledgement order, reconnects, throttled logs. |
 | MQTT (bridge)          | Real paho client against a minimal MQTT 3.1.1 test broker | Persistent QoS 1 session, acknowledgements only after delivery, redelivery after lost connections, in-flight window, credentials, TLS verification. |
 | Process (bridge)       | Real API and bridge subprocesses, test broker, paho publisher | Events published by a device are stored once; invalid and unknown-device messages are dropped; logs contain no tokens or event content. |
 | Packaging              | `scripts/verify_sdk_wheel.py`              | Clean-venv install of the SDK wheel with `--no-index`.      |
-| Contracts              | Pytest with `jsonschema`                   | Schema validity; SDK and schema agree on limits, enumerations, patterns, examples, SDK output, and invalid documents; the rules schema and the rule loader agree on keys, fields, operators, limits, patterns, example rule files, and valid and invalid documents, hypothesis rules included. |
+| Contracts              | Pytest with `jsonschema`                   | Schema validity; SDK and schema agree on limits, enumerations, patterns, examples, SDK output, and invalid documents; the rules schema and the rule loader agree on keys, fields, operators, limits, patterns, example rule files, and valid and invalid documents, hypothesis rules included; the capsule schema and the capsule writer agree on the manifest, documents, files, and event lines. |
 | Unit (SDK)             | Pytest                                     | Construction rules, hostile JSON, redaction, UUIDv7, timestamps. |
 | Repository hygiene     | Pytest                                     | `.env.example` completeness, license copies, no tracked secrets. |
-| Unit (TypeScript)      | Vitest                                     | Health client classification, monitor state machine, config; session store, query client and payload validation, event summaries; rule and hypothesis descriptions in words. |
-| Integration (frontend) | Vitest, Testing Library, user-event        | Routing, focus management, connection states, empty states; sign-in and sign-out, device table, event list with filters and "Load more", signing out on `401`; rules and hypothesis rules in words, findings with filters, "Load more", and evidence; incidents with filters and "Load more", hypotheses in words, trace context, merged incidents. |
+| Unit (TypeScript)      | Vitest                                     | Health client classification, monitor state machine, config; session store, query client and payload validation, event summaries; rule and hypothesis descriptions in words; file downloads. |
+| Integration (frontend) | Vitest, Testing Library, user-event        | Routing, focus management, connection states, empty states; sign-in and sign-out, device table, event list with filters and "Load more", signing out on `401`; rules and hypothesis rules in words, findings with filters, "Load more", and evidence; incidents with filters and "Load more", hypotheses in words, trace context, merged incidents, capsule export. |
 
 ## Technology choices
 

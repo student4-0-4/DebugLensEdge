@@ -14,6 +14,7 @@ import {
   describeHypothesis,
   joinWords,
 } from '../features/incidents/describeHypothesis'
+import { CapsuleExport } from '../features/incidents/CapsuleExport'
 import { countOf, deviceList, incidentHeadline } from '../features/incidents/describeIncident'
 import { severityTone } from '../features/operator-session/eventSummary'
 import { EventItem } from '../features/operator-session/EventItem'
@@ -124,6 +125,7 @@ function IncidentDetails({ incident, requestedId }: IncidentDetailsProps) {
           <Detail term="Last changed" value={formatDateTime(incident.updatedAt)} />
         </dl>
       </Panel>
+      <CapsuleExport incidentId={incident.incidentId} />
       <Panel
         title="Hypotheses"
         description="Where the incident may have started, strongest first. Each one cites the events it rests on; none is a verdict."

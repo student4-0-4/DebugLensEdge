@@ -3,14 +3,15 @@
 The HTTP API service of [DebugLens Edge](../../README.md), built with FastAPI
 and Pydantic v2.
 
-> **Status: Phase 6.** The service ingests event batches from registered
+> **Status: Phase 7.** The service ingests event batches from registered
 > devices, stores them in a local SQLite database or in PostgreSQL (validated
 > with the [Python SDK](../../packages/python-sdk/README.md)'s event model),
 > evaluates detection rules that turn stored events into findings, groups
 > related findings into incidents with root-cause hypotheses, lets signed-in
-> operators read devices, events, rules, findings, and incidents, and deletes
-> expired events when retention is configured. Exporting incidents is planned
-> (see the [roadmap](../../ROADMAP.md)) and intentionally does not exist yet.
+> operators read devices, events, rules, findings, and incidents and export an
+> incident as an Incident Capsule, and deletes expired events when retention is
+> configured. Optional AI adapters are planned (see the
+> [roadmap](../../ROADMAP.md)) and intentionally do not exist yet.
 
 ## Endpoints
 
@@ -28,6 +29,7 @@ and Pydantic v2.
 | GET    | `/api/v1/findings/{finding_id}` | operator | One finding with up to 100 of its evidence events. |
 | GET    | `/api/v1/incidents`        | operator | Lists incidents, newest first, by device and minimum severity. |
 | GET    | `/api/v1/incidents/{incident_id}` | operator | One incident with its findings, hypotheses, cited events, and trace context. |
+| GET    | `/api/v1/incidents/{incident_id}/capsule` | operator | The incident as an Incident Capsule: a ZIP file for sharing and offline review. |
 | GET    | `/api/openapi.json`        | none     | OpenAPI document (development default only).        |
 | GET    | `/api/docs`                | none     | Swagger UI (development default only; loads its assets from a CDN). |
 
@@ -37,8 +39,9 @@ echo request input. The contracts are documented in
 [ADR-008](../../docs/architecture/decisions/ADR-008-authenticated-ingestion.md),
 [ADR-010](../../docs/architecture/decisions/ADR-010-operator-access-and-retention.md),
 [ADR-011](../../docs/architecture/decisions/ADR-011-postgresql-storage.md),
-[ADR-012](../../docs/architecture/decisions/ADR-012-detection-rules.md), and
-[ADR-013](../../docs/architecture/decisions/ADR-013-correlation-and-hypotheses.md).
+[ADR-012](../../docs/architecture/decisions/ADR-012-detection-rules.md),
+[ADR-013](../../docs/architecture/decisions/ADR-013-correlation-and-hypotheses.md), and
+[ADR-014](../../docs/architecture/decisions/ADR-014-incident-capsule.md).
 
 ## Running
 
@@ -220,6 +223,26 @@ details are in
 [docs/api/contracts.md](../../docs/api/contracts.md#get-apiv1incidents) and
 [ADR-013](../../docs/architecture/decisions/ADR-013-correlation-and-hypotheses.md).
 
+## Exporting incidents
+
+An operator can export an incident as an Incident Capsule, with the "Export
+capsule" button on its page in the dashboard or over the API:
+
+```bash
+curl -sOJ "http://127.0.0.1:8000/api/v1/incidents/$INCIDENT_ID/capsule" \
+  -H "Authorization: Bearer $DEBUGLENS_OPERATOR_TOKEN"
+```
+
+The capsule, `debuglens-capsule-<incident-id>.zip`, holds the incident, its
+findings and hypotheses, its evidence and trace events as stored, the rule
+definitions involved, a report that opens offline in any browser
+(`report.html`), and SHA-256 checksums (`sha256sum -c SHA256SUMS` in the
+extracted folder). It holds at most 10,000 events and says when the limits left
+something out. **It contains event content as stored: share it only with
+people who may see that content.** The format is specified in
+[docs/api/contracts.md](../../docs/api/contracts.md#incident-capsule-format-v1)
+and [ADR-014](../../docs/architecture/decisions/ADR-014-incident-capsule.md).
+
 ## Retention
 
 Events are kept until they are deleted, unless a retention period is set for
@@ -267,7 +290,9 @@ the number of items (or `finding read` and `incident read` with the id). At
 startup, `detection rules loaded` gives the number of rule files, rules, and
 hypothesis rules; each new finding is logged as `finding created` with its
 rule, device, and number of evidence events, and correlation logs
-`incident created` and `incidents merged` with incident ids. Client addresses,
+`incident created` and `incidents merged` with incident ids. Every capsule
+export is logged as `capsule exported` with the operator's name, the incident
+id, and counts. Client addresses,
 query strings, headers, bodies, tokens, trace ids, and event content are never
 logged.
 

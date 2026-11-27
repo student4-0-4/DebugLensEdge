@@ -1,5 +1,5 @@
 import { screen, waitFor, within } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { SESSION_STORAGE_KEY } from '../features/operator-session/sessionStore'
 import { storedEvent } from '../test/eventFixtures'
@@ -146,8 +146,16 @@ const DEVICES = {
 }
 
 /** The stubbed API: two pages of incidents, one device, and incident details. */
+function capsuleResponse(): Response {
+  // Bytes rather than a Blob: the test environment's Blob is not the one fetch expects.
+  return new Response(new Uint8Array([0x50, 0x4b, 0x03, 0x04]), {
+    headers: { 'Content-Type': 'application/zip' },
+  })
+}
+
 function incidentsApi(
   firstPage: unknown = { incidents: [incident(1), incident(2)], next_cursor: 'page-2' },
+  capsule: () => Response = capsuleResponse,
 ) {
   return routeFetch({
     '/api/v1/devices': () => jsonResponse(DEVICES),
@@ -163,8 +171,26 @@ function incidentsApi(
     [`/api/v1/incidents/${incidentId(1)}`]: () => jsonResponse(detail(1)),
     // An incident merged into incident 1 is served as incident 1.
     [`/api/v1/incidents/${incidentId(9)}`]: () => jsonResponse(detail(1)),
+    [`/api/v1/incidents/${incidentId(1)}/capsule`]: capsule,
   })
 }
+
+/** Records the file names that the page hands to the browser to save. */
+function captureDownloads(): string[] {
+  const saved: string[] = []
+  URL.createObjectURL = vi.fn(() => 'blob:capsule')
+  URL.revokeObjectURL = vi.fn()
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+    this: HTMLAnchorElement,
+  ) {
+    saved.push(this.download)
+  })
+  return saved
+}
+
+afterEach(() => {
+  vi.restoreAllMocks()
+})
 
 describe('incidents', () => {
   it('asks visitors to sign in', async () => {
@@ -305,6 +331,44 @@ describe('incidents', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'The incident could not be loaded. The API responded with HTTP 404.',
     )
+  })
+
+  it('exports an incident as a capsule', async () => {
+    const saved = captureDownloads()
+    const apiFetch = incidentsApi()
+    const { user } = renderApp({
+      path: `/incidents/${incidentId(1)}`,
+      apiFetch,
+      session: TEST_SESSION,
+    })
+    const button = await screen.findByRole('button', { name: 'Export capsule' })
+    expect(screen.getByText(/contains this incident's event content as stored/)).toBeInTheDocument()
+
+    await user.click(button)
+
+    const done = await screen.findByText(/was handed to your browser to save/)
+    expect(done).toHaveTextContent(`The capsule debuglens-capsule-${incidentId(1)}.zip (4 bytes)`)
+    expect(saved).toEqual([`debuglens-capsule-${incidentId(1)}.zip`])
+    const capsuleCall = requestedUrls(apiFetch).findIndex((url) => url.endsWith('/capsule'))
+    const [, init] = apiFetch.mock.calls[capsuleCall] ?? []
+    expect(new Headers(init?.headers).get('Authorization')).toBe(`Bearer ${TEST_SESSION.token}`)
+  })
+
+  it('reports a capsule that cannot be exported', async () => {
+    const saved = captureDownloads()
+    const apiFetch = incidentsApi(undefined, () => jsonResponse({ status: 503 }, 503))
+    const { user } = renderApp({
+      path: `/incidents/${incidentId(1)}`,
+      apiFetch,
+      session: TEST_SESSION,
+    })
+
+    await user.click(await screen.findByRole('button', { name: 'Export capsule' }))
+
+    expect(await screen.findByText(/The capsule could not be exported/)).toHaveTextContent(
+      'The capsule could not be exported. The API responded with HTTP 503.',
+    )
+    expect(saved).toEqual([])
   })
 
   it('signs out when the API stops accepting the token', async () => {

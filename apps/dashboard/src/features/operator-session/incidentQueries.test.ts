@@ -1,7 +1,16 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { storedEvent } from '../../test/eventFixtures'
-import { incidentPath, incidentsPath, parseIncidentDetail, parseIncidentPage } from './queryClient'
+import { requestedUrls } from '../../test/fetchStubs'
+import {
+  capsuleFileName,
+  getBlob,
+  incidentCapsulePath,
+  incidentPath,
+  incidentsPath,
+  parseIncidentDetail,
+  parseIncidentPage,
+} from './queryClient'
 
 const INCIDENT = {
   incident_id: '0194a1b2-0000-7000-8000-0000000000a1',
@@ -161,7 +170,49 @@ describe('parseIncidentDetail', () => {
   })
 })
 
+describe('getBlob', () => {
+  const options = {
+    token: 'dlo_token',
+    config: { baseUrl: 'http://127.0.0.1:8000', configurationWarning: null },
+  }
+
+  it('returns the file of a successful response', async () => {
+    const fetchFn = vi.fn<typeof fetch>(() =>
+      Promise.resolve(new Response('zip', { headers: { 'Content-Type': 'application/zip' } })),
+    )
+
+    const result = await getBlob('/api/v1/incidents/x/capsule', { ...options, fetchFn })
+
+    expect(result.kind).toBe('ok')
+    expect(result.kind === 'ok' ? await result.data.text() : null).toBe('zip')
+    expect(requestedUrls(fetchFn)).toEqual(['http://127.0.0.1:8000/api/v1/incidents/x/capsule'])
+    const [, init] = fetchFn.mock.calls[0] ?? []
+    expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer dlo_token')
+    expect(init?.credentials).toBe('omit')
+  })
+
+  it.each([
+    [401, { kind: 'unauthorized' }],
+    [404, { kind: 'failed', reason: 'The API responded with HTTP 404.' }],
+  ])('reports HTTP %d', async (status, expected) => {
+    const fetchFn = vi.fn<typeof fetch>(() => Promise.resolve(new Response('', { status })))
+
+    expect(await getBlob('/api/v1/incidents/x/capsule', { ...options, fetchFn })).toEqual(expected)
+  })
+
+  it('reports an unreachable API', async () => {
+    const fetchFn = vi.fn<typeof fetch>(() => Promise.reject(new TypeError('Failed to fetch')))
+
+    expect((await getBlob('/x', { ...options, fetchFn })).kind).toBe('failed')
+  })
+})
+
 describe('incident paths', () => {
+  it('names the capsule of an incident', () => {
+    expect(incidentCapsulePath('abc')).toBe('/api/v1/incidents/abc/capsule')
+    expect(capsuleFileName('abc')).toBe('debuglens-capsule-abc.zip')
+  })
+
   it('builds the list path with filters, limit, and cursor', () => {
     expect(incidentsPath({})).toBe('/api/v1/incidents?limit=50')
     expect(incidentsPath({ deviceId: 'gateway 01', minSeverity: 'error' }, 'abc', 10)).toBe(

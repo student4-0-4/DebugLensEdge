@@ -8,7 +8,30 @@ exist. The decisions behind the flow are recorded in
 stored data in [ADR-010](decisions/ADR-010-operator-access-and-retention.md);
 detection rules and findings in
 [ADR-012](decisions/ADR-012-detection-rules.md); incidents and hypotheses in
-[ADR-013](decisions/ADR-013-correlation-and-hypotheses.md).
+[ADR-013](decisions/ADR-013-correlation-and-hypotheses.md); and exporting an
+incident in [ADR-014](decisions/ADR-014-incident-capsule.md).
+
+## Exporting an incident (implemented, Phase 7)
+
+An operator exports an incident as an Incident Capsule: a ZIP file that leaves
+the installation only when the operator chooses to share it.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant O as Operator (dashboard)
+    participant A as API
+    participant DB as Database
+    participant R as Reviewer (offline)
+
+    O->>A: GET /api/v1/incidents/{incident_id}/capsule<br/>Authorization: Bearer operator token
+    A->>DB: read the incident, its findings and hypotheses,<br/>evidence and trace events (bounded)
+    Note over A: write the ZIP: manifest, incident.json, events.jsonl<br/>(as stored), rules.json, report.html, SHA256SUMS
+    A-->>O: 200 application/zip (attachment)
+    Note over A: Logs "capsule exported" with the operator,<br/>the incident id, and counts, never content
+    O-->>R: shares the file (outside DebugLens)
+    Note over R: opens report.html in any browser;<br/>checks the files with sha256sum -c SHA256SUMS
+```
 
 ## Correlation and hypotheses (implemented, Phase 6)
 
@@ -316,5 +339,5 @@ These hold for every stage, today and in the future:
 | Deletion     | Implemented: `debuglens-api devices delete <device-id> --yes` deletes a device, all its events, its findings, and the incidents those findings belong to; the other devices' findings in those incidents are correlated again. Revoking a device stops new events but keeps stored ones. Deletion over HTTP is planned with operator roles and an audit log. |
 | Findings     | Implemented: kept until their device is deleted. Events deleted by retention leave a finding's evidence; the finding stays and shows how many evidence events remain. Findings have no retention of their own yet. |
 | Incidents    | Implemented: kept until a device whose findings they hold is deleted. Retention removes evidence and trace context, not incidents or hypotheses; a hypothesis keeps a snapshot of its cause event. Incidents have no retention of their own yet. |
-| Export       | Operators can export evidence for an incident (planned "Incident Capsule"). |
+| Export       | Implemented: operators export an incident as an Incident Capsule (a ZIP file with its findings, hypotheses, evidence and trace events as stored, rule definitions, an offline report, and checksums). Every export is logged. Once shared, a capsule is outside the installation's retention and access control. |
 | Access       | Implemented: through the API with an operator token only; the dashboard never reads storage directly. |

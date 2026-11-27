@@ -105,12 +105,17 @@ only when its acceptance criteria are met and documented.
 - Read-only `GET /api/v1/incidents` and `GET /api/v1/incidents/{incident_id}`,
   and the Incidents pages in the dashboard.
 
-## Phase 7: Incident Capsule (Planned, next)
+## Phase 7: Incident Capsule (Done)
 
 - A self-contained, exportable bundle of the evidence, findings, and hypotheses
-  for one incident, for sharing and offline review.
+  for one incident, for sharing and offline review (ADR-014): a ZIP file with a
+  manifest, the incident, its events as stored (evidence and trace context, up
+  to 10,000 events), the rule definitions, a static offline report, and SHA-256
+  checksums. Capsule format version 1 with a JSON Schema.
+- `GET /api/v1/incidents/{incident_id}/capsule` for operators, every export
+  logged, and an "Export capsule" button on the dashboard's incident page.
 
-## Phase 8: Optional AI adapters (Planned)
+## Phase 8: Optional AI adapters (Planned, next)
 
 - Provider interface with a local model provider first; remote providers as an
   explicit opt-in.

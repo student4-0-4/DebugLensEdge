@@ -105,6 +105,28 @@ first warning is the stalled fan. The incident's page also shows the events of
 the trace, including the fan event that no rule matched. Running the example
 again within 30 minutes adds to the same incident.
 
+## Exporting the incident
+
+On the incident's page, **Export capsule** downloads
+`debuglens-capsule-<incident-id>.zip`. Extract it and open `report.html` in a
+browser (it works offline), or check the files:
+
+```bash
+cd debuglens-capsule-<incident-id>
+sha256sum -c SHA256SUMS
+```
+
+```powershell
+Set-Location debuglens-capsule-<incident-id>
+Get-Content SHA256SUMS | ForEach-Object {
+  $digest, $file = $_ -split '  '
+  "$file $(if ((Get-FileHash $file -Algorithm SHA256).Hash -eq $digest) { 'OK' } else { 'CHANGED' })"
+}
+```
+
+The capsule contains the events as stored: share it only with people who may
+see them.
+
 ## Publishing events through MQTT
 
 With an MQTT broker on this machine (port 1883) and the MQTT bridge running
