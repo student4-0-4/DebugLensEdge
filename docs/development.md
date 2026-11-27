@@ -78,11 +78,14 @@ DEBUGLENS_API_RULES_DIR=examples/rules uv run debuglens-api                     
 $env:DEBUGLENS_API_RULES_DIR = 'examples/rules'; uv run debuglens-api            # Windows PowerShell
 ```
 
-Events that match an enabled rule become findings within a few seconds: the
-dashboard's Rules page lists the loaded rules and the Findings page their
-findings. `examples/sdk/send_events.py` sends readings and a log entry, which
-the example rules do not flag on their own; security events such as failed
-logins (see [examples/README.md](../examples/README.md)) do.
+Events that match an enabled rule become findings within a few seconds, and
+related findings become incidents a few seconds later: the dashboard's Rules
+page lists the loaded rules and hypothesis rules, the Findings page their
+findings, and the Incidents page the incidents with their hypotheses.
+`examples/sdk/send_events.py` sends readings and a log entry, which the example
+rules do not flag on their own; failed logins and the overheating story of
+`examples/sdk/send_overheating_incident.py` (see
+[examples/README.md](../examples/README.md)) do.
 
 To try the MQTT bridge, run an MQTT broker on this machine (for example
 [Mosquitto](https://mosquitto.org/) on port 1883; the repository does not
@@ -102,8 +105,8 @@ Useful API URLs in development:
 - <http://127.0.0.1:8000/api/v1/health/live>: liveness probe
 - <http://127.0.0.1:8000/api/v1/health/ready>: readiness probe (database)
 - `GET http://127.0.0.1:8000/api/v1/devices`, `.../api/v1/events`,
-  `.../api/v1/rules`, and `.../api/v1/findings`: stored data, rules, and
-  findings (needs an operator token)
+  `.../api/v1/rules`, `.../api/v1/findings`, and `.../api/v1/incidents`:
+  stored data, rules, findings, and incidents (needs an operator token)
 - `POST http://127.0.0.1:8000/api/v1/events`: ingest a batch of events (needs
   a device token)
 - `POST http://127.0.0.1:8000/api/v1/events/validate`: validate an event
@@ -218,6 +221,7 @@ use the workspace's own `pnpm` installation.
 | `DEBUGLENS_API_POSTGRESQL_PASSWORD`  | API       | unset (a PostgreSQL password file may provide it)    |
 | `DEBUGLENS_API_POSTGRESQL_ALLOW_INSECURE` | API  | `false`: a remote PostgreSQL server needs verified TLS |
 | `DEBUGLENS_API_RULES_DIR`            | API       | unset: no detection rules (a directory of `*.toml` rule files) |
+| `DEBUGLENS_API_CORRELATION_WINDOW_SECONDS` | API | `1800`: one device's findings at most this many seconds apart share an incident |
 | `DEBUGLENS_API_INGEST_RATE_LIMIT_PER_MINUTE` | API | `120` ingestion requests per device and minute |
 | `DEBUGLENS_API_RETENTION_DAYS_TELEMETRY`, `..._LOG`, `..._SECURITY` | API | unset: keep events of that kind |
 | `DEBUGLENS_BRIDGE_*`                 | MQTT bridge | Token file (required), API URL, broker host, port, TLS, CA file, credentials, client id, topic prefix, logging: see [`apps/mqtt-bridge/README.md`](../apps/mqtt-bridge/README.md) |
@@ -287,6 +291,15 @@ their events are stored, and rules apply only to events stored after the API
 loaded them. A rule with a `threshold` needs that many matching events from one
 device within `window_seconds`, by the events' `occurred_at`; disabled rules
 (`enabled = false`) are listed but not evaluated.
+
+**Findings of two devices are not in one incident.** Findings of different
+devices are grouped only when their evidence shares a W3C trace id
+(`correlation.trace_id`) or a parent event (`correlation.parent_event_id`),
+never by time alone. Findings of one device share an incident when their
+activity is at most `DEBUGLENS_API_CORRELATION_WINDOW_SECONDS` apart. A
+declared relation (`[[hypotheses]]`) becomes a hypothesis only when both
+findings are in one incident, in the right order, and within its
+`max_delay_seconds`.
 
 **Events are answered with `401`.** The token is wrong, was rotated, or the
 device was revoked: `uv run debuglens-api devices list` shows the device's

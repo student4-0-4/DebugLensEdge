@@ -28,9 +28,9 @@ structural changes.
 
 1. **Stay within the current phase.** Implement only what the task asks for.
    Do not start future-phase features (operator roles, audit log, deletion
-   over HTTP, managing rules or findings over HTTP, copying SQLite data into
-   PostgreSQL, payload mappings in the MQTT bridge, correlation, Incident
-   Capsule, AI) unless asked.
+   over HTTP, managing rules, findings, or incidents over HTTP, copying SQLite
+   data into PostgreSQL, payload mappings in the MQTT bridge, Incident Capsule,
+   AI) unless asked.
 2. **No fake functionality.** No placeholder APIs that pretend to work, no
    decorative controls that do nothing, and no fabricated data in the
    dashboard (device counts, incidents, scores, traffic). Missing capabilities
@@ -82,6 +82,14 @@ structural changes.
   the background after storage (`rules/engine.py`, through the `RuleWork`
   port) and must never slow down or fail ingestion. Rules and findings are
   read-only over HTTP.
+- Correlation (ADR-013) runs in its own background task after rule evaluation
+  (`correlation/engine.py`, through the `CorrelationWork` port) and works only
+  on stored data. Hypotheses are deterministic (`correlation/hypotheses.py`,
+  pure functions), cite their evidence, carry no numeric confidence, and are
+  advisory; incidents and hypotheses are read-only over HTTP. Devices are
+  grouped only through explicit links (trace ids, parent events), never by
+  time alone. Hypothesis rules are part of the rule format (`[[hypotheses]]`)
+  and follow the rule-format rule above.
 - Architectural changes need a new ADR in `docs/architecture/decisions/`.
 
 ## Security rules

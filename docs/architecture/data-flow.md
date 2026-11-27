@@ -7,7 +7,36 @@ exist. The decisions behind the flow are recorded in
 [ADR-008](decisions/ADR-008-authenticated-ingestion.md); reading and deleting
 stored data in [ADR-010](decisions/ADR-010-operator-access-and-retention.md);
 detection rules and findings in
-[ADR-012](decisions/ADR-012-detection-rules.md).
+[ADR-012](decisions/ADR-012-detection-rules.md); incidents and hypotheses in
+[ADR-013](decisions/ADR-013-correlation-and-hypotheses.md).
+
+## Correlation and hypotheses (implemented, Phase 6)
+
+When a finding is created or gains evidence, the new evidence is queued for
+correlation. A second background task groups findings into incidents and
+proposes root-cause hypotheses; neither ingestion nor rule evaluation waits
+for it.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant E as Rule evaluator (in the API)
+    participant DB as Database
+    participant C as Correlator (in the API)
+    participant A as API (query endpoints)
+    participant O as Operator (dashboard)
+
+    Note over C: hypothesis rules loaded with the rule files
+    E->>DB: create or extend a finding and queue its new evidence<br/>(same transaction)
+    loop every second, or at once while evidence is queued
+        C->>DB: take up to 100 queued evidence events (one transaction,<br/>one correlator or evaluator at a time)
+        Note over C: record each event's trace id and parent event;<br/>join the incident of related findings (same device within<br/>the window, or shared trace or parent), merging incidents<br/>it relates; recompute the hypotheses of changed incidents
+        C->>DB: commit incidents and hypotheses, dequeue the evidence
+    end
+    Note over C: Logs "incident created" and "incidents merged"<br/>with incident ids, never event content
+    O->>A: GET /api/v1/incidents, GET /api/v1/incidents/{incident_id}
+    A-->>O: incidents, and an incident's findings, hypotheses,<br/>cited events, and trace context
+```
 
 ## Detection rules (implemented, Phase 5)
 
@@ -191,9 +220,9 @@ same-origin production topology locally.
 ## Target: the evidence pipeline
 
 Stages 1 to 5 exist (buffering, ingestion, and storage since Phase 3), with
-the limits noted below, and so do stage 6 (detection rules, Phase 5) and the
-part of stage 9 that lists devices, events, rules, and findings (Phases 4 and
-5); stages 7 and 8 are planned.
+the limits noted below, and so do stage 6 (detection rules, Phase 5), stage 7
+(correlation, Phase 6), and stage 9, which lists devices, events, rules,
+findings, and incidents (Phases 4 to 6); stage 8 is planned.
 
 ```mermaid
 flowchart LR
@@ -253,9 +282,11 @@ flowchart LR
    executable code, and use no regular expressions. Each finding references the
    events that triggered it. Rules apply to events stored after they were
    loaded.
-7. **Correlate.** Findings and events are grouped by device, time window, and
-   trace context (W3C `trace_id` and `span_id`) into incident hypotheses. Each
-   hypothesis references the exact events and findings that support it.
+7. **Correlate.** Findings are grouped into incidents by device and time
+   window, and across devices by trace context (W3C `trace_id`) and parent
+   events (`parent_event_id`). Each incident gets deterministic root-cause
+   hypotheses (declared relations between rules, trace order, time order) that
+   reference the exact events and findings that support them.
 8. **Enrich (optional).** If an operator enables an AI adapter, it may
    summarize or rank hypotheses. Its output is labeled as AI-generated, must
    cite evidence, and never triggers actions.
@@ -282,7 +313,8 @@ These hold for every stage, today and in the future:
 | Concern      | Plan                                                                      |
 | ------------ | ------------------------------------------------------------------------- |
 | Retention    | Implemented: days per event kind, counted from receipt, off unless configured. Expired events are deleted at startup and hourly, not archived elsewhere. |
-| Deletion     | Implemented: `debuglens-api devices delete <device-id> --yes` deletes a device, all its events, and its findings. Revoking a device stops new events but keeps stored ones. Deletion over HTTP is planned with operator roles and an audit log. |
+| Deletion     | Implemented: `debuglens-api devices delete <device-id> --yes` deletes a device, all its events, its findings, and the incidents those findings belong to; the other devices' findings in those incidents are correlated again. Revoking a device stops new events but keeps stored ones. Deletion over HTTP is planned with operator roles and an audit log. |
 | Findings     | Implemented: kept until their device is deleted. Events deleted by retention leave a finding's evidence; the finding stays and shows how many evidence events remain. Findings have no retention of their own yet. |
+| Incidents    | Implemented: kept until a device whose findings they hold is deleted. Retention removes evidence and trace context, not incidents or hypotheses; a hypothesis keeps a snapshot of its cause event. Incidents have no retention of their own yet. |
 | Export       | Operators can export evidence for an incident (planned "Incident Capsule"). |
 | Access       | Implemented: through the API with an operator token only; the dashboard never reads storage directly. |

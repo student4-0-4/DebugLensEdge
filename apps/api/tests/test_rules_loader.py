@@ -1,6 +1,7 @@
-"""Reading rule files in the rule format version 1 (ADR-012)."""
+"""Reading rule files in the rule format version 1 (ADR-012, ADR-013)."""
 
 import copy
+import re
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -11,7 +12,7 @@ import pytest
 import debuglens_api.rules.loader as loader_module
 from debuglens import Severity
 from debuglens_api.rules.loader import RuleError, load_rules, parse_rule_document
-from debuglens_api.rules.model import Condition, Operator
+from debuglens_api.rules.model import Condition, HypothesisRule, Operator
 
 Document = dict[str, Any]
 
@@ -49,7 +50,7 @@ def match_of(doc: Document) -> dict[str, Any]:
 
 
 def test_a_document_becomes_rules() -> None:
-    [rule] = parse_rule_document(document(), "auth.toml")
+    [rule] = parse_rule_document(document(), "auth.toml").rules
 
     assert rule.rule_id == "auth.failures"
     assert rule.severity is Severity.WARNING
@@ -79,7 +80,7 @@ def test_operators_and_attributes_become_conditions() -> None:
         )
     )
 
-    [rule] = parse_rule_document(doc, "x.toml")
+    [rule] = parse_rule_document(doc, "x.toml").rules
 
     assert rule.conditions == (
         Condition("severity", Operator.AT_LEAST, "warning"),
@@ -97,7 +98,7 @@ def test_operators_and_attributes_become_conditions() -> None:
 def test_defaults_are_one_match_and_a_five_minute_window() -> None:
     doc = changed(lambda d: [rule_of(d).pop(key) for key in ("threshold", "window_seconds")])
 
-    [rule] = parse_rule_document(doc, "x.toml")
+    [rule] = parse_rule_document(doc, "x.toml").rules
 
     assert (rule.threshold, rule.window_seconds) == (1, 300)
 
@@ -216,6 +217,105 @@ def test_every_problem_in_a_document_is_reported() -> None:
     assert len(refused.value.problems) == 3
 
 
+# -- hypothesis rules ---------------------------------------------------------------
+
+
+def relation_of(doc: Document) -> dict[str, Any]:
+    relation: dict[str, Any] = doc["hypotheses"][0]
+    return relation
+
+
+def with_relation(**table: object) -> Document:
+    doc = document()
+    doc["hypotheses"] = [
+        {
+            "id": "auth.guessing-before-tampering",
+            "title": "Guessing may have led to tampering",
+            "cause": "auth.failures",
+            "effect": "integrity.failure",
+            **table,
+        }
+    ]
+    return doc
+
+
+def test_a_document_can_declare_hypothesis_rules() -> None:
+    content = parse_rule_document(
+        with_relation(description="Why.", max_delay_seconds=600, same_device=False), "x.toml"
+    )
+
+    assert [rule.rule_id for rule in content.rules] == ["auth.failures"]
+    assert content.hypotheses == (
+        HypothesisRule(
+            rule_id="auth.guessing-before-tampering",
+            title="Guessing may have led to tampering",
+            cause="auth.failures",
+            effect="integrity.failure",
+            description="Why.",
+            max_delay_seconds=600,
+            same_device=False,
+            source="x.toml",
+        ),
+    )
+
+
+def test_a_hypothesis_rule_defaults_to_thirty_minutes_on_the_same_device() -> None:
+    [relation] = parse_rule_document(with_relation(), "x.toml").hypotheses
+
+    assert (relation.max_delay_seconds, relation.same_device, relation.description) == (
+        1800,
+        True,
+        None,
+    )
+
+
+def test_a_file_may_hold_only_hypothesis_rules() -> None:
+    doc = with_relation()
+    del doc["rules"]
+
+    content = parse_rule_document(doc, "x.toml")
+
+    assert (content.rules, len(content.hypotheses)) == ((), 1)
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        (
+            lambda d: (d.pop("rules"), d.pop("hypotheses")),
+            "rules: must hold at least one [[rules]] or [[hypotheses]] table",
+        ),
+        (lambda d: d.update(hypotheses=[]), "hypotheses: must hold at least one [[hypotheses]]"),
+        (lambda d: d.update(hypotheses=["x"]), "hypotheses[0]: must be a table"),
+        (lambda d: relation_of(d).pop("id"), "hypotheses[0].id: is required"),
+        (lambda d: relation_of(d).pop("title"), ".title: is required"),
+        (lambda d: relation_of(d).pop("cause"), ".cause: is required: the id of a rule"),
+        (lambda d: relation_of(d).update(effect="Not An Id"), ".effect: is required"),
+        (
+            lambda d: relation_of(d).update(effect="auth.failures"),
+            ".effect: must name another rule than cause",
+        ),
+        (lambda d: relation_of(d).update(max_delay_seconds=0), ".max_delay_seconds: must be"),
+        (lambda d: relation_of(d).update(max_delay_seconds=86_401), ".max_delay_seconds: must"),
+        (lambda d: relation_of(d).update(same_device=1), ".same_device: must be true or false"),
+        (
+            lambda d: relation_of(d).update(severity="error"),
+            "(auth.guessing-before-tampering).severity: is not a known key",
+        ),
+    ],
+)
+def test_invalid_hypothesis_rules_are_refused_with_the_reason(
+    change: Callable[[Document], object], message: str
+) -> None:
+    doc = with_relation()
+    change(doc)
+
+    with pytest.raises(RuleError) as refused:
+        parse_rule_document(doc, "rules.toml")
+
+    assert any(message in problem for problem in refused.value.problems), refused.value.problems
+
+
 # -- rule files ---------------------------------------------------------------
 
 VALID_FILE = """
@@ -285,6 +385,68 @@ def test_problems_of_every_file_are_reported_together(tmp_path: Path) -> None:
     assert any(
         p.startswith("two.toml: rule id 'same.id' is already used in one.toml") for p in problems
     )
+
+
+RELATIONS_FILE = """
+format_version = 1
+
+[[hypotheses]]
+id = "{relation_id}"
+title = "A relation"
+cause = "{cause}"
+effect = "{effect}"
+"""
+
+
+def relations(relation_id: str, cause: str, effect: str) -> str:
+    return RELATIONS_FILE.format(relation_id=relation_id, cause=cause, effect=effect)
+
+
+def test_hypothesis_rules_may_name_rules_of_other_files(tmp_path: Path) -> None:
+    write(tmp_path, "a.toml", VALID_FILE.format(rule_id="a.rule"))
+    write(tmp_path, "b.toml", VALID_FILE.format(rule_id="b.rule"))
+    write(tmp_path, "c.toml", relations("c", "a.rule", "b.rule"))
+
+    rule_set = load_rules(tmp_path)
+
+    assert [(h.rule_id, h.cause, h.effect, h.source) for h in rule_set.hypotheses] == [
+        ("c", "a.rule", "b.rule", "c.toml")
+    ]
+    assert rule_set.files == ("a.toml", "b.toml", "c.toml")
+
+
+def test_hypothesis_rules_must_name_loaded_rules(tmp_path: Path) -> None:
+    write(tmp_path, "a.toml", VALID_FILE.format(rule_id="a.rule"))
+    write(tmp_path, "c.toml", relations("c", "a.rule", "gone"))
+
+    with pytest.raises(RuleError) as refused:
+        load_rules(tmp_path)
+
+    assert refused.value.problems == (
+        "c.toml: hypothesis 'c': effect 'gone' is not the id of a rule in the rule files",
+    )
+
+
+def test_rules_and_hypothesis_rules_share_their_ids(tmp_path: Path) -> None:
+    write(tmp_path, "a.toml", VALID_FILE.format(rule_id="a.rule"))
+    write(tmp_path, "b.toml", VALID_FILE.format(rule_id="b.rule"))
+    write(tmp_path, "c.toml", relations("a.rule", "a.rule", "b.rule"))
+
+    with pytest.raises(RuleError, match=re.escape("rule id 'a.rule' is already used in a.toml")):
+        load_rules(tmp_path)
+
+
+def test_the_number_of_hypothesis_rules_is_bounded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(loader_module, "MAX_HYPOTHESES", 1)
+    write(tmp_path, "a.toml", VALID_FILE.format(rule_id="a.rule"))
+    write(tmp_path, "b.toml", VALID_FILE.format(rule_id="b.rule"))
+    for name in ("c", "d"):
+        write(tmp_path, f"{name}.toml", relations(name, "a.rule", "b.rule"))
+
+    with pytest.raises(RuleError, match="2 hypotheses; at most 1 are allowed"):
+        load_rules(tmp_path)
 
 
 def test_the_number_of_rules_is_bounded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

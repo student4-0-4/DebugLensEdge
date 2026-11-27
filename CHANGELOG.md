@@ -143,6 +143,35 @@ are always listed here). Nothing has been released yet.
   pre-commit hook, and contract tests that keep the rules schema and the loader
   in agreement; `examples/sdk/send_login_failures.py` sends failed logins to
   try them.
+- Phase 6: correlation and incident hypotheses (ADR-013). Findings are grouped
+  into incidents in the background: findings of one device whose activity is
+  at most `DEBUGLENS_API_CORRELATION_WINDOW_SECONDS` (default 1800) apart, and
+  findings of any devices whose evidence shares a W3C trace id or a parent
+  event. Incidents that a finding relates merge into the oldest one, whose id
+  the merged ids keep leading to. Findings recorded before the upgrade are
+  correlated too.
+- Deterministic root-cause hypotheses for every incident, strongest first, each
+  citing the events it rests on: declared relations between rules, the first
+  event of severity warning or higher in a trace of the evidence, and the order
+  in time. No numeric confidence; nothing acts on them.
+- Hypothesis rules: `[[hypotheses]]` tables in the rule files (rule format
+  version 1, a new optional key) declare that findings of one rule can cause
+  findings of another (`cause`, `effect`, `max_delay_seconds`, `same_device`).
+  `debuglens-api rules check` lists them, and `GET /api/v1/rules` returns them
+  as `hypothesis_rules`.
+- A trace index on stored events: incidents show the stored events of their
+  traces, including events that no rule matched. Schema version 4 (SQLite) and
+  3 (PostgreSQL) add it, with incidents, hypotheses, incident aliases, the
+  correlation queue, and the findings' trace and parent references.
+- Read-only `GET /api/v1/incidents` (filters by device and minimum severity;
+  cursor pagination) and `GET /api/v1/incidents/{incident_id}` (findings,
+  hypotheses, cited events, and trace context) for operators.
+- Dashboard: an Incidents page with filters and "Load more", and a page per
+  incident with its hypotheses in words, their cited evidence, its findings,
+  and its trace context; the Rules page describes the hypothesis rules.
+- Example hypothesis rules in `examples/rules/hypotheses.toml`, and
+  `examples/sdk/send_overheating_incident.py`, which sends a short overheating
+  story in one trace to try them.
 
 ### Changed
 
@@ -175,3 +204,13 @@ are always listed here). Nothing has been released yet.
 - The dashboard's Overview lists detection rules as available, and its
   navigation has a Findings page; the Rules page shows the loaded rules to
   signed-in operators instead of an empty state.
+- A rule file may hold only `[[hypotheses]]` tables; a file with neither
+  `[[rules]]` nor `[[hypotheses]]` is refused with "must hold at least one
+  [[rules]] or [[hypotheses]] table". The `rules check` summary uses singular
+  forms where they apply ("1 file", "1 is enabled").
+- `debuglens-api devices delete` also deletes the incidents that the device's
+  findings belong to; the other devices' findings in them are correlated
+  again.
+- The dashboard's Overview lists incident correlation as available and the
+  Incident Capsule as planned; the Incidents page lists incidents to signed-in
+  operators instead of saying that incident analysis is not active.

@@ -3,8 +3,14 @@ import { formatDateTime } from '../../lib/format'
 import { severityTone } from './eventSummary'
 import type { EventRecord } from './types'
 
+interface EventItemProps {
+  readonly event: EventRecord
+  /** A remark about the event's role, such as which finding it is evidence of. */
+  readonly note?: string | undefined
+}
+
 /** One stored event: summary, device, times, and its JSON (rendered as text, never as HTML). */
-export function EventItem({ event }: { readonly event: EventRecord }) {
+export function EventItem({ event, note }: EventItemProps) {
   return (
     <li className="rounded-lg border border-line bg-surface-raised/40 p-4">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
@@ -15,6 +21,7 @@ export function EventItem({ event }: { readonly event: EventRecord }) {
           {formatDateTime(event.occurredAt)}
         </time>
       </div>
+      {note === undefined ? null : <p className="mt-1 text-xs text-accent">{note}</p>}
       <p className="mt-2 text-sm break-words text-fg-muted">{event.summary}</p>
       <p className="mt-1 text-xs text-fg-subtle">
         Device <span className="font-mono">{event.deviceId}</span>, received{' '}

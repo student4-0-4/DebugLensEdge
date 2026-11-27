@@ -26,28 +26,44 @@ from psycopg_pool import ConnectionPool
 
 from debuglens import Event, EventKind, Severity
 from debuglens_api.storage.base import (
+    FAILURE_SEVERITIES,
+    MAX_LISTED_DEVICES,
+    MAX_LISTED_TITLES,
+    CorrelatedFinding,
+    CorrelationWork,
     Device,
     DeviceExistsError,
     DeviceSummary,
     EventPage,
     EventPosition,
     EventQuery,
+    EventSnapshot,
     Finding,
     FindingPage,
     FindingQuery,
     FindingSpan,
+    Incident,
+    IncidentPage,
+    IncidentQuery,
+    IncidentRecord,
+    IncidentStats,
+    MemberFinding,
     NewFinding,
     Operator,
     OperatorExistsError,
     PendingEvent,
+    PendingEvidence,
+    ReferenceKind,
     RuleActivity,
     RuleWork,
     StoredEvent,
     StoreError,
     StoreOutcome,
+    TraceEvent,
     UnknownDeviceError,
     UnknownOperatorError,
     microseconds_since_epoch,
+    trace_id_of,
 )
 
 Connection = psycopg.Connection[TupleRow]
@@ -59,8 +75,10 @@ _CONNECT_TIMEOUT_SECONDS: Final = 5
 _DELETE_CHUNK: Final = 5_000
 _APPLICATION_NAME: Final = "debuglens-api"
 _MIGRATION_LOCK: Final = 0x44_42_4C_45_4E_53  # advisory lock key ("DBLENS") for migrations
-_EVALUATION_LOCK: Final = 0x44_42_52_55_4C_45  # advisory lock key ("DBRULE"): one rule evaluator
+# Advisory lock key ("DBRULE"): one rule evaluator or correlator at a time.
+_EVALUATION_LOCK: Final = 0x44_42_52_55_4C_45
 _VERIFIED_SSL_MODES: Final = frozenset({"verify-ca", "verify-full"})
+_FAILURES: Final = tuple(severity.value for severity in FAILURE_SEVERITIES)
 
 # One tuple of statements per schema version. Never edit a released
 # migration: append a new one. Identifiers compare byte by byte (COLLATE "C"),
@@ -140,6 +158,69 @@ _MIGRATIONS: Final[tuple[tuple[str, ...], ...]] = (
         "CREATE INDEX rule_matches_by_event ON rule_matches (event_id)",
         "CREATE INDEX rule_matches_by_finding ON rule_matches (finding_id)",
     ),
+    (
+        'ALTER TABLE events ADD COLUMN trace_id TEXT COLLATE "C"',
+        "CREATE INDEX events_by_trace ON events (trace_id, occurred_at_us) "
+        "WHERE trace_id IS NOT NULL",
+        """
+        CREATE TABLE incidents (
+            incident_id   TEXT COLLATE "C" PRIMARY KEY,
+            severity      TEXT NOT NULL,
+            first_seen_us BIGINT NOT NULL,
+            last_seen_us  BIGINT NOT NULL,
+            finding_count INTEGER NOT NULL,
+            created_at    TIMESTAMPTZ NOT NULL,
+            updated_at    TIMESTAMPTZ NOT NULL
+        )
+        """,
+        'ALTER TABLE findings ADD COLUMN incident_id TEXT COLLATE "C" '
+        "REFERENCES incidents (incident_id)",
+        "CREATE INDEX findings_by_incident ON findings (incident_id)",
+        "CREATE INDEX findings_by_device_and_time ON findings (device_id, last_seen_us)",
+        "CREATE INDEX rule_matches_by_finding_and_time "
+        "ON rule_matches (finding_id, occurred_at_us, event_id)",
+        """
+        CREATE TABLE incident_aliases (
+            alias_id    TEXT COLLATE "C" PRIMARY KEY,
+            incident_id TEXT COLLATE "C" NOT NULL
+                        REFERENCES incidents (incident_id) ON DELETE CASCADE
+        )
+        """,
+        "CREATE INDEX incident_aliases_by_incident ON incident_aliases (incident_id)",
+        """
+        CREATE TABLE hypotheses (
+            incident_id TEXT COLLATE "C" NOT NULL
+                        REFERENCES incidents (incident_id) ON DELETE CASCADE,
+            rank        INTEGER NOT NULL,
+            document    TEXT NOT NULL,
+            PRIMARY KEY (incident_id, rank)
+        )
+        """,
+        """
+        CREATE TABLE finding_references (
+            finding_id TEXT COLLATE "C" NOT NULL
+                       REFERENCES findings (finding_id) ON DELETE CASCADE,
+            kind       TEXT COLLATE "C" NOT NULL,
+            value      TEXT COLLATE "C" NOT NULL,
+            PRIMARY KEY (finding_id, kind, value)
+        )
+        """,
+        "CREATE INDEX finding_references_by_value ON finding_references (kind, value)",
+        """
+        CREATE TABLE correlation_queue (
+            seq        BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+            finding_id TEXT COLLATE "C" NOT NULL
+                       REFERENCES findings (finding_id) ON DELETE CASCADE,
+            event_id   TEXT COLLATE "C" REFERENCES events (event_id) ON DELETE CASCADE
+        )
+        """,
+        "CREATE INDEX correlation_queue_by_finding ON correlation_queue (finding_id)",
+        "CREATE INDEX correlation_queue_by_event ON correlation_queue (event_id)",
+        # Findings recorded before this version are correlated too.
+        "INSERT INTO correlation_queue (finding_id, event_id) "
+        "SELECT finding_id, event_id FROM rule_matches WHERE finding_id IS NOT NULL "
+        "ORDER BY occurred_at_us, event_id",
+    ),
 )
 
 SCHEMA_VERSION: Final = len(_MIGRATIONS)
@@ -189,6 +270,76 @@ _GET_FINDING: Final = """
            f.created_at, f.updated_at
     FROM findings AS f
     WHERE f.finding_id = %s
+"""
+_INCIDENT_FINDINGS: Final = """
+    SELECT f.finding_id, f.rule_id, f.title, f.severity, f.device_id, f.first_seen_us,
+           f.last_seen_us,
+           (SELECT COUNT(*) FROM rule_matches AS m WHERE m.finding_id = f.finding_id),
+           f.created_at, f.updated_at
+    FROM findings AS f
+    WHERE f.incident_id = %s
+    ORDER BY f.first_seen_us, f.finding_id
+    LIMIT %s
+"""
+_QUERY_INCIDENTS: Final = """
+    SELECT i.incident_id, i.severity, i.first_seen_us, i.last_seen_us, i.finding_count,
+           i.created_at, i.updated_at
+    FROM incidents AS i
+    WHERE i.severity = ANY (%(severities)s::text[])
+      AND (%(after)s::text IS NULL OR i.incident_id < %(after)s::text)
+      AND (
+          %(device_id)s::text IS NULL
+          OR EXISTS (
+              SELECT 1 FROM findings AS f
+              WHERE f.incident_id = i.incident_id AND f.device_id = %(device_id)s::text
+          )
+      )
+    ORDER BY i.incident_id DESC
+    LIMIT %(limit)s
+"""
+_GET_INCIDENT: Final = """
+    SELECT i.incident_id, i.severity, i.first_seen_us, i.last_seen_us, i.finding_count,
+           i.created_at, i.updated_at
+    FROM incidents AS i
+    WHERE i.incident_id = %(id)s
+       OR i.incident_id = (
+           SELECT a.incident_id FROM incident_aliases AS a WHERE a.alias_id = %(id)s
+       )
+"""
+_LINKED_INCIDENTS: Final = """
+    SELECT f.incident_id
+    FROM finding_references AS own
+    JOIN finding_references AS other ON other.kind = own.kind AND other.value = own.value
+    JOIN findings AS f ON f.finding_id = other.finding_id
+    WHERE own.finding_id = %(finding)s AND f.incident_id IS NOT NULL
+    UNION
+    SELECT f.incident_id
+    FROM finding_references AS own
+    JOIN rule_matches AS m ON m.event_id = own.value
+    JOIN findings AS f ON f.finding_id = m.finding_id
+    WHERE own.finding_id = %(finding)s AND own.kind = %(parent)s AND f.incident_id IS NOT NULL
+    UNION
+    SELECT f.incident_id
+    FROM rule_matches AS m
+    JOIN finding_references AS other ON other.kind = %(parent)s AND other.value = m.event_id
+    JOIN findings AS f ON f.finding_id = other.finding_id
+    WHERE m.finding_id = %(finding)s AND f.incident_id IS NOT NULL
+"""
+_MEMBER_FINDINGS: Final = """
+    SELECT f.finding_id, f.rule_id, f.title, f.severity, f.device_id, f.first_seen_us,
+           f.last_seen_us,
+           e.event_id, e.device_id, e.kind, e.name, e.severity, e.occurred_at_us
+    FROM findings AS f
+    LEFT JOIN LATERAL (
+        SELECT ev.event_id, ev.device_id, ev.kind, ev.name, ev.severity, ev.occurred_at_us
+        FROM rule_matches AS m JOIN events AS ev ON ev.event_id = m.event_id
+        WHERE m.finding_id = f.finding_id
+        ORDER BY m.occurred_at_us, m.event_id
+        LIMIT 1
+    ) AS e ON TRUE
+    WHERE f.incident_id = %s
+    ORDER BY f.first_seen_us, f.finding_id
+    LIMIT %s
 """
 
 
@@ -392,11 +543,17 @@ class PostgresqlStore:
             raise UnknownDeviceError(device_id)
 
     def delete_device(self, device_id: str) -> int:
-        """Delete a device, its events, and its findings in one transaction.
+        """Delete a device, its events, its findings, and their incidents in one transaction.
 
-        Returns the number of deleted events. Raises :class:`UnknownDeviceError`.
+        The other devices' findings in those incidents are queued for
+        correlation again. Returns the number of deleted events. Raises
+        :class:`UnknownDeviceError`.
         """
         with self._transaction() as db:
+            # The evaluator's lock keeps rule evaluation and correlation from
+            # changing the device's findings and incidents meanwhile. It is
+            # taken first, as they take it before they touch device rows.
+            db.execute("SELECT pg_advisory_xact_lock(%s::bigint)", (_EVALUATION_LOCK,))
             # Locking the device row makes concurrent ingestion for it wait,
             # and then fail its foreign key check, instead of racing the delete.
             exists = db.execute(
@@ -404,6 +561,22 @@ class PostgresqlStore:
             ).fetchone()
             if exists is None:
                 raise UnknownDeviceError(device_id)
+            incidents = db.execute(
+                "SELECT DISTINCT incident_id FROM findings "
+                "WHERE device_id = %s AND incident_id IS NOT NULL",
+                (device_id,),
+            ).fetchall()
+            for (incident_id,) in incidents:
+                db.execute(
+                    "INSERT INTO correlation_queue (finding_id) SELECT finding_id FROM findings "
+                    "WHERE incident_id = %s AND device_id <> %s "
+                    "ORDER BY first_seen_us, finding_id",
+                    (incident_id, device_id),
+                )
+                db.execute(
+                    "UPDATE findings SET incident_id = NULL WHERE incident_id = %s", (incident_id,)
+                )
+                db.execute("DELETE FROM incidents WHERE incident_id = %s", (incident_id,))
             db.execute("DELETE FROM findings WHERE device_id = %s", (device_id,))
             deleted = db.execute("DELETE FROM events WHERE device_id = %s", (device_id,)).rowcount
             db.execute("DELETE FROM devices WHERE device_id = %s", (device_id,))
@@ -518,8 +691,8 @@ class PostgresqlStore:
                 document = event.to_json()
                 inserted = db.execute(
                     "INSERT INTO events (event_id, device_id, kind, name, severity, "
-                    "occurred_at_us, received_at, document) "
-                    "VALUES (%s, %s, %s, %s, %s, %s, %s, %s) "
+                    "occurred_at_us, received_at, document, trace_id) "
+                    "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) "
                     "ON CONFLICT (event_id) DO NOTHING",
                     (
                         event_id,
@@ -530,6 +703,7 @@ class PostgresqlStore:
                         microseconds_since_epoch(event.occurred_at),
                         received_at,
                         document,
+                        trace_id_of(event),
                     ),
                 ).rowcount
                 if inserted == 1:
@@ -677,6 +851,99 @@ class PostgresqlStore:
         count: int = _single(row)
         return count
 
+    # -- incidents -----------------------------------------------------------
+
+    @contextmanager
+    def correlation_work(self) -> Iterator[CorrelationWork]:
+        """Start one step of correlation; one at a time with rule evaluation, across processes."""
+        with self._transaction() as db:
+            db.execute("SELECT pg_advisory_xact_lock(%s::bigint)", (_EVALUATION_LOCK,))
+            yield _PostgresqlCorrelationWork(db)
+
+    def count_pending_evidence(self) -> int:
+        """Number of evidence events waiting for correlation."""
+        with self._connection() as db:
+            row = db.execute("SELECT COUNT(*) FROM correlation_queue").fetchone()
+        count: int = _single(row)
+        return count
+
+    def query_incidents(self, query: IncidentQuery) -> IncidentPage:
+        """List incidents, newest first (by incident id, which grows with time)."""
+        severities = Severity if query.severities is None else query.severities
+        parameters: dict[str, object] = {
+            "device_id": query.device_id,
+            "severities": [severity.value for severity in severities],
+            "after": query.after,
+            "limit": query.limit + 1,
+        }
+        with self._connection() as db:
+            rows = db.execute(_QUERY_INCIDENTS, parameters).fetchall()
+            incidents = _incidents(db, rows[: query.limit])
+        return IncidentPage(incidents=incidents, has_more=len(rows) > query.limit)
+
+    def get_incident(self, incident_id: str) -> Incident | None:
+        """The incident with this id, or the one an incident with this id was merged into."""
+        with self._connection() as db:
+            row = db.execute(_GET_INCIDENT, {"id": incident_id}).fetchone()
+            incidents = [] if row is None else _incidents(db, [row])
+        return incidents[0] if incidents else None
+
+    def findings_of_incident(self, incident_id: str, limit: int) -> list[Finding]:
+        """The incident's findings, earliest ``first_seen`` first."""
+        with self._connection() as db:
+            rows = db.execute(_INCIDENT_FINDINGS, (incident_id, limit)).fetchall()
+        return [_finding(row) for row in rows]
+
+    def hypotheses_of_incident(self, incident_id: str) -> list[str]:
+        """The incident's hypotheses as stored (JSON documents), strongest first."""
+        with self._connection() as db:
+            rows = db.execute(
+                "SELECT document FROM hypotheses WHERE incident_id = %s ORDER BY rank",
+                (incident_id,),
+            ).fetchall()
+        return [document for (document,) in rows]
+
+    def stored_events(self, event_ids: Sequence[str]) -> list[StoredEvent]:
+        """Those of these events that are still stored, oldest ``occurred_at`` first."""
+        if not event_ids:
+            return []
+        with self._connection() as db:
+            rows = db.execute(
+                "SELECT event_id, occurred_at_us, received_at, document FROM events "
+                "WHERE event_id = ANY (%s::text[]) ORDER BY occurred_at_us, event_id",
+                (list(event_ids),),
+            ).fetchall()
+        return [_stored_event(row) for row in rows]
+
+    def trace_context(
+        self, incident_id: str, start_us: int, end_us: int, trace_limit: int, event_limit: int
+    ) -> tuple[list[str], list[TraceEvent]]:
+        """The incident's trace ids and the stored events of those traces in the time range."""
+        with self._connection() as db:
+            trace_ids = _incident_traces(db, incident_id, trace_limit)
+            if not trace_ids:
+                return [], []
+            rows = db.execute(
+                "SELECT event_id, occurred_at_us, received_at, document FROM events "
+                "WHERE trace_id = ANY (%s::text[]) AND occurred_at_us BETWEEN %s AND %s "
+                "ORDER BY occurred_at_us, event_id LIMIT %s",
+                (trace_ids, start_us, end_us, event_limit),
+            ).fetchall()
+            events = [_stored_event(row) for row in rows]
+            evidence: dict[str, list[str]] = {}
+            for event_id, finding_id in db.execute(
+                "SELECT m.event_id, m.finding_id FROM rule_matches AS m "
+                "JOIN findings AS f ON f.finding_id = m.finding_id "
+                "WHERE f.incident_id = %s AND m.event_id = ANY (%s::text[]) "
+                "ORDER BY m.finding_id",
+                (incident_id, [stored.position.event_id for stored in events]),
+            ).fetchall():
+                evidence.setdefault(event_id, []).append(finding_id)
+        return trace_ids, [
+            TraceEvent(event=stored, finding_ids=tuple(evidence.get(stored.position.event_id, ())))
+            for stored in events
+        ]
+
 
 class _PostgresqlRuleWork:
     """:class:`RuleWork` on a connection inside a transaction that holds the evaluator lock."""
@@ -769,6 +1036,260 @@ class _PostgresqlRuleWork:
                 "UPDATE rule_matches SET finding_id = %s WHERE rule_id = %s AND event_id = %s",
                 [(finding_id, rule_id, event_id) for event_id in event_ids],
             )
+            cursor.executemany(
+                "INSERT INTO correlation_queue (finding_id, event_id) VALUES (%s, %s)",
+                [(finding_id, event_id) for event_id in event_ids],
+            )
+
+
+class _PostgresqlCorrelationWork:
+    """:class:`CorrelationWork` on a connection inside a transaction that holds the lock."""
+
+    def __init__(self, connection: Connection) -> None:
+        self._db = connection
+
+    def pending_evidence(self, limit: int) -> list[PendingEvidence]:
+        rows = self._db.execute(
+            "SELECT q.seq, q.finding_id, q.event_id, e.document FROM correlation_queue AS q "
+            "LEFT JOIN events AS e ON e.event_id = q.event_id ORDER BY q.seq LIMIT %s",
+            (limit,),
+        ).fetchall()
+        return [PendingEvidence(*row) for row in rows]
+
+    def index_trace(self, event_id: str, trace_id: str) -> None:
+        self._db.execute(
+            "UPDATE events SET trace_id = %s WHERE event_id = %s AND trace_id IS NULL",
+            (trace_id, event_id),
+        )
+
+    def add_reference(self, finding_id: str, kind: ReferenceKind, value: str) -> None:
+        self._db.execute(
+            "INSERT INTO finding_references (finding_id, kind, value) VALUES (%s, %s, %s) "
+            "ON CONFLICT DO NOTHING",
+            (finding_id, kind.value, value),
+        )
+
+    def finding(self, finding_id: str) -> CorrelatedFinding | None:
+        row = self._db.execute(
+            "SELECT finding_id, device_id, first_seen_us, last_seen_us, incident_id "
+            "FROM findings WHERE finding_id = %s",
+            (finding_id,),
+        ).fetchone()
+        return None if row is None else CorrelatedFinding(*row)
+
+    def incidents_near(self, device_id: str, start_us: int, end_us: int) -> set[str]:
+        rows = self._db.execute(
+            "SELECT DISTINCT incident_id FROM findings WHERE device_id = %s "
+            "AND last_seen_us >= %s AND first_seen_us <= %s AND incident_id IS NOT NULL",
+            (device_id, start_us, end_us),
+        ).fetchall()
+        return {incident_id for (incident_id,) in rows}
+
+    def linked_incidents(self, finding_id: str) -> set[str]:
+        rows = self._db.execute(
+            _LINKED_INCIDENTS, {"finding": finding_id, "parent": ReferenceKind.PARENT.value}
+        ).fetchall()
+        return {incident_id for (incident_id,) in rows}
+
+    def create_incident(self, incident_id: str, now: datetime) -> None:
+        self._db.execute(
+            "INSERT INTO incidents (incident_id, severity, first_seen_us, last_seen_us, "
+            "finding_count, created_at, updated_at) VALUES (%s, %s, 0, 0, 0, %s, %s)",
+            (incident_id, Severity.DEBUG.value, now, now),
+        )
+
+    def assign(self, finding_id: str, incident_id: str) -> None:
+        self._db.execute(
+            "UPDATE findings SET incident_id = %s WHERE finding_id = %s", (incident_id, finding_id)
+        )
+
+    def merge(self, survivor: str, merged: Sequence[str]) -> None:
+        for incident_id in merged:
+            self._db.execute(
+                "UPDATE findings SET incident_id = %s WHERE incident_id = %s",
+                (survivor, incident_id),
+            )
+            self._db.execute(
+                "UPDATE incident_aliases SET incident_id = %s WHERE incident_id = %s",
+                (survivor, incident_id),
+            )
+            self._db.execute(
+                "INSERT INTO incident_aliases (alias_id, incident_id) VALUES (%s, %s)",
+                (incident_id, survivor),
+            )
+            self._db.execute("DELETE FROM incidents WHERE incident_id = %s", (incident_id,))
+
+    def incident_stats(self, incident_id: str) -> IncidentStats:
+        severities = self._db.execute(
+            "SELECT DISTINCT severity FROM findings WHERE incident_id = %s", (incident_id,)
+        ).fetchall()
+        row = self._db.execute(
+            "SELECT MIN(first_seen_us), MAX(last_seen_us), COUNT(*) FROM findings "
+            "WHERE incident_id = %s",
+            (incident_id,),
+        ).fetchone()
+        first, last, count = (None, None, 0) if row is None else row
+        return IncidentStats(
+            severities=frozenset(Severity(severity) for (severity,) in severities),
+            first_seen_us=first or 0,
+            last_seen_us=last or 0,
+            finding_count=count,
+        )
+
+    def incident_findings(self, incident_id: str, limit: int) -> list[MemberFinding]:
+        rows = self._db.execute(_MEMBER_FINDINGS, (incident_id, limit)).fetchall()
+        return [
+            MemberFinding(
+                finding_id=row[0],
+                rule_id=row[1],
+                title=row[2],
+                severity=Severity(row[3]),
+                device_id=row[4],
+                first_seen_us=row[5],
+                last_seen_us=row[6],
+                first_event=None if row[7] is None else _snapshot(row[7:]),
+            )
+            for row in rows
+        ]
+
+    def incident_traces(self, incident_id: str, limit: int) -> list[str]:
+        return _incident_traces(self._db, incident_id, limit)
+
+    def first_failure(self, trace_id: str, start_us: int, end_us: int) -> EventSnapshot | None:
+        row = self._db.execute(
+            "SELECT e.event_id, e.device_id, e.kind, e.name, e.severity, e.occurred_at_us "
+            "FROM events AS e WHERE e.trace_id = %s AND e.occurred_at_us BETWEEN %s AND %s "
+            "AND e.severity = ANY (%s::text[]) ORDER BY e.occurred_at_us, e.event_id LIMIT 1",
+            (trace_id, start_us, end_us, list(_FAILURES)),
+        ).fetchone()
+        return None if row is None else _snapshot(row)
+
+    def trace_evidence(self, incident_id: str, trace_id: str) -> list[tuple[str, EventSnapshot]]:
+        rows = self._db.execute(
+            "SELECT m.finding_id, e.event_id, e.device_id, e.kind, e.name, e.severity, "
+            "e.occurred_at_us FROM events AS e "
+            "JOIN rule_matches AS m ON m.event_id = e.event_id "
+            "JOIN findings AS f ON f.finding_id = m.finding_id "
+            "WHERE e.trace_id = %s AND f.incident_id = %s "
+            "ORDER BY e.occurred_at_us, e.event_id",
+            (trace_id, incident_id),
+        ).fetchall()
+        earliest: dict[str, EventSnapshot] = {}
+        for row in rows:
+            if row[0] not in earliest:
+                earliest[row[0]] = _snapshot(row[1:])
+        return list(earliest.items())
+
+    def save_incident(
+        self, incident_id: str, record: IncidentRecord, hypotheses: Sequence[str], now: datetime
+    ) -> None:
+        self._db.execute(
+            "UPDATE incidents SET severity = %s, first_seen_us = %s, last_seen_us = %s, "
+            "finding_count = %s, updated_at = %s WHERE incident_id = %s",
+            (
+                record.severity.value,
+                record.first_seen_us,
+                record.last_seen_us,
+                record.finding_count,
+                now,
+                incident_id,
+            ),
+        )
+        self._db.execute("DELETE FROM hypotheses WHERE incident_id = %s", (incident_id,))
+        with self._db.cursor() as cursor:
+            cursor.executemany(
+                "INSERT INTO hypotheses (incident_id, rank, document) VALUES (%s, %s, %s)",
+                [
+                    (incident_id, rank, document)
+                    for rank, document in enumerate(hypotheses, start=1)
+                ],
+            )
+
+    def mark_correlated(self, seqs: Sequence[int]) -> None:
+        with self._db.cursor() as cursor:
+            cursor.executemany(
+                "DELETE FROM correlation_queue WHERE seq = %s", [(seq,) for seq in seqs]
+            )
+
+
+def _snapshot(row: Sequence[Any]) -> EventSnapshot:
+    event_id, device_id, kind, name, severity, occurred_at_us = row
+    return EventSnapshot(
+        event_id=event_id,
+        device_id=device_id,
+        kind=EventKind(kind),
+        name=name,
+        severity=Severity(severity),
+        occurred_at_us=occurred_at_us,
+    )
+
+
+def _incident_traces(db: Connection, incident_id: str, limit: int) -> list[str]:
+    rows = db.execute(
+        "SELECT DISTINCT r.value FROM finding_references AS r "
+        "JOIN findings AS f ON f.finding_id = r.finding_id "
+        "WHERE f.incident_id = %s AND r.kind = %s ORDER BY r.value LIMIT %s",
+        (incident_id, ReferenceKind.TRACE.value, limit),
+    ).fetchall()
+    return [trace_id for (trace_id,) in rows]
+
+
+def _stored_event(row: Sequence[Any]) -> StoredEvent:
+    event_id, occurred_at_us, received_at, document = row
+    return StoredEvent(
+        document=document,
+        received_at=_utc(received_at),
+        position=EventPosition(occurred_at_us=occurred_at_us, event_id=event_id),
+    )
+
+
+def _incidents(db: Connection, rows: Sequence[Any]) -> list[Incident]:
+    """Incidents from rows of :data:`_QUERY_INCIDENTS`, with their devices and titles."""
+    if not rows:
+        return []
+    ids = [row[0] for row in rows]
+    devices: dict[str, list[str]] = {}
+    for incident_id, device_id in db.execute(
+        "SELECT DISTINCT incident_id, device_id FROM findings "
+        "WHERE incident_id = ANY (%s::text[]) ORDER BY incident_id, device_id",
+        (ids,),
+    ).fetchall():
+        devices.setdefault(incident_id, []).append(device_id)
+    titles: dict[str, list[str]] = {}
+    for incident_id, title, _ in db.execute(
+        "SELECT incident_id, title, MIN(first_seen_us) AS first FROM findings "
+        "WHERE incident_id = ANY (%s::text[]) GROUP BY incident_id, title "
+        "ORDER BY incident_id, first, title",
+        (ids,),
+    ).fetchall():
+        titles.setdefault(incident_id, []).append(title)
+    counts: dict[str, int] = dict(
+        db.execute(
+            "SELECT incident_id, COUNT(*) FROM hypotheses "
+            "WHERE incident_id = ANY (%s::text[]) GROUP BY incident_id",
+            (ids,),
+        ).fetchall()
+    )
+    incidents: list[Incident] = []
+    for row in rows:
+        incident_id, severity, first, last, finding_count, created_at, updated_at = row
+        own_devices = devices.get(incident_id, [])
+        incidents.append(
+            Incident(
+                incident_id=incident_id,
+                severity=Severity(severity),
+                first_seen_us=first,
+                last_seen_us=last,
+                finding_count=finding_count,
+                device_ids=tuple(own_devices[:MAX_LISTED_DEVICES]),
+                device_count=len(own_devices),
+                titles=tuple(titles.get(incident_id, [])[:MAX_LISTED_TITLES]),
+                hypothesis_count=counts.get(incident_id, 0),
+                created_at=_utc(created_at),
+                updated_at=_utc(updated_at),
+            )
+        )
+    return incidents
 
 
 def _finding(row: TupleRow) -> Finding:

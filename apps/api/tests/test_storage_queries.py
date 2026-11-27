@@ -9,9 +9,19 @@ from pathlib import Path
 import pytest
 
 import debuglens_api.storage.sqlite as sqlite_module
-from debuglens import Event, EventKind, LogPayload, Severity, Source, TelemetryPayload
+from debuglens import (
+    Correlation,
+    Event,
+    EventKind,
+    LogPayload,
+    Severity,
+    Source,
+    TelemetryPayload,
+)
+from debuglens_api.correlation.engine import correlate_pending_evidence
 from debuglens_api.storage.base import (
     EventQuery,
+    IncidentQuery,
     OperatorExistsError,
     Store,
     StoreError,
@@ -24,6 +34,8 @@ from debuglens_api.storage.sqlite import SCHEMA_VERSION, SqliteStore
 NOW = datetime(2026, 11, 25, 12, 0, tzinfo=UTC)
 HASH_A = "a" * 64
 HASH_B = "b" * 64
+TRACE = "4bf92f3577b34da6a3ce929d0e0e4736"
+FINDING_ID = "0193f0c2-8e21-7f40-a1b2-c3d4e5f6a7b8"
 
 
 @pytest.fixture
@@ -83,11 +95,19 @@ def test_a_version_1_database_is_migrated_and_keeps_its_data(database: Path) -> 
     finally:
         store.close()
 
-    assert SCHEMA_VERSION == 3
-    assert query(database, "PRAGMA user_version") == [(3,)]
+    assert SCHEMA_VERSION == 4
+    assert query(database, "PRAGMA user_version") == [(4,)]
     names = {name for (name,) in query(database, "SELECT name FROM sqlite_master")}
     assert {"operators", "events_by_time", "events_by_kind_and_receipt"} <= names
     assert {"rule_queue", "rule_matches", "findings"} <= names
+    assert {
+        "incidents",
+        "incident_aliases",
+        "hypotheses",
+        "finding_references",
+        "correlation_queue",
+        "events_by_trace",
+    } <= names
 
 
 def test_a_version_2_database_is_migrated_without_evaluating_old_events(database: Path) -> None:
@@ -130,6 +150,80 @@ def test_a_version_2_database_is_migrated_without_evaluating_old_events(database
         store.close()
 
     assert query(database, "PRAGMA user_version") == [(SCHEMA_VERSION,)]
+
+
+def test_a_version_3_database_is_migrated_and_its_findings_are_correlated(
+    database: Path,
+) -> None:
+    database.parent.mkdir()
+    connection = sqlite3.connect(database)
+    for migration in sqlite_module._MIGRATIONS[:3]:
+        for statement in migration:
+            connection.execute(statement)
+    connection.execute(
+        "INSERT INTO devices (device_id, token_hash, created_at) VALUES (?, ?, ?)",
+        ("node-1", HASH_A, NOW.isoformat()),
+    )
+    traced = dataclasses.replace(
+        log_entry(severity=Severity.ERROR), correlation=Correlation(trace_id=TRACE)
+    )
+    other = dataclasses.replace(telemetry(), correlation=Correlation(trace_id=TRACE))
+    for event in (traced, other):
+        connection.execute(
+            "INSERT INTO events (event_id, device_id, kind, name, severity, occurred_at_us, "
+            "received_at, document) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                str(event.event_id),
+                "node-1",
+                event.kind.value,
+                event.name,
+                event.severity.value,
+                microseconds_since_epoch(event.occurred_at),
+                NOW.isoformat(),
+                event.to_json(),
+            ),
+        )
+    moment = microseconds_since_epoch(traced.occurred_at)
+    connection.execute(
+        "INSERT INTO findings (finding_id, rule_id, title, severity, device_id, first_seen_us, "
+        "last_seen_us, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            FINDING_ID,
+            "app.errors",
+            "Errors",
+            "error",
+            "node-1",
+            moment,
+            moment,
+            NOW.isoformat(),
+            NOW.isoformat(),
+        ),
+    )
+    connection.execute(
+        "INSERT INTO rule_matches (rule_id, event_id, device_id, occurred_at_us, finding_id) "
+        "VALUES (?, ?, ?, ?, ?)",
+        ("app.errors", str(traced.event_id), "node-1", moment, FINDING_ID),
+    )
+    connection.execute("PRAGMA user_version = 3")
+    connection.commit()
+    connection.close()
+
+    store = SqliteStore.open(database)
+    try:
+        assert store.count_pending_evidence() == 1  # the existing finding is queued
+        correlate_pending_evidence(store, (), NOW)
+        [incident] = store.query_incidents(IncidentQuery(limit=10)).incidents
+        assert [f.finding_id for f in store.findings_of_incident(incident.incident_id, 10)] == [
+            FINDING_ID
+        ]
+        store.check()
+    finally:
+        store.close()
+
+    # Evidence is indexed by trace when it is correlated; other old events are not.
+    rows = query(database, "SELECT event_id, trace_id FROM events")
+    indexed = {str(event_id): trace_id for event_id, trace_id in rows}
+    assert indexed == {str(traced.event_id): TRACE, str(other.event_id): None}
 
 
 # -- health -----------------------------------------------------------------

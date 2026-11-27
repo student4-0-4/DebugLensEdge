@@ -63,6 +63,8 @@ class Settings(BaseSettings):
             certificate (an explicit ``sslmode`` weaker than ``verify-ca``).
         rules_dir: Directory of detection rule files (``*.toml``, ADR-012).
             ``None`` (unset) evaluates no rules.
+        correlation_window_seconds: Findings of one device whose activity is
+            at most this many seconds apart belong to one incident (ADR-013).
         ingest_rate_limit_per_minute: Ingestion requests each device may make
             per minute; bursts of up to a sixth of this are allowed.
         retention_days_telemetry: Days to keep telemetry events, counted from
@@ -92,6 +94,7 @@ class Settings(BaseSettings):
     postgresql_password: SecretStr | None = None
     postgresql_allow_insecure: bool = False
     rules_dir: Path | None = None
+    correlation_window_seconds: int = Field(default=1800, ge=60, le=86_400)
     ingest_rate_limit_per_minute: int = Field(default=120, ge=1, le=100_000)
     retention_days_telemetry: int | None = Field(default=None, ge=1, le=36_500)
     retention_days_log: int | None = Field(default=None, ge=1, le=36_500)

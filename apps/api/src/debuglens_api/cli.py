@@ -352,8 +352,10 @@ def _delete_device(store: Store, device_id: str, *, confirmed: bool) -> int:
     return 0
 
 
-def _quantity(count: int, noun: str) -> str:
-    return f"{count} {noun}" if count == 1 else f"{count} {noun}s"
+def _quantity(count: int, noun: str, plural: str | None = None) -> str:
+    if count == 1:
+        return f"{count} {noun}"
+    return f"{count} {plural or noun + 's'}"
 
 
 def _check_rules(directory: Path | None) -> int:
@@ -390,11 +392,40 @@ def _check_rules(directory: Path | None) -> int:
         for rule in rule_set.rules
     )
     _print_table(rows)
+    files = _quantity(len(rule_set.files), "file")
+    enabled = len(rule_set.active)
+    if not rule_set.hypotheses:
+        rules = _quantity(len(rule_set.rules), "rule")
+        sys.stderr.write(
+            f"{rules} in {files} {_be(len(rule_set.rules))} valid; "
+            f"{enabled} {_be(enabled)} enabled.\n"
+        )
+        return 0
+    relations = [("HYPOTHESIS ID", "CAUSE", "EFFECT", "MAX DELAY", "SAME DEVICE", "FILE")]
+    relations.extend(
+        (
+            relation.rule_id,
+            relation.cause,
+            relation.effect,
+            f"{relation.max_delay_seconds} s",
+            "yes" if relation.same_device else "no",
+            relation.source,
+        )
+        for relation in rule_set.hypotheses
+    )
+    sys.stdout.write("\n")
+    _print_table(relations)
+    rules = _quantity(len(rule_set.rules), "rule")
+    hypotheses = _quantity(len(rule_set.hypotheses), "hypothesis", "hypotheses")
     sys.stderr.write(
-        f"{len(rule_set.rules)} rules in {len(rule_set.files)} files are valid; "
-        f"{len(rule_set.active)} are enabled.\n"
+        f"{rules} and {hypotheses} in {files} are valid; "
+        f"{_quantity(enabled, 'rule')} {_be(enabled)} enabled.\n"
     )
     return 0
+
+
+def _be(count: int) -> str:
+    return "is" if count == 1 else "are"
 
 
 def _operator_command(store: Store, args: argparse.Namespace) -> int:

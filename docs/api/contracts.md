@@ -29,7 +29,8 @@ sending members of a newer minor version.
 - **Authentication:** `POST /api/v1/events` requires a device token, and the
   operator endpoints (`GET /api/v1/operators/me`, `GET /api/v1/devices`,
   `GET /api/v1/events`, `GET /api/v1/rules`, `GET /api/v1/findings`,
-  `GET /api/v1/findings/{finding_id}`) require an operator token (see
+  `GET /api/v1/findings/{finding_id}`, `GET /api/v1/incidents`,
+  `GET /api/v1/incidents/{incident_id}`) require an operator token (see
   [Operator endpoints](#operator-endpoints)). The health endpoints and
   `POST /api/v1/events/validate` need no token. The API binds to `127.0.0.1`
   by default and speaks plain HTTP: do not expose it beyond trusted networks
@@ -360,14 +361,28 @@ each rule's findings:
       "finding_count": 1,
       "last_finding_at": "2026-11-25T12:02:01.204317Z"
     }
+  ],
+  "hypothesis_rules": [
+    {
+      "rule_id": "health.heat-causes-errors",
+      "title": "Overheating may cause application errors",
+      "description": "Electronics that run too hot ...",
+      "cause_rule_id": "health.overheating",
+      "effect_rule_id": "health.error-burst",
+      "max_delay_seconds": 1800,
+      "same_device": true,
+      "source": "hypotheses.toml"
+    }
   ]
 }
 ```
 
 `rules_configured` is `false` when no rules directory is set
-(`DEBUGLENS_API_RULES_DIR`); `rules` is then empty. Attribute conditions name
-their field `attributes.<name>`; `one_of` and `none_of` values are lists.
-Rules cannot be changed over HTTP.
+(`DEBUGLENS_API_RULES_DIR`); `rules` and `hypothesis_rules` are then empty.
+Attribute conditions name their field `attributes.<name>`; `one_of` and
+`none_of` values are lists. `hypothesis_rules` lists the declared relations
+between rules ([hypothesis rules](#hypothesis-rules)). Rules cannot be changed
+over HTTP.
 
 #### `GET /api/v1/findings`
 
@@ -418,6 +433,102 @@ Unknown parameters and cursors that this API did not issue are answered with
 evidence events that are still stored, oldest `occurred_at` first, each as in
 `GET /api/v1/events` (`received_at` and `event`). An unknown or malformed
 finding id gets `404`.
+
+#### `GET /api/v1/incidents`
+
+`200 OK` with one page of incidents, newest first
+([ADR-013](../architecture/decisions/ADR-013-correlation-and-hypotheses.md)):
+
+```json
+{
+  "incidents": [
+    {
+      "incident_id": "019cb3a4-6d7e-7f80-9a1b-2c3d4e5f6a7b",
+      "severity": "error",
+      "first_seen_at": "2026-11-26T12:01:00Z",
+      "last_seen_at": "2026-11-26T12:03:30Z",
+      "finding_count": 2,
+      "device_ids": ["gateway-01"],
+      "device_count": 1,
+      "titles": ["Device overheating", "Burst of application errors"],
+      "hypothesis_count": 2,
+      "created_at": "2026-11-26T12:03:32.418211Z",
+      "updated_at": "2026-11-26T12:03:32.418211Z"
+    }
+  ],
+  "next_cursor": null
+}
+```
+
+An incident groups related findings: findings of one device whose activity is
+at most the correlation window apart (`DEBUGLENS_API_CORRELATION_WINDOW_SECONDS`,
+default 1800), and findings of any devices whose evidence shares a W3C
+`trace_id` or a parent event (`correlation.parent_event_id`). `severity` is the
+highest of its findings; `first_seen_at` and `last_seen_at` span their
+evidence. `device_ids` lists at most 10 devices (`device_count` counts all), and
+`titles` at most 5 distinct finding titles, earliest first. Incidents cannot be
+changed or deleted over HTTP.
+
+| Query parameter | Meaning                                                            |
+| --------------- | ------------------------------------------------------------------ |
+| `device_id`     | Only incidents with a finding of this device.                      |
+| `min_severity`  | Only incidents at least this severe.                               |
+| `limit`         | Incidents per page, 1 to 100 (default 50).                         |
+| `cursor`        | `next_cursor` of the previous page.                                |
+
+Unknown parameters and cursors that this API did not issue are answered with
+`422`, as for events.
+
+#### `GET /api/v1/incidents/{incident_id}`
+
+`200 OK` with the incident, as listed, plus:
+
+| Member         | Content                                                                         |
+| -------------- | ------------------------------------------------------------------------------- |
+| `findings`     | Up to 200 of its findings, earliest `first_seen_at` first, each as in `GET /api/v1/findings`. |
+| `hypotheses`   | Its root-cause hypotheses, strongest first (see below).                          |
+| `cited_events` | Up to 100 events that the hypotheses cite and that are still stored, oldest `occurred_at` first, each as in `GET /api/v1/events`. |
+| `trace_ids`    | Up to 20 W3C trace ids that its evidence belongs to.                            |
+| `trace_events` | Up to 100 stored events of those traces, from one correlation window before the incident to one after it, oldest first, each as in `GET /api/v1/events` plus `finding_ids`: the incident's findings that the event is evidence of. |
+
+A hypothesis:
+
+```json
+{
+  "rank": 1,
+  "basis": "declared",
+  "relation": {
+    "rule_id": "health.heat-causes-errors",
+    "title": "Overheating may cause application errors",
+    "description": "Electronics that run too hot ..."
+  },
+  "trace_id": null,
+  "cause_finding_id": "019cb3a4-5b6c-7d8e-9f00-112233445566",
+  "cause_event": {
+    "event_id": "0193f0c2-6c4e-7a1b-9b2f-2d4c6e8f0a11",
+    "device_id": "gateway-01",
+    "kind": "telemetry",
+    "name": "sensor.temperature",
+    "severity": "warning",
+    "occurred_at": "2026-11-26T12:01:00Z"
+  },
+  "effect_finding_ids": ["019cb3a4-5b6c-7d8e-9f00-112233445577"],
+  "evidence_event_ids": ["0193f0c2-6c4e-7a1b-9b2f-2d4c6e8f0a11", "0193f0c2-..."]
+}
+```
+
+| `basis`    | Meaning                                                                          |
+| ---------- | -------------------------------------------------------------------------------- |
+| `declared` | A [hypothesis rule](#hypothesis-rules) applies: a finding of its cause rule started no later than a finding of its effect rule, and the effect started at most `max_delay_seconds` after the cause was last seen. `relation` names the rule as it was when the hypothesis was proposed. |
+| `trace`    | In trace `trace_id`, the earliest event of severity `warning` or higher (from one correlation window before the incident on) came before the findings' evidence in that trace. `cause_finding_id` is set when that event is evidence of one of the incident's findings. |
+| `time`     | The incident's earliest finding started before the others. Left out when a stronger hypothesis names the same cause for the same findings. |
+
+`cause_event` is a snapshot recorded with the hypothesis, so it stays readable
+when the event itself expires; `evidence_event_ids` may name events that are
+no longer stored (they are then missing from `cited_events`). Hypotheses carry
+no numeric confidence, and nothing acts on them. An incident that was merged
+into another one is answered with that one (its `incident_id` differs from the
+requested id); an unknown or malformed incident id gets `404`.
 
 ### Errors
 
@@ -496,7 +607,9 @@ invalid; `debuglens-api rules check` validates files beforehand.
 [`schemas/rules-v1.schema.json`](../../schemas/rules-v1.schema.json) describes
 the format (TOML in its JSON form), and
 [`examples/rules/`](../../examples/rules/) holds examples. Rules are data: they
-are parsed, never executed, and no condition uses regular expressions.
+are parsed, never executed, and no condition uses regular expressions. A file
+holds `format_version = 1` and one or more `[[rules]]` tables,
+[`[[hypotheses]]`](#hypothesis-rules) tables, or both.
 
 ```toml
 format_version = 1
@@ -573,11 +686,46 @@ Windows use the events' `occurred_at`, so events delivered late count where
 they belong. Rules apply to events stored after they were loaded: adding or
 changing a rule does not evaluate stored events again.
 
+### Hypothesis rules
+
+A `[[hypotheses]]` table declares that findings of one rule can cause findings
+of another ([ADR-013](../architecture/decisions/ADR-013-correlation-and-hypotheses.md)).
+When an incident holds both, the relation becomes a root-cause hypothesis of
+the incident (basis `declared`):
+
+```toml
+[[hypotheses]]
+id = "health.heat-causes-errors"
+title = "Overheating may cause application errors"
+cause = "health.overheating"
+effect = "health.error-burst"
+max_delay_seconds = 1800
+```
+
+| Key                 | Required | Meaning                                                                 |
+| ------------------- | -------- | ----------------------------------------------------------------------- |
+| `id`                | yes      | Unique across all rules and hypothesis rules, in the same form as rule ids. |
+| `title`             | yes      | Up to 200 characters; hypotheses carry it.                              |
+| `description`       | no       | Up to 2000 characters.                                                  |
+| `cause`             | yes      | Id of the rule whose findings may cause the effect.                     |
+| `effect`            | yes      | Id of the rule whose findings may be caused; another rule than `cause`. |
+| `max_delay_seconds` | no       | Longest time from the cause finding's last evidence event to the effect finding's first, 1 to 86,400. Default 1800. |
+| `same_device`       | no       | `false` also relates findings of different devices in one incident. Default `true`. |
+
+The relation applies to a pair of findings in one incident when the cause
+finding started no later than the effect finding, and the effect finding
+started at most `max_delay_seconds` after the cause finding was last seen. Each
+effect finding is attributed to its closest preceding cause finding.
+
 ### Constraints beyond the JSON Schema
 
-- Rule ids are unique across all files of the directory.
+- Rule ids are unique across all files of the directory, rules and hypothesis
+  rules together.
+- A hypothesis rule's `cause` and `effect` name two different rules of the
+  rule files.
 - A rule has at most 32 conditions (fields and attributes together). The
-  directory holds at most 500 rules, in at most 200 files of at most 256 KiB.
+  directory holds at most 500 rules and 500 hypothesis rules, in at most 200
+  files of at most 256 KiB.
 - Numbers are finite (TOML allows `inf` and `nan`).
 
 ## Event contract v1.0

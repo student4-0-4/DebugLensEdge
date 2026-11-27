@@ -10,9 +10,13 @@ import { StatusBadge } from '../components/ui/StatusBadge'
 import { severityTone } from '../features/operator-session/eventSummary'
 import { parseRules, RULES_PATH } from '../features/operator-session/queryClient'
 import { RequireOperator } from '../features/operator-session/RequireOperator'
-import type { RuleInfo, RuleList } from '../features/operator-session/types'
+import type { HypothesisRuleInfo, RuleInfo, RuleList } from '../features/operator-session/types'
 import { useOperatorRequest } from '../features/operator-session/useOperatorRequest'
-import { describeCondition, describeTrigger } from '../features/rules/describeRule'
+import {
+  describeCondition,
+  describeRelation,
+  describeTrigger,
+} from '../features/rules/describeRule'
 import { formatDateTime } from '../lib/format'
 
 export function RulesPage() {
@@ -81,6 +85,7 @@ function RuleCards({ list }: { readonly list: RuleList }) {
     )
   }
   const enabled = list.rules.filter((rule) => rule.enabled).length
+  const titles = new Map(list.rules.map((rule) => [rule.ruleId, rule.title]))
   return (
     <div className="space-y-3">
       <p className="text-xs text-fg-subtle">
@@ -92,7 +97,48 @@ function RuleCards({ list }: { readonly list: RuleList }) {
           <RuleCard key={rule.ruleId} rule={rule} />
         ))}
       </ul>
+      {list.hypothesisRules.length === 0 ? null : (
+        <>
+          <h3 className="pt-3 text-sm font-semibold text-fg">Hypothesis rules</h3>
+          <p className="text-sm text-fg-muted">
+            Declared relations between rules: when an incident holds findings of both rules in this
+            order, the relation becomes a root-cause hypothesis of the incident.
+          </p>
+          <ul className="space-y-3" aria-label="Hypothesis rules">
+            {list.hypothesisRules.map((relation) => (
+              <HypothesisRuleCard key={relation.ruleId} relation={relation} titles={titles} />
+            ))}
+          </ul>
+        </>
+      )}
     </div>
+  )
+}
+
+interface HypothesisRuleCardProps {
+  readonly relation: HypothesisRuleInfo
+  readonly titles: ReadonlyMap<string, string>
+}
+
+function HypothesisRuleCard({ relation, titles }: HypothesisRuleCardProps) {
+  const cause = titles.get(relation.causeRuleId) ?? relation.causeRuleId
+  const effect = titles.get(relation.effectRuleId) ?? relation.effectRuleId
+  return (
+    <li className="rounded-lg border border-line bg-surface-raised/40 p-4">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+        <h4 className="text-sm font-semibold text-fg">{relation.title}</h4>
+        <span className="ml-auto font-mono text-xs text-fg-subtle">{relation.ruleId}</span>
+      </div>
+      {relation.description === null ? null : (
+        <p className="mt-2 text-sm whitespace-pre-line text-fg-muted">{relation.description}</p>
+      )}
+      <p className="mt-2 text-sm text-fg-muted">
+        {describeRelation({ ...relation, cause, effect })}
+      </p>
+      <p className="mt-2 text-xs text-fg-subtle">
+        From <span className="font-mono">{relation.source}</span>.
+      </p>
+    </li>
   )
 }
 

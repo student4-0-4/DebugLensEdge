@@ -14,6 +14,7 @@ from fastapi.telemetry import TelemetryConfig
 from debuglens_api import __version__
 from debuglens_api.api.v1.router import router as api_v1_router
 from debuglens_api.config import Settings, get_settings
+from debuglens_api.correlation.engine import run_correlation
 from debuglens_api.logging_config import configure_logging
 from debuglens_api.middleware import RequestLoggingMiddleware
 from debuglens_api.problems import install_problem_handlers
@@ -75,8 +76,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             extra={"backend": settings.storage_backend, "database": describe_store(settings)},
         )
         _log_rules(rules)
-        # Always runs, also without rules, so that the evaluation queue drains.
-        tasks = [asyncio.create_task(run_rule_evaluation(store, rules.active))]
+        # Both always run, also without rules, so that their queues drain.
+        tasks = [
+            asyncio.create_task(run_rule_evaluation(store, rules.active)),
+            asyncio.create_task(
+                run_correlation(
+                    store, rules.hypotheses, window_seconds=settings.correlation_window_seconds
+                )
+            ),
+        ]
         if retention_days:
             logger.info(
                 "event retention enabled",
@@ -149,5 +157,6 @@ def _log_rules(rules: RuleSet) -> None:
             "files": len(rules.files),
             "rules": len(rules.rules),
             "enabled": len(rules.active),
+            "hypothesis_rules": len(rules.hypotheses),
         },
     )

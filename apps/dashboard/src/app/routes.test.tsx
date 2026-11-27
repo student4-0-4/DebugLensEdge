@@ -83,35 +83,14 @@ describe('pages for signed-in operators', () => {
     ['/devices', 'Sign in to see devices'],
     ['/events', 'Sign in to see events'],
     ['/findings', 'Sign in to see findings'],
+    ['/incidents', 'Sign in to see incidents'],
+    ['/incidents/0194a1b2-0000-7000-8000-000000000001', 'Sign in to see incidents'],
     ['/rules', 'Sign in to see rules'],
   ])('%s asks visitors who are not signed in to sign in', async (path, title) => {
     renderApp({ path })
 
     expect(await screen.findByRole('heading', { level: 2, name: title })).toBeInTheDocument()
     expect(screen.getAllByRole('link', { name: 'Sign in' }).length).toBeGreaterThan(0)
-  })
-})
-
-describe('pages without an implemented data source', () => {
-  it.each([['/incidents', 'Incident analysis is not active']])(
-    '%s says plainly that the capability is not available',
-    async (path, title) => {
-      renderApp({ path })
-
-      expect(await screen.findByRole('heading', { level: 2, name: title })).toBeInTheDocument()
-    },
-  )
-
-  it('never presents an empty incident list as an all-clear', async () => {
-    renderApp({ path: '/incidents' })
-
-    const heading = await screen.findByRole('heading', {
-      level: 2,
-      name: 'Incident analysis is not active',
-    })
-    expect(heading.parentElement).toHaveTextContent(
-      'does not mean that your devices are healthy or secure',
-    )
   })
 })
 

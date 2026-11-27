@@ -108,7 +108,8 @@ def _time(microseconds: int) -> datetime:
     return _EPOCH + timedelta(microseconds=microseconds)
 
 
-def _fields(finding: Finding) -> dict[str, object]:
+def finding_fields(finding: Finding) -> dict[str, object]:
+    """The fields of :class:`FindingModel` for ``finding``."""
     return {
         "finding_id": finding.finding_id,
         "rule_id": finding.rule_id,
@@ -121,6 +122,11 @@ def _fields(finding: Finding) -> dict[str, object]:
         "created_at": finding.created_at,
         "updated_at": finding.updated_at,
     }
+
+
+def is_uuid_text(value: str) -> bool:
+    """Whether ``value`` is a UUID in its canonical lowercase text form."""
+    return _UUID_TEXT.fullmatch(value) is not None
 
 
 def encode_cursor(finding_id: str) -> str:
@@ -138,7 +144,7 @@ def decode_cursor(value: str) -> str | None:
     if not isinstance(data, list) or len(data) != 1:
         return None
     [finding_id] = data
-    if not isinstance(finding_id, str) or _UUID_TEXT.fullmatch(finding_id) is None:
+    if not isinstance(finding_id, str) or not is_uuid_text(finding_id):
         return None
     return finding_id
 
@@ -192,7 +198,9 @@ async def list_findings(
     logger.info("findings listed", extra={"operator": operator.name, "count": len(page.findings)})
     last = page.findings[-1].finding_id if page.findings else None
     return FindingList(
-        findings=[FindingModel.model_validate(_fields(finding)) for finding in page.findings],
+        findings=[
+            FindingModel.model_validate(finding_fields(finding)) for finding in page.findings
+        ],
         next_cursor=encode_cursor(last) if page.has_more and last is not None else None,
     )
 
@@ -211,7 +219,7 @@ async def get_finding(
     finding_id: Annotated[str, Path(max_length=36, description="The finding's id.")],
 ) -> FindingDetail:
     """Return one finding and the evidence events that are still stored."""
-    if _UUID_TEXT.fullmatch(finding_id) is None:
+    if not is_uuid_text(finding_id):
         raise HTTPException(_NOT_FOUND, "There is no finding with this id.")
     store = store_of(request)
     try:
@@ -228,7 +236,7 @@ async def get_finding(
     logger.info("finding read", extra={"operator": operator.name, "finding_id": finding_id})
     return FindingDetail.model_validate(
         {
-            **_fields(finding),
+            **finding_fields(finding),
             "evidence": [
                 StoredEventModel(received_at=stored.received_at, event=json.loads(stored.document))
                 for stored in evidence

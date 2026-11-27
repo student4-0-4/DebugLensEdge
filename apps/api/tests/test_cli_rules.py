@@ -32,9 +32,42 @@ def test_the_example_rules_are_valid(capsys: pytest.CaptureFixture[str]) -> None
         "yes",
         "authentication.toml",
     ]
-    assert len(lines) == 9
+    assert len(lines) == 9 + 1 + 4  # the rules, a blank line, and the hypothesis rules
+    assert lines[9] == ""
+    assert lines[10].split() == [
+        "HYPOTHESIS",
+        "ID",
+        "CAUSE",
+        "EFFECT",
+        "MAX",
+        "DELAY",
+        "SAME",
+        "DEVICE",
+        "FILE",
+    ]
+    assert lines[11].split() == [
+        "health.heat-causes-errors",
+        "health.overheating",
+        "health.error-burst",
+        "1800",
+        "s",
+        "yes",
+        "hypotheses.toml",
+    ]
     assert f"Rules directory: {EXAMPLE_RULES}" in err
-    assert "8 rules in 3 files are valid; 7 are enabled." in err
+    assert "8 rules and 3 hypotheses in 4 files are valid; 7 rules are enabled." in err
+
+
+def test_without_hypothesis_rules_only_rules_are_listed(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    (tmp_path / "auth.toml").write_bytes((EXAMPLE_RULES / "authentication.toml").read_bytes())
+
+    code, out, err = run(capsys, "rules", "check", str(tmp_path))
+
+    assert code == 0
+    assert len(out.splitlines()) == 3
+    assert "2 rules in 1 file are valid; 1 is enabled." in err
 
 
 def test_the_configured_directory_is_checked_by_default(
@@ -99,4 +132,4 @@ def test_the_server_refuses_to_start_with_invalid_rules(
 
     assert code == 2
     assert "Invalid detection rules (DEBUGLENS_API_RULES_DIR):" in err
-    assert "bad.toml: rules: must hold at least one [[rules]] table" in err
+    assert "bad.toml: rules: must hold at least one [[rules]] or [[hypotheses]] table" in err

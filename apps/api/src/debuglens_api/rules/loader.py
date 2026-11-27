@@ -1,10 +1,11 @@
-"""Reading rule files: TOML documents in the rule format version 1 (ADR-012).
+"""Reading rule files: TOML documents in the rule format version 1 (ADR-012, ADR-013).
 
 Every ``*.toml`` file in the rules directory holds ``format_version = 1`` and
-one or more ``[[rules]]`` tables. ``schemas/rules-v1.schema.json`` describes
-the same structure. Files are parsed with the standard library's ``tomllib``:
-they are data and are never executed. Problems are collected across all files
-and reported together, each naming the file and the key it concerns.
+one or more ``[[rules]]`` tables, ``[[hypotheses]]`` tables, or both.
+``schemas/rules-v1.schema.json`` describes the same structure. Files are
+parsed with the standard library's ``tomllib``: they are data and are never
+executed. Problems are collected across all files and reported together, each
+naming the file and the key it concerns.
 """
 
 import math
@@ -17,6 +18,7 @@ from typing import Final
 from debuglens import Severity
 from debuglens_api.rules.model import (
     ATTRIBUTE_PREFIX,
+    DEFAULT_MAX_DELAY_SECONDS,
     DEFAULT_WINDOW_SECONDS,
     FIELDS,
     LIST_OPERATORS,
@@ -24,8 +26,10 @@ from debuglens_api.rules.model import (
     ORDER_OPERATORS,
     TEXT_OPERATORS,
     Condition,
+    HypothesisRule,
     Operator,
     Rule,
+    RuleFile,
     RuleSet,
     Scalar,
     ValueKind,
@@ -35,6 +39,8 @@ FORMAT_VERSION: Final = 1
 MAX_FILE_BYTES: Final = 256 * 1024
 MAX_FILES: Final = 200
 MAX_RULES: Final = 500
+MAX_HYPOTHESES: Final = 500
+MAX_DELAY_SECONDS: Final = 86_400
 MAX_CONDITIONS: Final = 32
 MAX_LIST_ITEMS: Final = 256
 MAX_TEXT_LENGTH: Final = 1024
@@ -46,7 +52,7 @@ MAX_ATTRIBUTE_NAME_LENGTH: Final = 128
 RULE_ID_PATTERN: Final = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
 ATTRIBUTE_NAME_PATTERN: Final = re.compile(r"[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*")
 
-DOCUMENT_KEYS: Final = ("format_version", "rules")
+DOCUMENT_KEYS: Final = ("format_version", "hypotheses", "rules")
 RULE_KEYS: Final = (
     "description",
     "enabled",
@@ -56,6 +62,18 @@ RULE_KEYS: Final = (
     "threshold",
     "title",
     "window_seconds",
+)
+HYPOTHESIS_KEYS: Final = (
+    "cause",
+    "description",
+    "effect",
+    "id",
+    "max_delay_seconds",
+    "same_device",
+    "title",
+)
+_ID_RULES: Final = (
+    "1 to 64 lowercase letters, digits, '.', '_', or '-', starting with a letter or digit"
 )
 MATCH_KEYS: Final = (*sorted(FIELDS), "attributes")
 _SEVERITIES: Final = tuple(severity.value for severity in Severity)
@@ -96,17 +114,32 @@ def load_rules(directory: Path | None) -> RuleSet:
         raise RuleError([f"the rules directory holds more than {MAX_FILES} rule files"])
     problems: list[str] = []
     rules: list[Rule] = []
+    hypotheses: list[HypothesisRule] = []
     for path in paths:
         try:
-            rules.extend(parse_rule_document(_read(path), path.name))
+            content = parse_rule_document(_read(path), path.name)
         except RuleError as error:
             problems.extend(error.problems)
-    problems.extend(_duplicate_ids(rules))
+            continue
+        rules.extend(content.rules)
+        hypotheses.extend(content.hypotheses)
+    problems.extend(_duplicate_ids([*rules, *hypotheses]))
+    problems.extend(_unknown_references(hypotheses, {rule.rule_id for rule in rules}))
     if len(rules) > MAX_RULES:
         problems.append(f"the rule files hold {len(rules)} rules; at most {MAX_RULES} are allowed")
+    if len(hypotheses) > MAX_HYPOTHESES:
+        problems.append(
+            f"the rule files hold {len(hypotheses)} hypotheses; at most {MAX_HYPOTHESES} "
+            "are allowed"
+        )
     if problems:
         raise RuleError(problems)
-    return RuleSet(rules=tuple(rules), directory=directory, files=tuple(p.name for p in paths))
+    return RuleSet(
+        rules=tuple(rules),
+        hypotheses=tuple(hypotheses),
+        directory=directory,
+        files=tuple(p.name for p in paths),
+    )
 
 
 def _read(path: Path) -> dict[str, object]:
@@ -124,7 +157,7 @@ def _read(path: Path) -> dict[str, object]:
         raise RuleError([f"{path.name}: is not valid TOML: {error}"]) from None
 
 
-def _duplicate_ids(rules: Sequence[Rule]) -> list[str]:
+def _duplicate_ids(rules: Sequence[Rule | HypothesisRule]) -> list[str]:
     first_source: dict[str, str] = {}
     problems: list[str] = []
     for rule in rules:
@@ -138,13 +171,28 @@ def _duplicate_ids(rules: Sequence[Rule]) -> list[str]:
     return problems
 
 
-def parse_rule_document(document: Mapping[str, object], source: str) -> list[Rule]:
-    """The rules of one parsed rule file.
+def _unknown_references(hypotheses: Sequence[HypothesisRule], rule_ids: set[str]) -> list[str]:
+    problems: list[str] = []
+    for hypothesis in hypotheses:
+        for role, rule_id in (("cause", hypothesis.cause), ("effect", hypothesis.effect)):
+            if rule_id not in rule_ids:
+                problems.append(
+                    f"{hypothesis.source}: hypothesis {hypothesis.rule_id!r}: {role} "
+                    f"{rule_id!r} is not the id of a rule in the rule files"
+                )
+    return problems
+
+
+def parse_rule_document(document: Mapping[str, object], source: str) -> RuleFile:
+    """The detection rules and hypothesis rules of one parsed rule file.
+
+    References between files (the rules that hypothesis rules name) are
+    checked by :func:`load_rules`, which sees every file.
 
     Args:
         document: The file's content as parsed by ``tomllib`` (or the
             equivalent JSON data).
-        source: The file's name, for messages and :attr:`Rule.source`.
+        source: The file's name, for messages and the rules' ``source``.
 
     Raises:
         RuleError: With every problem found in the document.
@@ -156,20 +204,36 @@ def parse_rule_document(document: Mapping[str, object], source: str) -> list[Rul
         problems.add("format_version", f"is required; use format_version = {FORMAT_VERSION}")
     elif isinstance(version, bool) or version != FORMAT_VERSION:
         problems.add("format_version", f"must be {FORMAT_VERSION}, the supported rule format")
-    tables = document.get("rules")
+    rule_tables = document.get("rules")
+    hypothesis_tables = document.get("hypotheses")
+    if rule_tables is None and hypothesis_tables is None:
+        problems.add("rules", "must hold at least one [[rules]] or [[hypotheses]] table")
     rules: list[Rule] = []
-    if not isinstance(tables, list) or not tables:
-        problems.add("rules", "must hold at least one [[rules]] table")
-    elif len(tables) > MAX_RULES:
-        problems.add("rules", f"must hold at most {MAX_RULES} rules")
-    else:
-        for index, table in enumerate(tables):
-            rule = _parse_rule(problems, f"rules[{index}]", table, source)
+    if rule_tables is not None:
+        for path, table in _tables(problems, "rules", rule_tables, MAX_RULES):
+            rule = _parse_rule(problems, path, table, source)
             if rule is not None:
                 rules.append(rule)
+    hypotheses: list[HypothesisRule] = []
+    if hypothesis_tables is not None:
+        for path, table in _tables(problems, "hypotheses", hypothesis_tables, MAX_HYPOTHESES):
+            hypothesis = _parse_hypothesis(problems, path, table, source)
+            if hypothesis is not None:
+                hypotheses.append(hypothesis)
     if problems.items:
         raise RuleError(problems.items)
-    return rules
+    return RuleFile(rules=tuple(rules), hypotheses=tuple(hypotheses))
+
+
+def _tables(problems: _Problems, key: str, value: object, most: int) -> list[tuple[str, object]]:
+    """The tables of an array of tables, with their paths; problems if it is not one."""
+    if not isinstance(value, list) or not value:
+        problems.add(key, f"must hold at least one [[{key}]] table")
+        return []
+    if len(value) > most:
+        problems.add(key, f"must hold at most {most} tables")
+        return []
+    return [(f"{key}[{index}]", table) for index, table in enumerate(value)]
 
 
 def _check_keys(
@@ -190,11 +254,7 @@ def _parse_rule(problems: _Problems, path: str, table: object, source: str) -> R
     if isinstance(rule_id, str) and RULE_ID_PATTERN.fullmatch(rule_id):
         path = f"{path} ({rule_id})"
     else:
-        problems.add(
-            f"{path}.id",
-            "is required: 1 to 64 lowercase letters, digits, '.', '_', or '-', "
-            "starting with a letter or digit",
-        )
+        problems.add(f"{path}.id", f"is required: {_ID_RULES}")
     _check_keys(problems, path, table, RULE_KEYS)
     title = _text(problems, f"{path}.title", table.get("title"), MAX_TITLE_LENGTH, required=True)
     description = _text(
@@ -234,6 +294,64 @@ def _parse_rule(problems: _Problems, path: str, table: object, source: str) -> R
         window_seconds=window,
         source=source,
     )
+
+
+def _parse_hypothesis(
+    problems: _Problems, path: str, table: object, source: str
+) -> HypothesisRule | None:
+    if not isinstance(table, dict):
+        problems.add(path, "must be a table")
+        return None
+    found_before = len(problems.items)
+    rule_id = table.get("id")
+    if isinstance(rule_id, str) and RULE_ID_PATTERN.fullmatch(rule_id):
+        path = f"{path} ({rule_id})"
+    else:
+        problems.add(f"{path}.id", f"is required: {_ID_RULES}")
+    _check_keys(problems, path, table, HYPOTHESIS_KEYS)
+    title = _text(problems, f"{path}.title", table.get("title"), MAX_TITLE_LENGTH, required=True)
+    description = _text(
+        problems, f"{path}.description", table.get("description"), MAX_DESCRIPTION_LENGTH
+    )
+    cause = _rule_reference(problems, f"{path}.cause", table.get("cause"))
+    effect = _rule_reference(problems, f"{path}.effect", table.get("effect"))
+    if cause is not None and cause == effect:
+        problems.add(f"{path}.effect", "must name another rule than cause")
+    max_delay = _bounded_integer(
+        problems,
+        f"{path}.max_delay_seconds",
+        table.get("max_delay_seconds", DEFAULT_MAX_DELAY_SECONDS),
+        MAX_DELAY_SECONDS,
+    )
+    same_device = table.get("same_device", True)
+    if not isinstance(same_device, bool):
+        problems.add(f"{path}.same_device", "must be true or false")
+    if (
+        len(problems.items) > found_before
+        or not isinstance(rule_id, str)
+        or title is None
+        or cause is None
+        or effect is None
+        or not isinstance(same_device, bool)
+    ):
+        return None
+    return HypothesisRule(
+        rule_id=rule_id,
+        title=title,
+        cause=cause,
+        effect=effect,
+        description=description,
+        max_delay_seconds=max_delay,
+        same_device=same_device,
+        source=source,
+    )
+
+
+def _rule_reference(problems: _Problems, path: str, value: object) -> str | None:
+    if isinstance(value, str) and RULE_ID_PATTERN.fullmatch(value):
+        return value
+    problems.add(path, "is required: the id of a rule in the rule files")
+    return None
 
 
 def _text(

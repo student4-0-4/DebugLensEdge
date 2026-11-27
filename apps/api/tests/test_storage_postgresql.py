@@ -13,8 +13,14 @@ import pytest
 from postgresql_testing import PostgresqlDatabase
 
 import debuglens_api.storage.postgresql as postgresql_module
-from debuglens import Event, Source, TelemetryPayload
-from debuglens_api.storage.base import EventQuery, StoreError
+from debuglens import Correlation, Event, LogPayload, Severity, Source, TelemetryPayload
+from debuglens_api.correlation.engine import correlate_pending_evidence
+from debuglens_api.storage.base import (
+    EventQuery,
+    IncidentQuery,
+    StoreError,
+    microseconds_since_epoch,
+)
 from debuglens_api.storage.postgresql import (
     SCHEMA_VERSION,
     PostgresqlStore,
@@ -23,6 +29,8 @@ from debuglens_api.storage.postgresql import (
 
 NOW = datetime(2026, 11, 25, 12, 0, tzinfo=UTC)
 HASH_A = "a" * 64
+TRACE = "4bf92f3577b34da6a3ce929d0e0e4736"
+FINDING_ID = "0193f0c2-8e21-7f40-a1b2-c3d4e5f6a7b8"
 
 
 def reading(device_id: str = "node-1") -> Event:
@@ -138,10 +146,15 @@ def test_opening_creates_the_current_schema(postgresql: PostgresqlDatabase) -> N
 
     assert version == [(SCHEMA_VERSION,)]
     assert [name for (name,) in tables] == [
+        "correlation_queue",
         "debuglens_schema",
         "devices",
         "events",
+        "finding_references",
         "findings",
+        "hypotheses",
+        "incident_aliases",
+        "incidents",
         "operators",
         "rule_matches",
         "rule_queue",
@@ -150,9 +163,13 @@ def test_opening_creates_the_current_schema(postgresql: PostgresqlDatabase) -> N
         "events_by_device_and_time",
         "events_by_time",
         "events_by_kind_and_receipt",
+        "events_by_trace",
         "findings_by_rule_and_device",
+        "findings_by_incident",
         "rule_matches_by_device_and_time",
         "rule_matches_by_event",
+        "rule_matches_by_finding_and_time",
+        "finding_references_by_value",
     } <= {name for (name,) in indexes}
 
 
@@ -212,7 +229,70 @@ def test_a_version_1_database_is_migrated_and_keeps_its_data(
     with postgresql.connect() as connection:
         version = connection.execute("SELECT version FROM debuglens_schema").fetchall()
     assert version == [(SCHEMA_VERSION,)]
-    assert SCHEMA_VERSION == 2
+    assert SCHEMA_VERSION == 3
+
+
+def test_a_version_2_database_is_migrated_and_its_findings_are_correlated(
+    postgresql: PostgresqlDatabase,
+) -> None:
+    event = Event(
+        name="app.io_error",
+        source=Source(device_id="node-1"),
+        payload=LogPayload(message="I/O error"),
+        severity=Severity.ERROR,
+        occurred_at=NOW,
+        correlation=Correlation(trace_id=TRACE),
+    )
+    moment = microseconds_since_epoch(event.occurred_at)
+    with postgresql.connect() as connection:
+        connection.execute(postgresql_module._CREATE_VERSION_TABLE)
+        connection.execute("INSERT INTO debuglens_schema (version) VALUES (2)")
+        for migration in postgresql_module._MIGRATIONS[:2]:
+            for statement in migration:
+                connection.execute(statement)
+        connection.execute(
+            "INSERT INTO devices (device_id, token_hash, created_at) VALUES (%s, %s, %s)",
+            ("node-1", HASH_A, NOW),
+        )
+        connection.execute(
+            "INSERT INTO events (event_id, device_id, kind, name, severity, occurred_at_us, "
+            "received_at, document) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+            (
+                str(event.event_id),
+                "node-1",
+                "log",
+                event.name,
+                "error",
+                moment,
+                NOW,
+                event.to_json(),
+            ),
+        )
+        connection.execute(
+            "INSERT INTO findings (finding_id, rule_id, title, severity, device_id, "
+            "first_seen_us, last_seen_us, created_at, updated_at) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            (FINDING_ID, "app.errors", "Errors", "error", "node-1", moment, moment, NOW, NOW),
+        )
+        connection.execute(
+            "INSERT INTO rule_matches (rule_id, event_id, device_id, occurred_at_us, finding_id) "
+            "VALUES (%s, %s, %s, %s, %s)",
+            ("app.errors", str(event.event_id), "node-1", moment, FINDING_ID),
+        )
+
+    store = open_store(postgresql)
+    try:
+        assert store.count_pending_evidence() == 1  # the existing finding is queued
+        correlate_pending_evidence(store, (), NOW)
+        [incident] = store.query_incidents(IncidentQuery(limit=10)).incidents
+        assert incident.finding_count == 1
+        store.check()
+    finally:
+        store.close()
+
+    with postgresql.connect() as connection:
+        indexed = connection.execute("SELECT trace_id FROM events").fetchall()
+    assert indexed == [(TRACE,)]
 
 
 def test_the_check_notices_a_schema_changed_underneath(postgresql: PostgresqlDatabase) -> None:

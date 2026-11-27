@@ -16,7 +16,7 @@ DebugLens Edge is a **defensive** tool. These commitments hold in every phase:
 | No unnecessary external telemetry         | No analytics or phone-home code. FastAPI's native OpenTelemetry support is switched off, including environment-driven exporter auto-configuration; no telemetry SDK or exporter is installed (`apps/api/tests/test_telemetry.py`). The dashboard loads no external resources. The SDK only contacts the API URL its user configures. |
 | No automatic network scanning             | No discovery or scanning code exists. Ingestion is push-based: devices send events; the platform never connects to them ([ADR-006](../architecture/decisions/ADR-006-data-flow.md)). |
 | No remote device commands                 | Data flows one way, from devices to the platform; no command endpoints exist or are planned. Ingestion responses only report what happened to the submitted events. The MQTT bridge only subscribes and acknowledges; it never publishes to the broker. |
-| No automatic remediation                  | Findings and hypotheses are advisory only ([ADR-005](../architecture/decisions/ADR-005-optional-ai.md), [ADR-006](../architecture/decisions/ADR-006-data-flow.md)). |
+| No automatic remediation                  | Findings and hypotheses are advisory only ([ADR-005](../architecture/decisions/ADR-005-optional-ai.md), [ADR-006](../architecture/decisions/ADR-006-data-flow.md), [ADR-013](../architecture/decisions/ADR-013-correlation-and-hypotheses.md)). |
 | No execution of imported content          | Imported content is parsed as JSON data only, by the SDK's hardened parser (below), and stored as data. Values reach SQL only as bound parameters. Ruff's `flake8-bandit` rules (`S`) reject `eval`, `exec`, unsafe `pickle`/`yaml` loading, SQL queries assembled with string formatting, and shell execution in Python code. Detection rules are declarative TOML data, read with the standard library's `tomllib` and never executed (below). |
 | No unnecessary data collection            | Request logs record method, path, status, and duration only; client addresses, query strings, headers, and bodies are never logged, and uvicorn's access log is disabled (verified against a real server process in `apps/api/tests/test_server_process.py`). Event validation logs only the outcome and the number of issues; ingestion logs only the device id and counts. Tokens and event content never appear in logs (tested). Configuration errors, validation issues, and problem details never echo input values. The event contract forbids raw personal identifiers, and the SDK redacts common secrets and e-mail addresses before sending. |
 
@@ -143,6 +143,27 @@ DebugLens Edge is a **defensive** tool. These commitments hold in every phase:
 - Evaluation logs the rule id, device id, and number of evidence events of each
   new finding, never event content (tested on a real server process).
 
+**Correlation and hypotheses** ([ADR-013](../architecture/decisions/ADR-013-correlation-and-hypotheses.md))
+
+- Correlation works only on stored data. It reads the trace id and the parent
+  event id of evidence events from their stored documents and uses them only
+  if they have the contract's formats (32 lowercase hex digits; a UUID).
+- Devices are grouped only through explicit links that they sent (shared trace
+  ids, parent events), never by time alone; a device cannot pull another
+  device's findings into its incident without sharing such a link. As trace
+  context comes from devices, a device that knows another device's trace id
+  can link its own findings to that device's incident; this affects how
+  findings are grouped, never what is stored or who may read it.
+- Work is bounded: batches of 100 queued evidence events, one transaction each,
+  one correlator or rule evaluator at a time; at most 200 findings and 20
+  traces analyzed per incident, 20 hypotheses per incident, and 50 cited events
+  per hypothesis. A failing batch is rolled back, stays queued, and is retried
+  after 30 seconds.
+- Hypotheses are deterministic and advice for operators: they carry no numeric
+  confidence, trigger nothing on devices, and cannot be changed over HTTP.
+  Hypothesis rules are declarative data in the rule files, checked like rules.
+- Correlation logs incident ids and counts, never event content or trace ids.
+
 **MQTT bridge** ([ADR-009](../architecture/decisions/ADR-009-mqtt-bridge.md))
 
 - Reaches the API only through `POST /api/v1/events` with the SDK's
@@ -176,10 +197,10 @@ DebugLens Edge is a **defensive** tool. These commitments hold in every phase:
   element (tested with markup in a log message).
 - Only `VITE_`-prefixed variables are exposed to browser code, and none may hold
   secrets.
-- Empty states state plainly when a capability is missing. In particular, the
-  Incidents page says that an empty list does not mean devices are secure, and
-  the Devices and Events pages ask for a sign-in instead of showing an empty
-  list to visitors who are not signed in.
+- Empty states state plainly what they mean. In particular, an empty incident
+  list says that it does not mean devices are healthy or secure, and the pages
+  of stored data ask for a sign-in instead of showing an empty list to visitors
+  who are not signed in.
 
 **Supply chain**
 
@@ -208,7 +229,7 @@ DebugLens Edge is a **defensive** tool. These commitments hold in every phase:
 | PostgreSQL role separation           | The API uses one PostgreSQL role for migrations and requests, so the role must be allowed to create tables in its schema. Give it a dedicated database and nothing else. |
 | Security headers (CSP, HSTS) for the served dashboard | Configure them at the reverse proxy for now; documented when the API serves the dashboard. |
 | Audit logging                        | Registration, rotation, and revocation times are kept per device and operator in the database, and operator queries are logged with the operator's name; a dedicated audit log of administration and deletions is planned together with operator roles. |
-| Retention of findings                | Findings stay until their device is deleted; retention deletes only their evidence events. Rule matches below a threshold stay until their events are deleted. |
+| Retention of findings and incidents  | Findings stay until their device is deleted, and incidents until a device whose findings they hold is deleted; retention deletes only evidence events and trace context. Rule matches below a threshold stay until their events are deleted. Hypotheses keep a snapshot of their cause event (device, name, severity, time) after the event itself expires. |
 | Rule changes                         | Rule files change on the API host and apply after a restart; nothing records who changed a rule. Keep the rules directory writable only by the account that administers the API, and under version control where possible. |
 | Broker access control                | The MQTT bridge trusts the topic to identify the device. Configure the broker so that each device can publish only to its own `debuglens/v1/<device-id>/events` topic (for example a Mosquitto `pattern write debuglens/v1/%u/events` ACL); otherwise a device could send events in another device's name. |
 | Bridge token file                    | Holds the plaintext token of every device the bridge serves. Restrict it to the bridge's account (`chmod 600`) and keep it out of backups that others can read. |

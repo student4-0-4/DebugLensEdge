@@ -3,13 +3,14 @@
 The HTTP API service of [DebugLens Edge](../../README.md), built with FastAPI
 and Pydantic v2.
 
-> **Status: Phase 5.** The service ingests event batches from registered
+> **Status: Phase 6.** The service ingests event batches from registered
 > devices, stores them in a local SQLite database or in PostgreSQL (validated
 > with the [Python SDK](../../packages/python-sdk/README.md)'s event model),
-> evaluates detection rules that turn stored events into findings, lets
-> signed-in operators read devices, events, rules, and findings, and deletes
-> expired events when retention is configured. Incident endpoints are planned
-> (see the [roadmap](../../ROADMAP.md)) and intentionally do not exist yet.
+> evaluates detection rules that turn stored events into findings, groups
+> related findings into incidents with root-cause hypotheses, lets signed-in
+> operators read devices, events, rules, findings, and incidents, and deletes
+> expired events when retention is configured. Exporting incidents is planned
+> (see the [roadmap](../../ROADMAP.md)) and intentionally does not exist yet.
 
 ## Endpoints
 
@@ -22,9 +23,11 @@ and Pydantic v2.
 | GET    | `/api/v1/operators/me`     | operator | Names the signed-in operator.                       |
 | GET    | `/api/v1/devices`          | operator | Lists devices with status, event count, and last receipt. |
 | GET    | `/api/v1/events`           | operator | Lists stored events, newest first, with filters and cursor pagination. |
-| GET    | `/api/v1/rules`            | operator | Lists the loaded detection rules with their conditions and findings. |
+| GET    | `/api/v1/rules`            | operator | Lists the loaded detection rules with their conditions and findings, and the hypothesis rules. |
 | GET    | `/api/v1/findings`         | operator | Lists findings, newest first, by rule, device, and minimum severity. |
 | GET    | `/api/v1/findings/{finding_id}` | operator | One finding with up to 100 of its evidence events. |
+| GET    | `/api/v1/incidents`        | operator | Lists incidents, newest first, by device and minimum severity. |
+| GET    | `/api/v1/incidents/{incident_id}` | operator | One incident with its findings, hypotheses, cited events, and trace context. |
 | GET    | `/api/openapi.json`        | none     | OpenAPI document (development default only).        |
 | GET    | `/api/docs`                | none     | Swagger UI (development default only; loads its assets from a CDN). |
 
@@ -33,8 +36,9 @@ echo request input. The contracts are documented in
 [docs/api/contracts.md](../../docs/api/contracts.md), the design in
 [ADR-008](../../docs/architecture/decisions/ADR-008-authenticated-ingestion.md),
 [ADR-010](../../docs/architecture/decisions/ADR-010-operator-access-and-retention.md),
-[ADR-011](../../docs/architecture/decisions/ADR-011-postgresql-storage.md), and
-[ADR-012](../../docs/architecture/decisions/ADR-012-detection-rules.md).
+[ADR-011](../../docs/architecture/decisions/ADR-011-postgresql-storage.md),
+[ADR-012](../../docs/architecture/decisions/ADR-012-detection-rules.md), and
+[ADR-013](../../docs/architecture/decisions/ADR-013-correlation-and-hypotheses.md).
 
 ## Running
 
@@ -107,7 +111,8 @@ uv run debuglens-api devices delete greenhouse-node-07 --yes   # device and all 
 ```
 
 Without `--yes`, `devices delete` only says how many events and findings it
-would delete.
+would delete. Deleting a device also deletes the incidents that its findings
+belong to; the other devices' findings in those incidents are grouped again.
 
 The token is the only output on standard output, so it can be captured, for
 example with `TOKEN=$(uv run debuglens-api devices add node-2)` in POSIX shells
@@ -181,6 +186,40 @@ changing a rule does not evaluate events that are already stored. The format,
 its fields and operators, and how findings form are specified in
 [docs/api/contracts.md](../../docs/api/contracts.md#detection-rule-format-v1).
 
+## Incidents and hypotheses
+
+The API groups related findings into incidents in the background, a few
+seconds after the findings change:
+
+- findings of one device whose activity is at most the correlation window
+  apart (`DEBUGLENS_API_CORRELATION_WINDOW_SECONDS`, 30 minutes by default);
+- findings of any devices whose evidence events share a W3C trace id
+  (`correlation.trace_id`) or a parent event (`correlation.parent_event_id`).
+
+Each incident gets root-cause hypotheses, strongest first, that cite the
+events they rest on: a declared relation between two rules, the first event of
+severity warning or higher in a trace of the evidence, or the finding that
+started first. Relations are declared in the rule files as `[[hypotheses]]`
+tables:
+
+```toml
+[[hypotheses]]
+id = "health.heat-causes-errors"
+title = "Overheating may cause application errors"
+cause = "health.overheating"   # rule ids
+effect = "health.error-burst"
+max_delay_seconds = 1800        # the effect starts at most 30 minutes after the cause
+```
+
+`rules check` validates them with the rules: `cause` and `effect` must name two
+rules of the rule files. Hypotheses are advice for people: nothing acts on
+them, and incidents cannot be changed over HTTP. Operators read incidents with
+`GET /api/v1/incidents` and `GET /api/v1/incidents/{incident_id}` or in the
+dashboard, which also shows the stored events of an incident's traces. The
+details are in
+[docs/api/contracts.md](../../docs/api/contracts.md#get-apiv1incidents) and
+[ADR-013](../../docs/architecture/decisions/ADR-013-correlation-and-hypotheses.md).
+
 ## Retention
 
 Events are kept until they are deleted, unless a retention period is set for
@@ -209,6 +248,7 @@ All settings come from environment variables prefixed with `DEBUGLENS_API_`
 | `DEBUGLENS_API_POSTGRESQL_PASSWORD`  | unset (a PostgreSQL password file may provide it) |
 | `DEBUGLENS_API_POSTGRESQL_ALLOW_INSECURE` | `false`: remote servers need verified TLS  |
 | `DEBUGLENS_API_RULES_DIR`            | unset: no detection rules are evaluated         |
+| `DEBUGLENS_API_CORRELATION_WINDOW_SECONDS` | `1800` (60 to 86400): one device's findings at most this far apart share an incident |
 | `DEBUGLENS_API_INGEST_RATE_LIMIT_PER_MINUTE` | `120` requests per device and minute    |
 | `DEBUGLENS_API_RETENTION_DAYS_TELEMETRY`, `..._LOG`, `..._SECURITY` | unset: keep events of that kind |
 
@@ -221,12 +261,15 @@ Logs go to standard output, one record per line: JSON by default, or readable
 text with `DEBUGLENS_API_LOG_FORMAT=console`. Each HTTP request produces one
 `request completed` record with method, path, status code, and duration;
 ingestion adds an `events ingested` record with the device id and counts, and
-operator queries an `events listed`, `devices listed`, `rules listed`, or
-`findings listed` record with the operator's name and the number of items. At
-startup, `detection rules loaded` gives the number of rule files and rules;
-each new finding is logged as `finding created` with its rule, device, and
-number of evidence events. Client addresses, query strings, headers, bodies,
-tokens, and event content are never logged.
+operator queries an `events listed`, `devices listed`, `rules listed`,
+`findings listed`, or `incidents listed` record with the operator's name and
+the number of items (or `finding read` and `incident read` with the id). At
+startup, `detection rules loaded` gives the number of rule files, rules, and
+hypothesis rules; each new finding is logged as `finding created` with its
+rule, device, and number of evidence events, and correlation logs
+`incident created` and `incidents merged` with incident ids. Client addresses,
+query strings, headers, bodies, tokens, trace ids, and event content are never
+logged.
 
 ## Exposing the API
 

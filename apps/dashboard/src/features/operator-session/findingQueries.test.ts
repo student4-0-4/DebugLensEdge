@@ -27,6 +27,17 @@ const RULE = {
   last_finding_at: '2026-11-25T13:00:00Z',
 }
 
+const RELATION = {
+  rule_id: 'heat-causes-errors',
+  title: 'Overheating may cause application errors',
+  description: null,
+  cause_rule_id: 'health.overheating',
+  effect_rule_id: 'health.error-burst',
+  max_delay_seconds: 1800,
+  same_device: true,
+  source: 'hypotheses.toml',
+}
+
 const FINDING = {
   finding_id: '0194a1b2-0000-7000-8000-000000000001',
   rule_id: 'auth.repeated-failures',
@@ -42,7 +53,7 @@ const FINDING = {
 
 describe('parseRules', () => {
   it('reads the rules and whether a rules directory is configured', () => {
-    const list = parseRules({ rules_configured: true, rules: [RULE] })
+    const list = parseRules({ rules_configured: true, rules: [RULE], hypothesis_rules: [] })
 
     expect(list?.configured).toBe(true)
     expect(list?.rules).toEqual([
@@ -60,25 +71,48 @@ describe('parseRules', () => {
         lastFindingAt: '2026-11-25T13:00:00Z',
       },
     ])
-    expect(parseRules({ rules_configured: false, rules: [] })).toEqual({
+    expect(parseRules({ rules_configured: false, rules: [], hypothesis_rules: [] })).toEqual({
       configured: false,
       rules: [],
+      hypothesisRules: [],
     })
   })
 
+  it('reads the hypothesis rules', () => {
+    const list = parseRules({ rules_configured: true, rules: [RULE], hypothesis_rules: [RELATION] })
+
+    expect(list?.hypothesisRules).toEqual([
+      {
+        ruleId: 'heat-causes-errors',
+        title: 'Overheating may cause application errors',
+        description: null,
+        causeRuleId: 'health.overheating',
+        effectRuleId: 'health.error-burst',
+        maxDelaySeconds: 1800,
+        sameDevice: true,
+        source: 'hypotheses.toml',
+      },
+    ])
+  })
+
   it.each([
-    { rules: [] },
-    { rules_configured: 'yes', rules: [] },
-    { rules_configured: true, rules: [{ ...RULE, severity: 'fatal' }] },
-    { rules_configured: true, rules: [{ ...RULE, threshold: -1 }] },
+    { rules: [], hypothesis_rules: [] },
+    { rules_configured: 'yes', rules: [], hypothesis_rules: [] },
+    { rules_configured: true, rules: [] },
+    { rules_configured: true, rules: [{ ...RULE, severity: 'fatal' }], hypothesis_rules: [] },
+    { rules_configured: true, rules: [{ ...RULE, threshold: -1 }], hypothesis_rules: [] },
     {
       rules_configured: true,
       rules: [{ ...RULE, conditions: [{ field: 'kind', operator: 'like', value: 'x' }] }],
+      hypothesis_rules: [],
     },
     {
       rules_configured: true,
       rules: [{ ...RULE, conditions: [{ field: 'kind', operator: 'equals', value: { x: 1 } }] }],
+      hypothesis_rules: [],
     },
+    { rules_configured: true, rules: [], hypothesis_rules: [{ ...RELATION, same_device: 'yes' }] },
+    { rules_configured: true, rules: [], hypothesis_rules: [{ ...RELATION, cause_rule_id: '' }] },
   ])('refuses a payload outside the contract: %o', (payload) => {
     expect(parseRules(payload)).toBeNull()
   })

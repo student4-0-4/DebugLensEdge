@@ -362,3 +362,70 @@ def test_a_server_with_rules_turns_events_into_findings(tmp_path: Path) -> None:
     assert device_token not in server.output
     assert operator_token not in server.output
     assert "canary-actor" not in server.output
+
+
+EXAMPLE_INCIDENT = (
+    Path(__file__).resolve().parents[3] / "examples" / "sdk" / "send_overheating_incident.py"
+)
+
+
+def _wait_for_incident(port: int, token: str) -> dict[str, object]:
+    """The first incident once it holds two findings and two hypotheses."""
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        _, body = _get_json(port, "/api/v1/incidents", token)
+        page = body["incidents"]
+        assert isinstance(page, list)
+        if page and (page[0]["finding_count"], page[0]["hypothesis_count"]) == (2, 2):
+            incident: dict[str, object] = page[0]
+            return incident
+        time.sleep(0.2)
+    pytest.fail("no incident with two findings and two hypotheses appeared")
+
+
+def test_a_server_correlates_the_example_story_into_an_incident(tmp_path: Path) -> None:
+    rules = tmp_path / "rules"
+    shutil.copytree(EXAMPLE_RULES, rules)
+    device_token = _register("gateway-01")
+    operator_token = _register("alice", "operators")
+
+    with _server(DEBUGLENS_API_RULES_DIR=str(rules)) as server:
+        sent = subprocess.run(
+            [sys.executable, str(EXAMPLE_INCIDENT)],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=60,
+            env={**os.environ, "DEBUGLENS_TOKEN": device_token, "DEBUGLENS_API_URL": server.url},
+        )
+        assert sent.returncode == 0, sent.stderr
+        assert "Delivered: 12, not accepted: 0" in sent.stdout
+        incident = _wait_for_incident(server.port, operator_token)
+        _, detail = _get_json(
+            server.port, f"/api/v1/incidents/{incident['incident_id']}", operator_token
+        )
+
+    assert incident["titles"] == ["Device overheating", "Burst of application errors"]
+    assert (incident["severity"], incident["device_ids"]) == ("error", ["gateway-01"])
+    findings = detail["findings"]
+    assert isinstance(findings, list)
+    overheating, burst = (finding["finding_id"] for finding in findings)
+    hypotheses = detail["hypotheses"]
+    assert isinstance(hypotheses, list)
+    declared, traced = hypotheses
+    assert declared["basis"] == "declared"
+    assert declared["relation"]["rule_id"] == "health.heat-causes-errors"
+    assert (declared["cause_finding_id"], declared["effect_finding_ids"]) == (overheating, [burst])
+    assert (traced["basis"], traced["cause_finding_id"]) == ("trace", None)
+    assert traced["cause_event"]["name"] == "fan.stalled"
+    assert traced["effect_finding_ids"] == [overheating, burst]
+    trace_events = detail["trace_events"]
+    assert isinstance(trace_events, list)
+    names = [item["event"]["name"] for item in trace_events]
+    assert names == ["fan.stalled", "sensor.temperature", *["storage.write_failed"] * 10]
+    records = server.records()
+    [loaded] = [r for r in records if r["message"] == "detection rules loaded"]
+    assert (loaded["rules"], loaded["hypothesis_rules"]) == (8, 3)
+    assert [r for r in records if r["message"] == "incident created"]
+    assert device_token not in server.output
+    assert operator_token not in server.output

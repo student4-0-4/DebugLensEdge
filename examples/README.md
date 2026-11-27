@@ -3,15 +3,17 @@
 Examples only use functionality that exists today: the SDK builds, validates,
 serializes, parses, redacts, and sends events; the API validates single events,
 stores batches from registered devices, directly or through the MQTT bridge,
-and turns them into findings with detection rules (see the
-[roadmap](../ROADMAP.md) for what is planned).
+turns them into findings with detection rules, and groups related findings
+into incidents with hypotheses (see the [roadmap](../ROADMAP.md) for what is
+planned).
 
 | Path                                                     | What it shows                                                                  |
 | -------------------------------------------------------- | ------------------------------------------------------------------------------ |
 | [`sdk/create_events.py`](sdk/create_events.py)           | Building telemetry, log, and security events; redaction; parsing untrusted JSON. |
 | [`sdk/send_events.py`](sdk/send_events.py)               | Sending events to a running API with `EventSender` (needs a registered device). |
 | [`sdk/send_login_failures.py`](sdk/send_login_failures.py) | Sending failed logins as security events, to try the detection rules.        |
-| [`rules/`](rules/)                                       | Example detection rules (rule format v1): authentication, security, device health. |
+| [`sdk/send_overheating_incident.py`](sdk/send_overheating_incident.py) | Sending a stalled fan, overheating, and application errors in one trace, to try correlation. |
+| [`rules/`](rules/)                                       | Example detection rules (rule format v1): authentication, security, device health, and hypothesis rules. |
 | [`mqtt/publish_events.py`](mqtt/publish_events.py)       | Publishing events as a device to an MQTT broker, for the MQTT bridge.          |
 | [`sdk/check_installation.py`](sdk/check_installation.py) | Verifies that the `debuglens` SDK is installed and importable.                 |
 | [`events/v1/`](events/v1/)                               | Sample events for each kind (telemetry, log, security) in contract v1.0.       |
@@ -81,7 +83,27 @@ uv run python examples/sdk/send_login_failures.py
 A few seconds later the rule `auth.repeated-failures` has a finding for
 `gateway-01`: see the dashboard's Findings page, or
 `GET /api/v1/findings` with an operator token
-(`uv run debuglens-api operators add <name>`).
+(`uv run debuglens-api operators add <name>`). The finding also becomes an
+incident of its own on the Incidents page.
+
+## Trying correlation
+
+With the API running on the example rules (as above) and `gateway-01`'s token
+in `DEBUGLENS_TOKEN`, send a short story in one W3C trace: a cooling fan stalls
+(a warning that no example rule matches), the device overheats, and an
+application fails ten times:
+
+```bash
+uv run python examples/sdk/send_overheating_incident.py
+```
+
+A few seconds later the Incidents page lists one incident with two findings,
+`Device overheating` and `Burst of application errors`, and two hypotheses:
+the declared relation `health.heat-causes-errors` from
+[`rules/hypotheses.toml`](rules/hypotheses.toml), and the trace order, whose
+first warning is the stalled fan. The incident's page also shows the events of
+the trace, including the fan event that no rule matched. Running the example
+again within 30 minutes adds to the same incident.
 
 ## Publishing events through MQTT
 

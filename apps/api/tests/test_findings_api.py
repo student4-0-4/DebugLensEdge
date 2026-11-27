@@ -94,6 +94,7 @@ def manual_evaluation(monkeypatch: pytest.MonkeyPatch) -> None:
         await asyncio.Event().wait()
 
     monkeypatch.setattr(app_module, "run_rule_evaluation", idle)
+    monkeypatch.setattr(app_module, "run_correlation", idle)
 
 
 @pytest.fixture
@@ -236,7 +237,7 @@ def test_without_a_rules_directory_no_rules_are_listed(
     with TestClient(create_app(Settings())) as client:
         body = get(client, "/api/v1/rules", token).json()
 
-    assert body == {"rules_configured": False, "rules": []}
+    assert body == {"rules_configured": False, "rules": [], "hypothesis_rules": []}
 
 
 def test_invalid_rule_files_stop_the_application(tmp_path: Path) -> None:

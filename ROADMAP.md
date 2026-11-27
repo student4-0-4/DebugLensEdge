@@ -92,13 +92,20 @@ only when its acceptance criteria are met and documented.
 - Read-only `GET /api/v1/rules` and `GET /api/v1/findings`, and the Rules and
   Findings pages in the dashboard. Example rules in `examples/rules/`.
 
-## Phase 6: Correlation and incident hypotheses (Planned, next)
+## Phase 6: Correlation and incident hypotheses (Done)
 
-- Correlation by device, time window, and trace context.
-- Root-cause hypotheses that cite their supporting evidence.
-- Incident views in the dashboard.
+- Incidents that group related findings: by device and time window
+  (`DEBUGLENS_API_CORRELATION_WINDOW_SECONDS`), and across devices by W3C trace
+  context and parent events, correlated in the background (ADR-013).
+- Deterministic root-cause hypotheses that cite their evidence: declared
+  relations between rules (`[[hypotheses]]` in the rule files), the first
+  warning or worse in a trace, and the order in time.
+- A trace index on stored events, so incidents show the events of their traces,
+  including events that no rule matched.
+- Read-only `GET /api/v1/incidents` and `GET /api/v1/incidents/{incident_id}`,
+  and the Incidents pages in the dashboard.
 
-## Phase 7: Incident Capsule (Planned)
+## Phase 7: Incident Capsule (Planned, next)
 
 - A self-contained, exportable bundle of the evidence, findings, and hypotheses
   for one incident, for sharing and offline review.

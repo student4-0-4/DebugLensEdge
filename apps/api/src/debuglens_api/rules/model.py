@@ -3,7 +3,8 @@
 A rule is data: conditions on event fields, the severity of the findings it
 produces, and how many matching events from one device must occur within a
 time window. Rules never execute code, and no condition uses a regular
-expression, so matching stays fast on hostile event text.
+expression, so matching stays fast on hostile event text. Hypothesis rules,
+also data, declare that one rule's findings can cause another's (ADR-013).
 """
 
 import math
@@ -31,6 +32,9 @@ ATTRIBUTE_PREFIX: Final = "attributes."
 """Conditions on attributes name their field ``attributes.<attribute name>``."""
 
 DEFAULT_WINDOW_SECONDS: Final = 300
+
+DEFAULT_MAX_DELAY_SECONDS: Final = 1800
+"""Default longest delay between a declared cause and its effect (ADR-013)."""
 
 
 class Operator(StrEnum):
@@ -298,16 +302,57 @@ class Rule:
 
 
 @dataclass(frozen=True, slots=True)
+class HypothesisRule:
+    """A declared relation: one rule's findings can cause another rule's (ADR-013).
+
+    Correlation proposes a hypothesis when an incident holds a finding of
+    ``cause`` that started no later than a finding of ``effect``, and the
+    effect started at most ``max_delay_seconds`` after the cause was last seen.
+
+    Attributes:
+        rule_id: Unique id; detection rules and hypothesis rules share one
+            namespace of ids.
+        title: Short statement of the relation; hypotheses carry it.
+        cause: Id of the rule whose findings may cause the effect.
+        effect: Id of the rule whose findings may be caused.
+        description: Optional explanation for operators.
+        max_delay_seconds: Longest time from the cause's last evidence to the
+            effect's first.
+        same_device: Whether cause and effect must concern the same device.
+        source: Name of the rule file.
+    """
+
+    rule_id: str
+    title: str
+    cause: str
+    effect: str
+    description: str | None = None
+    max_delay_seconds: int = DEFAULT_MAX_DELAY_SECONDS
+    same_device: bool = True
+    source: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class RuleFile:
+    """The content of one rule file: detection rules and hypothesis rules."""
+
+    rules: tuple[Rule, ...] = ()
+    hypotheses: tuple[HypothesisRule, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
 class RuleSet:
     """The rules loaded from the rules directory.
 
     Attributes:
-        rules: Every rule, ordered by file and position in the file.
+        rules: Every detection rule, ordered by file and position in the file.
+        hypotheses: Every hypothesis rule, ordered the same way.
         directory: The rules directory; None when none is configured.
         files: Names of the rule files that were read.
     """
 
     rules: tuple[Rule, ...] = ()
+    hypotheses: tuple[HypothesisRule, ...] = ()
     directory: Path | None = None
     files: tuple[str, ...] = ()
 

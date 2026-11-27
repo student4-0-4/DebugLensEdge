@@ -47,6 +47,7 @@ def test_there_are_example_rule_files() -> None:
     assert [path.name for path in EXAMPLES] == [
         "authentication.toml",
         "device-health.toml",
+        "hypotheses.toml",
         "security.toml",
     ]
 
@@ -56,7 +57,8 @@ def test_example_rule_files_conform_to_the_schema_and_load(path: Path) -> None:
     document = tomllib.loads(path.read_text(encoding="utf-8"))
 
     assert list(VALIDATOR.iter_errors(document)) == []
-    assert parse_rule_document(document, path.name)
+    content = parse_rule_document(document, path.name)
+    assert content.rules or content.hypotheses
 
 
 # -- the vocabulary is the same -------------------------------------------------
@@ -70,6 +72,18 @@ _TEST_DEFINITIONS = {
 
 def _operators(definition: str) -> set[str]:
     return set(DEFS[definition]["anyOf"][1]["properties"])
+
+
+def test_the_document_keys_are_the_same() -> None:
+    assert set(SCHEMA["properties"]) == set(loader.DOCUMENT_KEYS)
+
+
+def test_the_rule_keys_are_the_same() -> None:
+    assert set(DEFS["rule"]["properties"]) == set(loader.RULE_KEYS)
+
+
+def test_the_hypothesis_keys_are_the_same() -> None:
+    assert set(DEFS["hypothesis"]["properties"]) == set(loader.HYPOTHESIS_KEYS)
 
 
 def test_the_match_fields_are_the_same() -> None:
@@ -106,6 +120,16 @@ def test_enumerations_are_the_same(definition: str, values: list[str]) -> None:
     ("value", "expected"),
     [
         (SCHEMA["properties"]["rules"]["maxItems"], loader.MAX_RULES),
+        (SCHEMA["properties"]["hypotheses"]["maxItems"], loader.MAX_HYPOTHESES),
+        (
+            DEFS["hypothesis"]["properties"]["max_delay_seconds"]["maximum"],
+            loader.MAX_DELAY_SECONDS,
+        ),
+        (DEFS["hypothesis"]["properties"]["title"]["maxLength"], loader.MAX_TITLE_LENGTH),
+        (
+            DEFS["hypothesis"]["properties"]["description"]["maxLength"],
+            loader.MAX_DESCRIPTION_LENGTH,
+        ),
         (DEFS["rule"]["properties"]["threshold"]["maximum"], loader.MAX_THRESHOLD),
         (DEFS["rule"]["properties"]["window_seconds"]["maximum"], loader.MAX_WINDOW_SECONDS),
         (DEFS["rule"]["properties"]["title"]["maxLength"], loader.MAX_TITLE_LENGTH),
@@ -127,7 +151,7 @@ def test_limits_are_the_same(value: int, expected: int) -> None:
     ("pattern", "compiled", "samples"),
     [
         (
-            DEFS["rule"]["properties"]["id"]["pattern"],
+            DEFS["ruleId"]["pattern"],
             loader.RULE_ID_PATTERN,
             [
                 "a",
@@ -189,6 +213,27 @@ def match(document: Document) -> dict[str, Any]:
     return conditions
 
 
+def relation(**changes: object) -> dict[str, Any]:
+    """A hypothesis table, with ``changes`` applied (a None value removes the key)."""
+    table: dict[str, Any] = {
+        "id": "contract.relation",
+        "title": "Contract relation",
+        "cause": "contract.rule",
+        "effect": "contract.other",
+    }
+    for key, value in changes.items():
+        if value is None:
+            table.pop(key, None)
+        else:
+            table[key] = value
+    return table
+
+
+def only_hypotheses(document: Document, *tables: dict[str, Any]) -> None:
+    del document["rules"]
+    document["hypotheses"] = list(tables)
+
+
 @pytest.mark.parametrize(
     "change",
     [
@@ -206,6 +251,18 @@ def match(document: Document) -> dict[str, Any]:
                 {"name": "d", "starts_with": "eu-"},
             ]
         ),
+        lambda d: d.update(hypotheses=[relation()]),
+        lambda d: only_hypotheses(d, relation(), relation(id="contract.second")),
+        lambda d: d.update(
+            hypotheses=[
+                relation(
+                    description="Why the cause leads to the effect.",
+                    max_delay_seconds=86_400,
+                    same_device=False,
+                )
+            ]
+        ),
+        lambda d: d.update(hypotheses=[relation(max_delay_seconds=1)]),
     ],
 )
 def test_both_accept_valid_documents(change: Callable[[Document], object]) -> None:
@@ -245,6 +302,22 @@ def test_both_accept_valid_documents(change: Callable[[Document], object]) -> No
         lambda d: match(d).update(attributes=[{"name": "a", "contains": 1}]),
         lambda d: match(d).update(attributes=[{"name": "a", "below": "1"}]),
         lambda d: match(d).update(attributes=[{"name": "a", "equals": [1]}]),
+        lambda d: d.pop("rules"),
+        lambda d: d.update(hypotheses=[]),
+        only_hypotheses,
+        lambda d: d.update(hypotheses=[relation(cause=None)]),
+        lambda d: d.update(hypotheses=[relation(effect=None)]),
+        lambda d: d.update(hypotheses=[relation(title=None)]),
+        lambda d: d.update(hypotheses=[relation(title="\t")]),
+        lambda d: d.update(hypotheses=[relation(id="Upper")]),
+        lambda d: d.update(hypotheses=[relation(cause="Not a rule id")]),
+        lambda d: d.update(hypotheses=[relation(effect=3)]),
+        lambda d: d.update(hypotheses=[relation(max_delay_seconds=0)]),
+        lambda d: d.update(hypotheses=[relation(max_delay_seconds=86_401)]),
+        lambda d: d.update(hypotheses=[relation(max_delay_seconds=60.5)]),
+        lambda d: d.update(hypotheses=[relation(same_device="yes")]),
+        lambda d: d.update(hypotheses=[relation(severity="error")]),
+        lambda d: d.update(hypotheses=["contract.rule"]),
     ],
 )
 def test_both_refuse_invalid_documents(change: Callable[[Document], object]) -> None:
@@ -261,6 +334,7 @@ def test_both_refuse_invalid_documents(change: Callable[[Document], object]) -> 
         lambda d: match(d).update(
             attributes=[{"name": f"a{index}", "equals": index} for index in range(32)]
         ),
+        lambda d: d.update(hypotheses=[relation(effect="contract.rule")]),
     ],
 )
 def test_the_loader_enforces_rules_beyond_the_schema(change: Callable[[Document], object]) -> None:

@@ -20,6 +20,15 @@ def microseconds_since_epoch(value: datetime) -> int:
     return (value - _EPOCH) // timedelta(microseconds=1)
 
 
+def trace_id_of(event: Event) -> str | None:
+    """The event's W3C trace id, which the trace index records; None without one."""
+    return None if event.correlation is None else event.correlation.trace_id
+
+
+FAILURE_SEVERITIES: Final = (Severity.WARNING, Severity.ERROR, Severity.CRITICAL)
+"""Severities that count as failures for the trace-order hypotheses (ADR-013)."""
+
+
 class StoreError(Exception):
     """A storage operation failed for a reason the caller can act on."""
 
@@ -224,6 +233,159 @@ class RuleActivity:
     last_finding_at: datetime | None
 
 
+class ReferenceKind(StrEnum):
+    """What a finding's evidence refers to, for correlation (ADR-013)."""
+
+    TRACE = "trace"
+    """A W3C trace id (``correlation.trace_id``)."""
+    PARENT = "parent"
+    """The id of a parent event (``correlation.parent_event_id``)."""
+
+
+@dataclass(frozen=True, slots=True)
+class PendingEvidence:
+    """A finding waiting for correlation, with the evidence event it gained.
+
+    ``event_id`` and ``document`` are None when the finding has to be
+    correlated again without new evidence (after a device was deleted).
+    """
+
+    seq: int
+    finding_id: str
+    event_id: str | None
+    document: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class CorrelatedFinding:
+    """What correlation needs to know about a finding."""
+
+    finding_id: str
+    device_id: str
+    first_seen_us: int
+    last_seen_us: int
+    incident_id: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class EventSnapshot:
+    """The essentials of a stored event, kept with hypotheses that cite it."""
+
+    event_id: str
+    device_id: str
+    kind: EventKind
+    name: str
+    severity: Severity
+    occurred_at_us: int
+
+
+@dataclass(frozen=True, slots=True)
+class MemberFinding:
+    """A finding of an incident, with its earliest evidence event that is still stored."""
+
+    finding_id: str
+    rule_id: str
+    title: str
+    severity: Severity
+    device_id: str
+    first_seen_us: int
+    last_seen_us: int
+    first_event: EventSnapshot | None
+
+
+@dataclass(frozen=True, slots=True)
+class IncidentStats:
+    """Aggregates over all findings of an incident."""
+
+    severities: frozenset[Severity]
+    first_seen_us: int
+    last_seen_us: int
+    finding_count: int
+
+
+@dataclass(frozen=True, slots=True)
+class IncidentRecord:
+    """What correlation stores about an incident."""
+
+    severity: Severity
+    first_seen_us: int
+    last_seen_us: int
+    finding_count: int
+
+
+@dataclass(frozen=True, slots=True)
+class Incident:
+    """A group of related findings (ADR-013).
+
+    Attributes:
+        incident_id: The incident's id (a UUID that grows with time).
+        severity: The highest severity of its findings.
+        first_seen_us: ``occurred_at`` of its earliest evidence event.
+        last_seen_us: ``occurred_at`` of its latest evidence event.
+        finding_count: Number of its findings.
+        device_ids: Devices of its findings, ordered by id (at most
+            :data:`MAX_LISTED_DEVICES`).
+        device_count: Number of devices of its findings.
+        titles: Distinct titles of its findings, earliest first (at most
+            :data:`MAX_LISTED_TITLES`).
+        hypothesis_count: Number of its hypotheses.
+        created_at: When the incident was created.
+        updated_at: When its findings or hypotheses last changed.
+    """
+
+    incident_id: str
+    severity: Severity
+    first_seen_us: int
+    last_seen_us: int
+    finding_count: int
+    device_ids: tuple[str, ...]
+    device_count: int
+    titles: tuple[str, ...]
+    hypothesis_count: int
+    created_at: datetime
+    updated_at: datetime
+
+
+MAX_LISTED_DEVICES: Final = 10
+"""Devices named with an incident at most."""
+
+MAX_LISTED_TITLES: Final = 5
+"""Finding titles named with an incident at most."""
+
+
+@dataclass(frozen=True, slots=True)
+class IncidentQuery:
+    """Which incidents to list, newest first.
+
+    Attributes:
+        limit: Maximum number of incidents to return.
+        device_id: Only incidents with a finding of this device.
+        severities: Only incidents with one of these severities.
+        after: Continue after this incident id (from the previous page).
+    """
+
+    limit: int
+    device_id: str | None = None
+    severities: frozenset[Severity] | None = None
+    after: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class IncidentPage:
+    """One page of incidents and whether more follow."""
+
+    incidents: list[Incident]
+    has_more: bool
+
+
+@dataclass(frozen=True, slots=True)
+class TraceEvent:
+    """A stored event of an incident's traces, with the incident's findings it is evidence of."""
+
+    event: StoredEvent
+    finding_ids: tuple[str, ...]
+
+
 class DeviceStore(Protocol):
     """Registered devices and the hashes of their tokens."""
 
@@ -242,6 +404,8 @@ class DeviceStore(Protocol):
     def delete_device(self, device_id: str) -> int:
         """Delete a device, all its events, and its findings; return the number of events.
 
+        The incidents that its findings belong to are deleted as well; the
+        other findings of those incidents are queued for correlation again.
         Raises :class:`UnknownDeviceError`.
         """
         ...
@@ -296,7 +460,8 @@ class EventStore(Protocol):
 
         An event whose id is already stored is a duplicate if it was stored by
         the same device with identical content, and a conflict otherwise. Newly
-        stored events are queued for rule evaluation in the same transaction.
+        stored events are queued for rule evaluation in the same transaction,
+        and their trace ids are indexed.
         """
         ...
 
@@ -342,7 +507,10 @@ class RuleWork(Protocol):
         ...
 
     def create_finding(self, finding: NewFinding, event_ids: Sequence[str]) -> None:
-        """Record a finding with the rule's matches of these events as its evidence."""
+        """Record a finding with the rule's matches of these events as its evidence.
+
+        The evidence is queued for correlation.
+        """
         ...
 
     def add_to_finding(
@@ -353,7 +521,10 @@ class RuleWork(Protocol):
         span: tuple[int, int],
         now: datetime,
     ) -> None:
-        """Assign the rule's matches of these events to the finding and widen its span."""
+        """Assign the rule's matches of these events to the finding and widen its span.
+
+        The new evidence is queued for correlation.
+        """
         ...
 
     def mark_evaluated(self, event_ids: Sequence[str]) -> None:
@@ -393,8 +564,134 @@ class FindingStore(Protocol):
         ...
 
 
-class Store(DeviceStore, OperatorStore, EventStore, FindingStore, Protocol):
-    """A storage backend for devices, operators, events, and findings, as used by the service."""
+class CorrelationWork(Protocol):
+    """One step of correlation (ADR-013).
+
+    Everything happens in one transaction, and only one correlator or rule
+    evaluator works at a time, also across processes. Incidents group related
+    findings; each finding belongs to at most one incident.
+    """
+
+    def pending_evidence(self, limit: int) -> list[PendingEvidence]:
+        """Evidence that findings gained and correlation has not handled, oldest first."""
+        ...
+
+    def index_trace(self, event_id: str, trace_id: str) -> None:
+        """Record the event's trace id in the trace index, unless it is recorded already."""
+        ...
+
+    def add_reference(self, finding_id: str, kind: ReferenceKind, value: str) -> None:
+        """Record that the finding's evidence refers to a trace or a parent event (once)."""
+        ...
+
+    def finding(self, finding_id: str) -> CorrelatedFinding | None:
+        """The finding with its span and incident, if it still exists."""
+        ...
+
+    def incidents_near(self, device_id: str, start_us: int, end_us: int) -> set[str]:
+        """Incidents of the device's findings whose span overlaps the time range."""
+        ...
+
+    def linked_incidents(self, finding_id: str) -> set[str]:
+        """Incidents of the findings whose evidence is linked to this finding's evidence.
+
+        Evidence is linked when it shares a trace or a parent event, or when
+        one evidence event is the parent of the other.
+        """
+        ...
+
+    def create_incident(self, incident_id: str, now: datetime) -> None:
+        """Record a new, still empty incident."""
+        ...
+
+    def assign(self, finding_id: str, incident_id: str) -> None:
+        """Put the finding into the incident."""
+        ...
+
+    def merge(self, survivor: str, merged: Sequence[str]) -> None:
+        """Move the findings of the ``merged`` incidents into ``survivor`` and delete them.
+
+        Their ids, and the ids that were aliases of them, become aliases of
+        ``survivor``.
+        """
+        ...
+
+    def incident_stats(self, incident_id: str) -> IncidentStats:
+        """Aggregates over all findings of the incident."""
+        ...
+
+    def incident_findings(self, incident_id: str, limit: int) -> list[MemberFinding]:
+        """The incident's findings, earliest ``first_seen`` first (ties: by id)."""
+        ...
+
+    def incident_traces(self, incident_id: str, limit: int) -> list[str]:
+        """Trace ids that the evidence of the incident's findings refers to, in id order."""
+        ...
+
+    def first_failure(self, trace_id: str, start_us: int, end_us: int) -> EventSnapshot | None:
+        """The trace's earliest indexed event of severity warning or higher in the time range."""
+        ...
+
+    def trace_evidence(self, incident_id: str, trace_id: str) -> list[tuple[str, EventSnapshot]]:
+        """The incident's findings with evidence in the trace, each with its earliest one."""
+        ...
+
+    def save_incident(
+        self, incident_id: str, record: IncidentRecord, hypotheses: Sequence[str], now: datetime
+    ) -> None:
+        """Store the incident's aggregates and replace its hypotheses (JSON documents, by rank)."""
+        ...
+
+    def mark_correlated(self, seqs: Sequence[int]) -> None:
+        """Remove these entries from the correlation queue."""
+        ...
+
+
+class IncidentStore(Protocol):
+    """Correlation and the incidents it records (ADR-013)."""
+
+    def correlation_work(self) -> AbstractContextManager[CorrelationWork]:
+        """Start one step of correlation; committed when the block ends without error."""
+        ...
+
+    def count_pending_evidence(self) -> int:
+        """Number of evidence events waiting for correlation."""
+        ...
+
+    def query_incidents(self, query: IncidentQuery) -> IncidentPage:
+        """List incidents, newest first (by incident id, which grows with time)."""
+        ...
+
+    def get_incident(self, incident_id: str) -> Incident | None:
+        """The incident with this id, or the one an incident with this id was merged into."""
+        ...
+
+    def findings_of_incident(self, incident_id: str, limit: int) -> list[Finding]:
+        """The incident's findings, earliest ``first_seen`` first."""
+        ...
+
+    def hypotheses_of_incident(self, incident_id: str) -> list[str]:
+        """The incident's hypotheses as stored (JSON documents), strongest first."""
+        ...
+
+    def stored_events(self, event_ids: Sequence[str]) -> list[StoredEvent]:
+        """Those of these events that are still stored, oldest ``occurred_at`` first."""
+        ...
+
+    def trace_context(
+        self, incident_id: str, start_us: int, end_us: int, trace_limit: int, event_limit: int
+    ) -> tuple[list[str], list[TraceEvent]]:
+        """The incident's trace ids and the stored events of those traces in the time range.
+
+        Returns:
+            At most ``trace_limit`` trace ids in id order, and at most
+            ``event_limit`` events of those traces, oldest ``occurred_at`` first.
+        """
+        ...
+
+
+class Store(DeviceStore, OperatorStore, EventStore, FindingStore, IncidentStore, Protocol):
+    """A storage backend for devices, operators, events, findings, and incidents."""
 
     def check(self) -> None:
         """Verify that the store can be used. Raises :class:`StoreError`."""

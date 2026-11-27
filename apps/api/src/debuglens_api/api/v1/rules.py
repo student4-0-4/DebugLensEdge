@@ -1,7 +1,8 @@
 """The detection rules that the API evaluates, for signed-in operators; read-only (ADR-012).
 
-Rules come from rule files on the API host (``DEBUGLENS_API_RULES_DIR``) and
-cannot be changed over HTTP.
+Rules, and the hypothesis rules that correlation applies (ADR-013), come from
+rule files on the API host (``DEBUGLENS_API_RULES_DIR``) and cannot be changed
+over HTTP.
 """
 
 import logging
@@ -58,6 +59,23 @@ class RuleModel(BaseModel):
     )
 
 
+class HypothesisRuleModel(BaseModel):
+    """A declared relation: one rule's findings can cause another rule's (ADR-013)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    rule_id: str
+    title: str
+    description: str | None
+    cause_rule_id: str = Field(description="The rule whose findings may cause the effect.")
+    effect_rule_id: str = Field(description="The rule whose findings may be caused.")
+    max_delay_seconds: int = Field(
+        description="Longest time from the cause's last evidence event to the effect's first."
+    )
+    same_device: bool = Field(description="Whether cause and effect must concern one device.")
+    source: str = Field(description="Name of the rule file.")
+
+
 class RuleList(BaseModel):
     """The rules the API loaded at startup."""
 
@@ -67,6 +85,9 @@ class RuleList(BaseModel):
         description="Whether a rules directory is configured (DEBUGLENS_API_RULES_DIR)."
     )
     rules: list[RuleModel] = Field(description="Every loaded rule, by file and position.")
+    hypothesis_rules: list[HypothesisRuleModel] = Field(
+        description="Every loaded hypothesis rule, by file and position."
+    )
 
 
 @router.get("", summary="List the detection rules", responses=OPERATOR_RESPONSES)
@@ -105,4 +126,20 @@ async def list_rules(request: Request, operator: SignedInOperator) -> RuleList:
                 last_finding_at=None if stats is None else stats.last_finding_at,
             )
         )
-    return RuleList(rules_configured=rule_set.directory is not None, rules=rules)
+    return RuleList(
+        rules_configured=rule_set.directory is not None,
+        rules=rules,
+        hypothesis_rules=[
+            HypothesisRuleModel(
+                rule_id=relation.rule_id,
+                title=relation.title,
+                description=relation.description,
+                cause_rule_id=relation.cause,
+                effect_rule_id=relation.effect,
+                max_delay_seconds=relation.max_delay_seconds,
+                same_device=relation.same_device,
+                source=relation.source,
+            )
+            for relation in rule_set.hypotheses
+        ],
+    )

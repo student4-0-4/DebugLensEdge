@@ -4,6 +4,7 @@ import { AppShell } from '../components/layout/AppShell'
 import { DevicesPage } from '../pages/DevicesPage'
 import { EventsPage } from '../pages/EventsPage'
 import { FindingsPage } from '../pages/FindingsPage'
+import { IncidentPage } from '../pages/IncidentPage'
 import { IncidentsPage } from '../pages/IncidentsPage'
 import { NotFoundPage } from '../pages/NotFoundPage'
 import { OverviewPage } from '../pages/OverviewPage'
@@ -31,6 +32,7 @@ export const routes: RouteObject[] = [
           { path: 'events', element: <EventsPage /> },
           { path: 'findings', element: <FindingsPage /> },
           { path: 'incidents', element: <IncidentsPage /> },
+          { path: 'incidents/:incidentId', element: <IncidentPage /> },
           { path: 'rules', element: <RulesPage /> },
           { path: 'settings', element: <SettingsPage /> },
           { path: 'sign-in', element: <SignInPage /> },

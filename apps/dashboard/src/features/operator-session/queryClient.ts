@@ -2,6 +2,7 @@ import { apiConfig, apiUrl, type ApiConfig } from '../../lib/config'
 import { summarizeEvent } from './eventSummary'
 import {
   EVENT_KINDS,
+  HYPOTHESIS_BASES,
   RULE_OPERATORS,
   SEVERITIES,
   type ConditionScalar,
@@ -10,15 +11,25 @@ import {
   type EventKind,
   type EventPage,
   type EventRecord,
+  type EventSnapshot,
   type FindingDetail,
   type FindingFilters,
   type FindingPage,
   type FindingRecord,
+  type HypothesisBasis,
+  type HypothesisRecord,
+  type HypothesisRelation,
+  type HypothesisRuleInfo,
+  type IncidentDetail,
+  type IncidentFilters,
+  type IncidentPage,
+  type IncidentRecord,
   type RuleCondition,
   type RuleInfo,
   type RuleList,
   type RuleOperator,
   type Severity,
+  type TraceEventRecord,
 } from './types'
 
 export const OPERATOR_PATH = '/api/v1/operators/me'
@@ -26,8 +37,10 @@ export const DEVICES_PATH = '/api/v1/devices'
 export const EVENTS_PATH = '/api/v1/events'
 export const RULES_PATH = '/api/v1/rules'
 export const FINDINGS_PATH = '/api/v1/findings'
+export const INCIDENTS_PATH = '/api/v1/incidents'
 export const EVENTS_PAGE_SIZE = 50
 export const FINDINGS_PAGE_SIZE = 50
+export const INCIDENTS_PAGE_SIZE = 50
 
 export type QueryResult<T> =
   | { readonly kind: 'ok'; readonly data: T }
@@ -264,16 +277,46 @@ function parseRule(value: unknown): RuleInfo | null {
   }
 }
 
+function parseHypothesisRule(value: unknown): HypothesisRuleInfo | null {
+  if (
+    !isRecord(value) ||
+    !isNonEmptyString(value.rule_id) ||
+    !isNonEmptyString(value.title) ||
+    !isOptionalString(value.description) ||
+    !isNonEmptyString(value.cause_rule_id) ||
+    !isNonEmptyString(value.effect_rule_id) ||
+    !isCount(value.max_delay_seconds) ||
+    typeof value.same_device !== 'boolean' ||
+    !isNonEmptyString(value.source)
+  ) {
+    return null
+  }
+  return {
+    ruleId: value.rule_id,
+    title: value.title,
+    description: value.description,
+    causeRuleId: value.cause_rule_id,
+    effectRuleId: value.effect_rule_id,
+    maxDelaySeconds: value.max_delay_seconds,
+    sameDevice: value.same_device,
+    source: value.source,
+  }
+}
+
 /** Payload of `GET /api/v1/rules`. */
 export function parseRules(value: unknown): RuleList | null {
   if (!isRecord(value) || typeof value.rules_configured !== 'boolean') {
     return null
   }
-  if (!Array.isArray(value.rules)) {
+  if (!Array.isArray(value.rules) || !Array.isArray(value.hypothesis_rules)) {
     return null
   }
   const rules = value.rules.map(parseRule)
-  return rules.every((rule) => rule !== null) ? { configured: value.rules_configured, rules } : null
+  const hypothesisRules = value.hypothesis_rules.map(parseHypothesisRule)
+  if (!rules.every((rule) => rule !== null) || !hypothesisRules.every((rule) => rule !== null)) {
+    return null
+  }
+  return { configured: value.rules_configured, rules, hypothesisRules }
 }
 
 function parseFinding(value: unknown): FindingRecord | null {
@@ -353,6 +396,197 @@ export function findingsPath(
 /** Path of one finding. */
 export function findingPath(findingId: string): string {
   return `${FINDINGS_PATH}/${encodeURIComponent(findingId)}`
+}
+
+function isStringList(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every(isNonEmptyString)
+}
+
+function isHypothesisBasis(value: unknown): value is HypothesisBasis {
+  return HYPOTHESIS_BASES.some((basis) => basis === value)
+}
+
+function parseIncident(value: unknown): IncidentRecord | null {
+  if (
+    !isRecord(value) ||
+    !isNonEmptyString(value.incident_id) ||
+    !isSeverity(value.severity) ||
+    !isNonEmptyString(value.first_seen_at) ||
+    !isNonEmptyString(value.last_seen_at) ||
+    !isCount(value.finding_count) ||
+    !isStringList(value.device_ids) ||
+    !isCount(value.device_count) ||
+    !isStringList(value.titles) ||
+    !isCount(value.hypothesis_count) ||
+    !isNonEmptyString(value.created_at) ||
+    !isNonEmptyString(value.updated_at)
+  ) {
+    return null
+  }
+  return {
+    incidentId: value.incident_id,
+    severity: value.severity,
+    firstSeenAt: value.first_seen_at,
+    lastSeenAt: value.last_seen_at,
+    findingCount: value.finding_count,
+    deviceIds: value.device_ids,
+    deviceCount: value.device_count,
+    titles: value.titles,
+    hypothesisCount: value.hypothesis_count,
+    createdAt: value.created_at,
+    updatedAt: value.updated_at,
+  }
+}
+
+/** Payload of `GET /api/v1/incidents`. */
+export function parseIncidentPage(value: unknown): IncidentPage | null {
+  if (!isRecord(value) || !Array.isArray(value.incidents) || !isOptionalString(value.next_cursor)) {
+    return null
+  }
+  const incidents = value.incidents.map(parseIncident)
+  return incidents.every((incident) => incident !== null)
+    ? { incidents, nextCursor: value.next_cursor }
+    : null
+}
+
+function parseSnapshot(value: unknown): EventSnapshot | null {
+  if (
+    !isRecord(value) ||
+    !isNonEmptyString(value.event_id) ||
+    !isNonEmptyString(value.device_id) ||
+    !isEventKind(value.kind) ||
+    !isNonEmptyString(value.name) ||
+    !isSeverity(value.severity) ||
+    !isNonEmptyString(value.occurred_at)
+  ) {
+    return null
+  }
+  return {
+    eventId: value.event_id,
+    deviceId: value.device_id,
+    kind: value.kind,
+    name: value.name,
+    severity: value.severity,
+    occurredAt: value.occurred_at,
+  }
+}
+
+function parseRelation(value: unknown): HypothesisRelation | null {
+  if (
+    !isRecord(value) ||
+    !isNonEmptyString(value.rule_id) ||
+    !isNonEmptyString(value.title) ||
+    !isOptionalString(value.description)
+  ) {
+    return null
+  }
+  return { ruleId: value.rule_id, title: value.title, description: value.description }
+}
+
+function parseHypothesis(value: unknown): HypothesisRecord | null {
+  if (
+    !isRecord(value) ||
+    !isCount(value.rank) ||
+    !isHypothesisBasis(value.basis) ||
+    !isOptionalString(value.trace_id) ||
+    !isOptionalString(value.cause_finding_id) ||
+    !isStringList(value.effect_finding_ids) ||
+    !isStringList(value.evidence_event_ids)
+  ) {
+    return null
+  }
+  const relation = value.relation === null ? null : parseRelation(value.relation)
+  const causeEvent = value.cause_event === null ? null : parseSnapshot(value.cause_event)
+  if (
+    (value.relation !== null && relation === null) ||
+    (value.cause_event !== null && causeEvent === null)
+  ) {
+    return null
+  }
+  return {
+    rank: value.rank,
+    basis: value.basis,
+    relation,
+    traceId: value.trace_id,
+    causeFindingId: value.cause_finding_id,
+    causeEvent,
+    effectFindingIds: value.effect_finding_ids,
+    evidenceEventIds: value.evidence_event_ids,
+  }
+}
+
+function parseTraceEvent(value: unknown): TraceEventRecord | null {
+  const event = parseStoredEvent(value)
+  if (event === null || !isRecord(value) || !Array.isArray(value.finding_ids)) {
+    return null
+  }
+  const findingIds: unknown[] = value.finding_ids
+  return findingIds.every(isNonEmptyString) ? { ...event, findingIds } : null
+}
+
+function allParsed<T>(items: readonly (T | null)[]): items is readonly T[] {
+  return items.every((item) => item !== null)
+}
+
+/** Payload of `GET /api/v1/incidents/{incident_id}`. */
+export function parseIncidentDetail(value: unknown): IncidentDetail | null {
+  const incident = parseIncident(value)
+  if (
+    incident === null ||
+    !isRecord(value) ||
+    !Array.isArray(value.findings) ||
+    !Array.isArray(value.hypotheses) ||
+    !Array.isArray(value.cited_events) ||
+    !isStringList(value.trace_ids) ||
+    !Array.isArray(value.trace_events)
+  ) {
+    return null
+  }
+  const findings = value.findings.map(parseFinding)
+  const hypotheses = value.hypotheses.map(parseHypothesis)
+  const citedEvents = value.cited_events.map(parseStoredEvent)
+  const traceEvents = value.trace_events.map(parseTraceEvent)
+  if (
+    !allParsed(findings) ||
+    !allParsed(hypotheses) ||
+    !allParsed(citedEvents) ||
+    !allParsed(traceEvents)
+  ) {
+    return null
+  }
+  return {
+    ...incident,
+    findings,
+    hypotheses,
+    citedEvents,
+    traceIds: value.trace_ids,
+    traceEvents,
+  }
+}
+
+/** Path and query of one page of incidents. */
+export function incidentsPath(
+  filters: IncidentFilters,
+  cursor: string | null = null,
+  limit: number = INCIDENTS_PAGE_SIZE,
+): string {
+  const query = new URLSearchParams()
+  if (filters.deviceId) {
+    query.set('device_id', filters.deviceId)
+  }
+  if (filters.minSeverity) {
+    query.set('min_severity', filters.minSeverity)
+  }
+  query.set('limit', String(limit))
+  if (cursor !== null) {
+    query.set('cursor', cursor)
+  }
+  return `${INCIDENTS_PATH}?${query.toString()}`
+}
+
+/** Path of one incident. */
+export function incidentPath(incidentId: string): string {
+  return `${INCIDENTS_PATH}/${encodeURIComponent(incidentId)}`
 }
 
 /** Path and query of one page of events. */

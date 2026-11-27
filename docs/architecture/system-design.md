@@ -54,7 +54,7 @@ evidence, run analysis, and serve results to the dashboard.
 
 | Module                     | Purpose                                                                                     |
 | -------------------------- | ------------------------------------------------------------------------------------------- |
-| `app.py`                   | `create_app(settings)` factory: routers, CORS, request logging, problem details, telemetry opt-out; loads the rule files, opens the store at startup, starts rule evaluation and retention, and creates the rate limiter. |
+| `app.py`                   | `create_app(settings)` factory: routers, CORS, request logging, problem details, telemetry opt-out; loads the rule files, opens the store at startup, starts rule evaluation, correlation, and retention, and creates the rate limiter. |
 | `config.py`                | `Settings` (pydantic-settings): `DEBUGLENS_API_*` variables, validation, CORS rules.        |
 | `logging_config.py`        | Structured logging (JSON or console) to stdout; routes uvicorn logs; disables access log.   |
 | `middleware.py`            | `RequestLoggingMiddleware`: one record per request without addresses or query strings.      |
@@ -63,17 +63,20 @@ evidence, run analysis, and serve results to the dashboard.
 | `api/v1/health.py`         | `GET /api/v1/health/live` (liveness) and `GET /api/v1/health/ready` (checks the database).  |
 | `api/v1/events.py`         | `POST /api/v1/events` (authenticated, rate-limited batch ingestion with per-event results), `GET /api/v1/events` (operators: filters, cursor pagination), and `POST /api/v1/events/validate` (stores nothing). |
 | `api/v1/devices.py`, `api/v1/operators.py` | `GET /api/v1/devices` and `GET /api/v1/operators/me` for operators.            |
-| `api/v1/rules.py`, `api/v1/findings.py` | `GET /api/v1/rules`, `GET /api/v1/findings` (filters, cursor pagination), and `GET /api/v1/findings/{finding_id}` (with evidence) for operators; read-only. |
+| `api/v1/rules.py`, `api/v1/findings.py` | `GET /api/v1/rules` (with the hypothesis rules), `GET /api/v1/findings` (filters, cursor pagination), and `GET /api/v1/findings/{finding_id}` (with evidence) for operators; read-only. |
+| `api/v1/incidents.py`      | `GET /api/v1/incidents` (filters, cursor pagination) and `GET /api/v1/incidents/{incident_id}` (findings, hypotheses, cited events, trace context; merged incidents answer as the one they joined) for operators; read-only (ADR-013). |
 | `api/v1/dependencies.py`   | Shared request dependencies: operator sign-in (`SignedInOperator`) and storage access.      |
 | `devices.py`               | Device use cases: register, rotate, revoke, authenticate; device ids follow the event contract. |
 | `operators.py`             | Operator use cases: register, rotate, revoke, authenticate (ADR-010).                       |
 | `retention.py`             | Deletes expired events per kind at startup and hourly (ADR-010).                            |
-| `rules/model.py`           | Rules, conditions, the event fields that rules can test, and how they match an event (ADR-012). |
-| `rules/loader.py`          | Reads and validates rule files (TOML, rule format v1) and reports every problem with its file and key. |
-| `rules/engine.py`          | Evaluates queued events in batches through the storage ports, records matches, groups them into findings, and runs as a background task. |
+| `rules/model.py`           | Rules, conditions, the event fields that rules can test, and how they match an event (ADR-012); hypothesis rules that declare which rules' findings can cause others (ADR-013). |
+| `rules/loader.py`          | Reads and validates rule files (TOML, rule format v1, `[[rules]]` and `[[hypotheses]]`) and reports every problem with its file and key. |
+| `rules/engine.py`          | Evaluates queued events in batches through the storage ports, records matches, groups them into findings, queues new evidence for correlation, and runs as a background task. |
+| `correlation/hypotheses.py` | Proposes an incident's root-cause hypotheses from its findings, traces, and the hypothesis rules: declared relations, trace order, time order (pure functions, ADR-013). |
+| `correlation/engine.py`    | Correlates queued evidence in batches through the storage ports: records trace ids and parent events, groups related findings into incidents (merging incidents a finding relates), recomputes hypotheses, and runs as a background task. |
 | `security/tokens.py`       | Device tokens: generation, format check, SHA-256 hashing.                                   |
 | `security/rate_limit.py`   | `TokenBucketLimiter`: per-device, in-process token buckets.                                 |
-| `storage/base.py`          | Storage ports (`DeviceStore`, `OperatorStore`, `EventStore`, `FindingStore`, `Store`, and `RuleWork` for one evaluation step), event and finding queries and pages, errors, and outcomes. |
+| `storage/base.py`          | Storage ports (`DeviceStore`, `OperatorStore`, `EventStore`, `FindingStore`, `IncidentStore`, `Store`, `RuleWork` for one evaluation step, and `CorrelationWork` for one correlation step), event, finding, and incident queries and pages, errors, and outcomes. |
 | `storage/sqlite.py`        | `SqliteStore`: the SQLite adapter (the default), with schema migrations and idempotent event writes. |
 | `storage/postgresql.py`    | `PostgresqlStore`: the PostgreSQL adapter (optional `postgresql` extra): the same behavior, a connection pool, migrations under an advisory lock, verified TLS for remote servers (ADR-011). |
 | `storage/factory.py`       | Opens the store that the settings select, and describes where it keeps its data.            |
@@ -132,26 +135,31 @@ Starlette, uvicorn, `sqlite3`, or psycopg (Ruff `banned-api` rules in its
 the API over HTTP and never to storage or devices.
 
 **Today.** Application shell (sidebar, top bar with sign-in state, skip link),
-eight routes (Overview, Devices, Events, Findings, Incidents, Rules, Settings,
-Sign in) plus not-found and error pages, and a live API connection monitor.
+nine routes (Overview, Devices, Events, Findings, Incidents, an incident,
+Rules, Settings, Sign in) plus not-found and error pages, and a live API
+connection monitor.
 Operators sign in with an operator token, which is checked with
 `GET /api/v1/operators/me` and kept in the tab's session storage only
 ([ADR-010](decisions/ADR-010-operator-access-and-retention.md)). The Devices
 page lists registered devices and the Events page stored events, with filters
 and "Load more". The Rules page describes each loaded rule in words, and the
 Findings page lists findings with filters, "Load more", and each finding's
-evidence on request ([ADR-012](decisions/ADR-012-detection-rules.md)). These
-pages ask visitors who are not signed in to sign in, and a `401` signs the
-operator out. Pages for capabilities that do not exist yet show explicit empty
-states; the dashboard never displays fabricated data, and it renders event
-content as text only.
+evidence on request ([ADR-012](decisions/ADR-012-detection-rules.md)). The
+Incidents page lists incidents with filters and "Load more"; an incident's page
+shows its hypotheses in words with their cited evidence, its findings, and the
+events of its traces ([ADR-013](decisions/ADR-013-correlation-and-hypotheses.md)).
+These pages ask visitors who are not signed in to sign in, and a `401` signs
+the operator out. Empty lists say what they do and do not mean (an empty
+incident list is not an all-clear); the dashboard never displays fabricated
+data, and it renders event content as text only.
 
 | Directory                | Contents                                                                         |
 | ------------------------ | -------------------------------------------------------------------------------- |
 | `src/app/`               | Root component, route table, navigation metadata.                                |
 | `src/features/api-health/` | Framework-agnostic health client and monitor, React provider, status views.   |
-| `src/features/operator-session/` | Operator session store (tab session storage), query client with runtime validation, React provider, request hook, sign-in guard, top-bar status, stored-event item. |
-| `src/features/rules/`    | Describes rule conditions and thresholds in words (framework-independent).       |
+| `src/features/operator-session/` | Operator session store (tab session storage), query client with runtime validation, React provider, request hook, sign-in guard, top-bar status, stored-event and finding items. |
+| `src/features/rules/`    | Describes rule conditions, thresholds, and hypothesis rules in words (framework-independent). |
+| `src/features/incidents/` | Describes incidents and hypotheses in words (framework-independent).            |
 | `src/components/layout/` | Shell, sidebar (fixed column or modal drawer), top bar, brand.                   |
 | `src/components/ui/`     | Reusable primitives: panel, status badge, empty, loading, and error states, button. |
 | `src/pages/`             | One component per route.                                                         |
@@ -295,6 +303,11 @@ flowchart LR
   conditions use no regular expressions, so hostile event text cannot make
   matching slow. Rules run after storage, in the background, and cannot slow
   down or fail ingestion ([ADR-012](decisions/ADR-012-detection-rules.md)).
+- Correlation reads only stored data: trace ids and parent event ids are taken
+  from stored documents and checked against their formats, the work per step
+  is bounded (100 queued evidence events, at most 200 findings and 20 traces
+  analyzed per incident), and incidents and hypotheses are read-only over HTTP
+  and advisory ([ADR-013](decisions/ADR-013-correlation-and-hypotheses.md)).
 - Ingestion is authenticated per device: tokens are stored only as hashes,
   every event must name the authenticated device, and each device has its own
   rate limit ([ADR-008](decisions/ADR-008-authenticated-ingestion.md)).
@@ -331,8 +344,8 @@ small:
 | ------------------- | ----------------------------------------------------------------------------------- |
 | Evidence sources    | Ingestion adapters producing v1 events: HTTP batches and the MQTT bridge are implemented; syslog and payload mappings may follow. |
 | Event kinds         | New kinds are added to the versioned contract, then implemented in the SDK.         |
-| Detection rules     | Implemented: TOML rule files in the versioned rule format v1, evaluated locally (ADR-012). New fields and operators are additive; anything else is a new format version. Rules are data, never executable code. |
-| Storage backends    | Storage ports (`DeviceStore`, `OperatorStore`, `EventStore`); SQLite and PostgreSQL are implemented (ADR-011). |
+| Detection rules     | Implemented: TOML rule files in the versioned rule format v1, evaluated locally (ADR-012), including hypothesis rules that declare which findings can cause others (ADR-013). New keys, fields, and operators are additive; anything else is a new format version. Rules are data, never executable code. |
+| Storage backends    | Storage ports (`DeviceStore`, `OperatorStore`, `EventStore`, `FindingStore`, `IncidentStore`); SQLite and PostgreSQL are implemented (ADR-011). |
 | SDK transports      | The `Transport` protocol; `HttpTransport` is implemented.                           |
 | AI providers        | Provider port with local and remote implementations, disabled by default.           |
 | Dashboard features  | One directory per feature under `src/features/`, consuming versioned API endpoints. |
@@ -341,19 +354,19 @@ small:
 
 | Level                  | Tooling                                    | Examples                                                    |
 | ---------------------- | ------------------------------------------ | ----------------------------------------------------------- |
-| Unit (Python)          | Pytest                                     | Settings validation, formatters, CLI argument handling; rule matching (every field and operator, absent values, mixed types, severity order) and rule file validation (every error, every file). |
-| HTTP (API)             | FastAPI `TestClient`                       | Health and readiness contracts, CORS policy, OpenAPI exposure; ingestion authentication, rate limits, partial acceptance, idempotency; operator authentication, query filters, cursor pagination, retention at startup; rules and findings endpoints, findings created by the background evaluator after ingestion. |
-| Storage (API)          | Pytest with temporary SQLite databases and a PostgreSQL test database (a throwaway local cluster or a server; skipped without one) | The same behavior tests on both backends: duplicates and conflicts, rollback, concurrent writers, byte-order listings, queries and paging, retention; rule evaluation (grouping, thresholds, late events, atomic batches, cascading deletes); SQLite migrations and files; PostgreSQL TLS rules, schema versions, concurrent migrations, time zones, replaced connections. |
-| Process (API)          | Real `debuglens-api` subprocesses          | Logs contain no client addresses or query strings; devices registered with the CLI deliver events with the SDK exactly once, and logs contain no tokens or event content; the same on PostgreSQL; with example rules, failed logins become a finding. |
+| Unit (Python)          | Pytest                                     | Settings validation, formatters, CLI argument handling; rule matching (every field and operator, absent values, mixed types, severity order) and rule file validation (every error, every file, hypothesis rules and their references); hypotheses (each basis, delays, ranking, limits, stored form). |
+| HTTP (API)             | FastAPI `TestClient`                       | Health and readiness contracts, CORS policy, OpenAPI exposure; ingestion authentication, rate limits, partial acceptance, idempotency; operator authentication, query filters, cursor pagination, retention at startup; rules, findings, and incidents endpoints, findings created by the background evaluator after ingestion, merged incidents. |
+| Storage (API)          | Pytest with temporary SQLite databases and a PostgreSQL test database (a throwaway local cluster or a server; skipped without one) | The same behavior tests on both backends: duplicates and conflicts, rollback, concurrent writers, byte-order listings, queries and paging, retention; rule evaluation (grouping, thresholds, late events, atomic batches, cascading deletes); correlation (device and time, traces and parents across devices, merges and aliases, trace context, device deletion, expired evidence); SQLite migrations and files; PostgreSQL TLS rules, schema versions, concurrent migrations, time zones, replaced connections. |
+| Process (API)          | Real `debuglens-api` subprocesses          | Logs contain no client addresses or query strings; devices registered with the CLI deliver events with the SDK exactly once, and logs contain no tokens or event content; the same on PostgreSQL; with example rules, failed logins become a finding, and the example overheating story becomes an incident with declared and trace hypotheses. |
 | Unit (MQTT bridge)     | Pytest with fake transports and clocks     | Message classification, batching limits, retries and backoff, acknowledgement order, reconnects, throttled logs. |
 | MQTT (bridge)          | Real paho client against a minimal MQTT 3.1.1 test broker | Persistent QoS 1 session, acknowledgements only after delivery, redelivery after lost connections, in-flight window, credentials, TLS verification. |
 | Process (bridge)       | Real API and bridge subprocesses, test broker, paho publisher | Events published by a device are stored once; invalid and unknown-device messages are dropped; logs contain no tokens or event content. |
 | Packaging              | `scripts/verify_sdk_wheel.py`              | Clean-venv install of the SDK wheel with `--no-index`.      |
-| Contracts              | Pytest with `jsonschema`                   | Schema validity; SDK and schema agree on limits, enumerations, patterns, examples, SDK output, and invalid documents; the rules schema and the rule loader agree on fields, operators, limits, patterns, example rule files, and valid and invalid documents. |
+| Contracts              | Pytest with `jsonschema`                   | Schema validity; SDK and schema agree on limits, enumerations, patterns, examples, SDK output, and invalid documents; the rules schema and the rule loader agree on keys, fields, operators, limits, patterns, example rule files, and valid and invalid documents, hypothesis rules included. |
 | Unit (SDK)             | Pytest                                     | Construction rules, hostile JSON, redaction, UUIDv7, timestamps. |
 | Repository hygiene     | Pytest                                     | `.env.example` completeness, license copies, no tracked secrets. |
-| Unit (TypeScript)      | Vitest                                     | Health client classification, monitor state machine, config; session store, query client and payload validation, event summaries; rule descriptions in words. |
-| Integration (frontend) | Vitest, Testing Library, user-event        | Routing, focus management, connection states, empty states; sign-in and sign-out, device table, event list with filters and "Load more", signing out on `401`; rules in words, findings with filters, "Load more", and evidence. |
+| Unit (TypeScript)      | Vitest                                     | Health client classification, monitor state machine, config; session store, query client and payload validation, event summaries; rule and hypothesis descriptions in words. |
+| Integration (frontend) | Vitest, Testing Library, user-event        | Routing, focus management, connection states, empty states; sign-in and sign-out, device table, event list with filters and "Load more", signing out on `401`; rules and hypothesis rules in words, findings with filters, "Load more", and evidence; incidents with filters and "Load more", hypotheses in words, trace context, merged incidents. |
 
 ## Technology choices
 

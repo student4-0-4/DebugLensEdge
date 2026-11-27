@@ -85,7 +85,11 @@ const EVIDENCE = storedEvent({
 
 /** The stubbed API: two rules, one device, and two pages of findings. */
 function rulesApi(
-  rules: unknown = { rules_configured: true, rules: [REPEATED_FAILURES, OVERHEATING] },
+  rules: unknown = {
+    rules_configured: true,
+    rules: [REPEATED_FAILURES, OVERHEATING],
+    hypothesis_rules: [],
+  },
 ) {
   return routeFetch({
     '/api/v1/rules': () => jsonResponse(rules),
@@ -155,10 +159,42 @@ describe('rules', () => {
     expect(screen.getByText('2 rules, 1 enabled.')).toBeInTheDocument()
   })
 
+  it('lists the hypothesis rules with the rules they relate', async () => {
+    renderApp({
+      path: '/rules',
+      apiFetch: rulesApi({
+        rules_configured: true,
+        rules: [REPEATED_FAILURES, OVERHEATING],
+        hypothesis_rules: [
+          {
+            rule_id: 'heat-before-guessing',
+            title: 'Heat makes logins fail',
+            description: 'An odd relation, for the test.',
+            cause_rule_id: 'health.overheating',
+            effect_rule_id: 'auth.repeated-failures',
+            max_delay_seconds: 1800,
+            same_device: true,
+            source: 'hypotheses.toml',
+          },
+        ],
+      }),
+      session: TEST_SESSION,
+    })
+
+    const list = await screen.findByRole('list', { name: 'Hypothesis rules' })
+    const [relation] = within(list).getAllByRole('listitem')
+    expect(relation).toHaveTextContent('Heat makes logins fail')
+    expect(relation).toHaveTextContent('An odd relation, for the test.')
+    expect(relation).toHaveTextContent(
+      'Applies when a finding of "Repeated authentication failures" starts on the same device at most 30 minutes after a finding of "Overheating" was last seen, and not before it started.',
+    )
+    expect(relation).toHaveTextContent('From hypotheses.toml.')
+  })
+
   it('explains how to configure rules when none are', async () => {
     renderApp({
       path: '/rules',
-      apiFetch: rulesApi({ rules_configured: false, rules: [] }),
+      apiFetch: rulesApi({ rules_configured: false, rules: [], hypothesis_rules: [] }),
       session: TEST_SESSION,
     })
 
@@ -171,7 +207,7 @@ describe('rules', () => {
   it('says so when the rules directory is empty', async () => {
     renderApp({
       path: '/rules',
-      apiFetch: rulesApi({ rules_configured: true, rules: [] }),
+      apiFetch: rulesApi({ rules_configured: true, rules: [], hypothesis_rules: [] }),
       session: TEST_SESSION,
     })
 

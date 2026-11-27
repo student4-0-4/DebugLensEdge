@@ -1,5 +1,6 @@
 import type {
   ConditionScalar,
+  HypothesisRuleInfo,
   RuleCondition,
   RuleInfo,
   RuleOperator,
@@ -86,4 +87,19 @@ export function describeTrigger(rule: Pick<RuleInfo, 'threshold' | 'windowSecond
     return `Every matching event. Matches at most ${window} apart are grouped into one finding.`
   }
   return `At least ${String(rule.threshold)} matching events from one device within ${window}.`
+}
+
+/** When a hypothesis rule applies, in words; `cause` and `effect` name the two rules. */
+export function describeRelation(
+  relation: Pick<HypothesisRuleInfo, 'maxDelaySeconds' | 'sameDevice'> & {
+    readonly cause: string
+    readonly effect: string
+  },
+): string {
+  const where = relation.sameDevice ? 'on the same device' : 'on any device of the incident'
+  return (
+    `Applies when a finding of "${relation.effect}" starts ${where} at most ` +
+    `${formatDuration(relation.maxDelaySeconds)} after a finding of "${relation.cause}" was last seen, ` +
+    `and not before it started.`
+  )
 }

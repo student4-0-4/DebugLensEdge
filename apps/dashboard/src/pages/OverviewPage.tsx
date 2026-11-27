@@ -70,8 +70,14 @@ const capabilities: readonly Capability[] = [
   },
   {
     name: 'Incident correlation',
+    status: 'available',
+    detail:
+      'Findings grouped into incidents by device, time, and trace, with hypotheses that cite their evidence.',
+  },
+  {
+    name: 'Incident Capsule',
     status: 'planned',
-    detail: 'Evidence-backed incident hypotheses.',
+    detail: 'An exportable bundle of the evidence, findings, and hypotheses of one incident.',
   },
 ]
 
@@ -94,7 +100,7 @@ export function OverviewPage() {
         <ApiHealthPanel className="xl:col-span-3" />
         <Panel
           title="Release capabilities"
-          description="What this release (Phase 5: detection rules) provides."
+          description="What this release (Phase 6: correlation and incident hypotheses) provides."
           className="xl:col-span-2"
         >
           <ul className="divide-y divide-line">
