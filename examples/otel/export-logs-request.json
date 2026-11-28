@@ -1,0 +1,32 @@
+{
+  "resourceLogs": [
+    {
+      "resource": {
+        "attributes": [
+          { "key": "service.name", "value": { "stringValue": "telemetry-uplink" } },
+          { "key": "service.version", "value": { "stringValue": "2.4.1" } }
+        ]
+      },
+      "scopeLogs": [
+        {
+          "scope": { "name": "app.mqtt" },
+          "logRecords": [
+            {
+              "timeUnixNano": "1795515362004000000",
+              "severityNumber": 13,
+              "severityText": "WARN",
+              "eventName": "app.mqtt.connection_lost",
+              "body": { "stringValue": "MQTT connection lost; reconnecting in 5 s" },
+              "attributes": [
+                { "key": "broker.port", "value": { "intValue": "8883" } },
+                { "key": "retry.attempt", "value": { "intValue": "3" } }
+              ],
+              "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+              "spanId": "00f067aa0ba902b7"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

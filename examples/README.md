@@ -3,7 +3,7 @@
 Examples only use functionality that exists today: the SDK builds, validates,
 serializes, parses, redacts, and sends events; the API validates single events,
 stores batches from registered devices, directly or through the MQTT bridge,
-turns them into findings with detection rules, groups related findings into
+accepts OpenTelemetry log records over OTLP/HTTP, turns them into findings with detection rules, groups related findings into
 incidents with hypotheses, and, when configured, has a local model analyze an
 incident (see the [roadmap](../ROADMAP.md) for what is planned).
 
@@ -13,6 +13,8 @@ incident (see the [roadmap](../ROADMAP.md) for what is planned).
 | [`sdk/send_events.py`](sdk/send_events.py)               | Sending events to a running API with `EventSender` (needs a registered device). |
 | [`sdk/send_login_failures.py`](sdk/send_login_failures.py) | Sending failed logins as security events, to try the detection rules.        |
 | [`sdk/send_overheating_incident.py`](sdk/send_overheating_incident.py) | Sending a stalled fan, overheating, and application errors in one trace, to try correlation. |
+| [`otel/send_logs.py`](otel/send_logs.py)                 | Sending log records with the official OpenTelemetry SDK and OTLP/HTTP exporter (ADR-018). |
+| [`otel/export-logs-request.json`](otel/export-logs-request.json) | A sample OTLP/JSON log export request, to send without any OpenTelemetry library. |
 | [`rules/`](rules/)                                       | Example detection rules (rule format v1): authentication, security, device health, and hypothesis rules. |
 | [`mqtt/publish_events.py`](mqtt/publish_events.py)       | Publishing events as a device to an MQTT broker, for the MQTT bridge.          |
 | [`sdk/check_installation.py`](sdk/check_installation.py) | Verifies that the `debuglens` SDK is installed and importable.                 |
@@ -160,6 +162,30 @@ Once the model has answered, the panel shows its summary and its ranking of the
 two hypotheses, each statement with the evidence it cites. It is advice from a
 language model: check it against the cited events. Small models give weaker
 answers, and answers that cite evidence that was not sent are left out.
+
+## Sending OpenTelemetry logs
+
+Applications that log through OpenTelemetry need no DebugLens SDK: their
+OTLP/HTTP exporter sends log records to the API (see the
+[OpenTelemetry guide](../docs/opentelemetry.md)). With the API running and the
+device's token in `DEBUGLENS_TOKEN`:
+
+```powershell
+uv run python examples/otel/send_logs.py
+```
+
+It logs an MQTT outage (a warning, an error with its exception, and an info
+record) inside one trace and prints `Exported 3 log records to
+http://127.0.0.1:8000.`. `--errors 10` logs ten errors, which the example
+rule `health.error-burst` turns into a finding when the API runs with
+`DEBUGLENS_API_RULES_DIR=examples/rules`. Without any OpenTelemetry library,
+send the sample OTLP/JSON request:
+
+```powershell
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/api/v1/otlp/v1/logs `
+  -Headers @{ Authorization = "Bearer $env:DEBUGLENS_TOKEN" } -ContentType 'application/json' `
+  -InFile examples/otel/export-logs-request.json
+```
 
 ## Publishing events through MQTT
 

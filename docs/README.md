@@ -5,9 +5,10 @@
 | [Architecture overview](architecture/overview.md)              | Start here: principles, component map, implementation status.   |
 | [System design](architecture/system-design.md)                 | Responsibilities, module boundaries, security boundaries.       |
 | [Data flow](architecture/data-flow.md)                         | Today's flows and the evidence pipeline.                        |
-| [Architecture decisions](architecture/decisions/)              | ADR-001 to ADR-017: why the system is shaped this way.          |
+| [Architecture decisions](architecture/decisions/)              | ADR-001 to ADR-018: why the system is shaped this way.          |
 | [API and event contracts](api/contracts.md)                    | HTTP API v1, event contract v1.0, SDK public API.               |
 | [Security baseline](security/baseline.md)                      | Implemented controls, known gaps, rules for contributors.       |
+| [OpenTelemetry guide](opentelemetry.md)                        | Sending OpenTelemetry logs to DebugLens over OTLP/HTTP.         |
 | [Development guide](development.md)                            | Setup, commands, troubleshooting (PowerShell and POSIX shells). |
 
 Architecture decision records:
@@ -29,3 +30,4 @@ Architecture decision records:
 15. [ADR-015: Optional AI analysis of incidents](architecture/decisions/ADR-015-ai-incident-analysis.md)
 16. [ADR-016: Operator roles and the audit log](architecture/decisions/ADR-016-operator-roles-and-audit-log.md)
 17. [ADR-017: A restart-safe delivery buffer in the SDK](architecture/decisions/ADR-017-restart-safe-sdk-buffer.md)
+18. [ADR-018: OpenTelemetry log ingestion over OTLP/HTTP](architecture/decisions/ADR-018-opentelemetry-log-ingestion.md)

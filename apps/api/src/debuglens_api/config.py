@@ -80,6 +80,9 @@ class Settings(BaseSettings):
             at most this many seconds apart belong to one incident (ADR-013).
         ingest_rate_limit_per_minute: Ingestion requests each device may make
             per minute; bursts of up to a sixth of this are allowed.
+        otlp_enabled: Accept OpenTelemetry log records over OTLP/HTTP at
+            ``/api/v1/otlp/v1/logs`` (ADR-018), from devices with a device
+            token.
         retention_days_telemetry: Days to keep telemetry events, counted from
             their receipt. ``None`` (unset) keeps them.
         retention_days_log: Days to keep log events. ``None`` keeps them.
@@ -124,6 +127,7 @@ class Settings(BaseSettings):
     rules_dir: Path | None = None
     correlation_window_seconds: int = Field(default=1800, ge=60, le=86_400)
     ingest_rate_limit_per_minute: int = Field(default=120, ge=1, le=100_000)
+    otlp_enabled: bool = True
     retention_days_telemetry: int | None = Field(default=None, ge=1, le=36_500)
     retention_days_log: int | None = Field(default=None, ge=1, le=36_500)
     retention_days_security: int | None = Field(default=None, ge=1, le=36_500)

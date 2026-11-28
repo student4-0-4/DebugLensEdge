@@ -8,9 +8,10 @@ logs, and security-relevant events into **evidence-backed incident
 hypotheses**. It runs entirely on infrastructure you control. AI assistance is
 optional and never required.
 
-> **Project status: Phase 10, restart-safe SDK buffer.**
+> **Project status: Phase 11, release readiness (in progress).**
 > DebugLens Edge collects events from registered devices, over HTTP or through
-> an MQTT broker, stores them in SQLite or PostgreSQL on infrastructure you
+> an MQTT broker, and log records from applications that use OpenTelemetry
+> (OTLP/HTTP), stores them in SQLite or PostgreSQL on infrastructure you
 > control, turns them into findings with detection rules that you write, groups
 > related findings into incidents with deterministic root-cause hypotheses that
 > cite their evidence, shows devices, events, rules, findings, and incidents to
@@ -66,6 +67,7 @@ flowchart LR
     device["MQTT device"] -- "v1 events" --> broker["MQTT broker"]
     broker --> bridge["MQTT bridge"]
     bridge -- "event batches<br/>(device tokens)" --> api
+    otel["Application with OpenTelemetry"] -- "OTLP/HTTP logs<br/>(device token)" --> api
     api --> store[("Event store<br/>SQLite or PostgreSQL")]
     rules["Detection rules<br/>(TOML rule files)"] --> api
     api --> findings[("Findings")]
@@ -78,7 +80,7 @@ flowchart LR
 | Component       | Path                   | Description                                                              |
 | --------------- | ---------------------- | ------------------------------------------------------------------------ |
 | Python SDK      | `packages/python-sdk/` | Standalone package `debuglens`: event model, validation, JSON, redaction, buffered delivery with retries, optionally across restarts. Zero runtime dependencies, typed. |
-| API service     | `apps/api/`            | FastAPI service `debuglens-api`: health and readiness, authenticated event ingestion into SQLite or PostgreSQL, detection rules that turn stored events into findings, correlation of findings into incidents with root-cause hypotheses, Incident Capsule export, a read-only query API for operators, retention, device, operator, and rule-check commands, problem details, configuration, logging. |
+| API service     | `apps/api/`            | FastAPI service `debuglens-api`: health and readiness, authenticated event ingestion into SQLite or PostgreSQL, OpenTelemetry log ingestion over OTLP/HTTP, detection rules that turn stored events into findings, correlation of findings into incidents with root-cause hypotheses, Incident Capsule export, a read-only query API for operators, retention, device, operator, and rule-check commands, problem details, configuration, logging. |
 | MQTT bridge     | `apps/mqtt-bridge/`    | Service `debuglens-mqtt-bridge`: forwards v1 events from an MQTT broker to the API with each device's token, at least once. |
 | Dashboard       | `apps/dashboard/`      | React + TypeScript dashboard: live API connection state, operator sign-in, devices, stored events, rules, findings with their evidence, and incidents with hypotheses, trace context, and capsule export. |
 | Contracts       | `schemas/`, `docs/api/` | Versioned HTTP API, event contract v1.0, rule format v1, and Incident Capsule format v1. |
@@ -112,6 +114,7 @@ Read more in the [architecture overview](docs/architecture/overview.md), the
 | Local event storage (SQLite)                 | Implemented                     |
 | SDK delivery: `HttpTransport`, `EventSender` (buffer, retries, redaction) | Implemented |
 | SDK file buffer: undelivered events kept in a SQLite file across restarts and crashes (`FileBuffer`, opt-in) | Implemented |
+| OpenTelemetry log ingestion `POST /api/v1/otlp/v1/logs` (OTLP/HTTP, Protobuf or JSON, device tokens); see the [OpenTelemetry guide](docs/opentelemetry.md) | Implemented (logs only; no gRPC, traces, or metrics) |
 | RFC 9457 problem details, configuration, CORS allowlist, structured logging | Implemented |
 | Dashboard shell, navigation, live API connection state | Implemented             |
 | MQTT bridge `debuglens-mqtt-bridge` (v1 events, per-device tokens, at-least-once) | Implemented |
@@ -238,6 +241,7 @@ covers every command, the configuration variables (all optional, documented in
    (done), 7. **Incident Capsule** (done), 8. **Optional AI analysis** (done),
    9. **Operator roles and audit log** (done), 10. **Restart-safe SDK buffer**
    (done).
+11. **Release readiness** (in progress): OpenTelemetry log ingestion (done).
 
 Details and non-goals are in [ROADMAP.md](ROADMAP.md).
 

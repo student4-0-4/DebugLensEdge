@@ -22,6 +22,7 @@ describe('OverviewPage', () => {
     expect(statusOf('Event ingestion')).toHaveTextContent('Available')
     expect(statusOf('Device registration')).toHaveTextContent('Available')
     expect(statusOf('MQTT bridge')).toHaveTextContent('Available')
+    expect(statusOf('OpenTelemetry log ingestion')).toHaveTextContent('Available')
     expect(statusOf('Browsing devices and events')).toHaveTextContent('Available')
     expect(statusOf('Event retention')).toHaveTextContent('Available')
     expect(statusOf('PostgreSQL storage')).toHaveTextContent('Available')

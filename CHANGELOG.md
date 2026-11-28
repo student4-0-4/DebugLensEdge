@@ -247,6 +247,26 @@ are always listed here). Nothing has been released yet.
 - `examples/sdk/send_events.py` keeps its events in the file that
   `DEBUGLENS_BUFFER_FILE` names, so that undelivered events are sent the next
   time it runs.
+- Phase 11: OpenTelemetry log ingestion (ADR-018). `POST /api/v1/otlp/v1/logs`
+  accepts OTLP/HTTP log export requests in binary Protobuf or JSON, optionally
+  gzip- or deflate-compressed, from devices with a device token (point an
+  OTLP/HTTP exporter at `http://<api>/api/v1/otlp`). Each record becomes a log
+  event of the device: body, severity, times, trace and span ids, the
+  instrumentation scope, `exception.*`, `service.name`, `telemetry.sdk.*`, and
+  the record's, scope's, and resource's attributes are mapped as documented in
+  `docs/api/contracts.md`, and the SDK's default redaction runs before
+  storage. Event ids derive from the request's content, so retried requests
+  are stored once; records of a resource whose `device.id` names another
+  device are rejected in a partial success. Requests are bounded (4 MiB before
+  and after decompression, 1,000 records, 300,000 attributes and values,
+  nesting depth 32), share the device's rate limit, and errors answer with a
+  `google.rpc.Status`. Both encodings are read with the standard library;
+  `DEBUGLENS_API_OTLP_ENABLED=false` switches the receiver off.
+- `examples/otel/send_logs.py` sends a short MQTT outage through the official
+  OpenTelemetry SDK and OTLP/HTTP exporter, and
+  `examples/otel/export-logs-request.json` is a sample OTLP/JSON request;
+  `docs/opentelemetry.md` explains exporters, the Collector, the mapping, and
+  troubleshooting.
 
 ### Changed
 
@@ -319,3 +339,12 @@ are always listed here). Nothing has been released yet.
   changes nothing. A transport that raises something other than a
   `DeliveryError` no longer loses the batch it was sending: the events stay
   buffered and the exception propagates.
+- The development environment installs OpenTelemetry's SDK, OTLP/HTTP exporter,
+  and Protobuf bindings (with `types-protobuf`) for the OTLP tests and
+  `examples/otel`; the API depends on none of them, and Ruff bans
+  `opentelemetry` and `google.protobuf` imports in its source. The telemetry
+  tests now check the API's and FastAPI's declared dependencies instead of the
+  environment, and show that environment variables cannot switch FastAPI's
+  exporters on even though an exporter is installed.
+- `device_token`, `authenticated_device`, and `enforce_rate_limit` in
+  `debuglens_api.api.v1.events` are public, for the OTLP receiver.

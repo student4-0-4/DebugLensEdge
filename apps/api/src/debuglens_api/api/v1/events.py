@@ -79,7 +79,7 @@ _EVENT_EXAMPLE: Final[dict[str, Any]] = {
     "payload": {"metric": "temperature", "value": 21.7, "unit": "Cel"},
 }
 
-_device_token = HTTPBearer(
+device_token = HTTPBearer(
     auto_error=False,
     scheme_name="DeviceToken",
     description="Device token issued by `debuglens-api devices add <device-id>`.",
@@ -184,9 +184,9 @@ async def read_bounded_body(request: Request, limit: int, too_large: str) -> byt
     return bytes(body)
 
 
-async def _authenticated_device(
+async def authenticated_device(
     request: Request,
-    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_device_token)],
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(device_token)],
 ) -> Device:
     """Identify the device from its bearer token, or answer 401."""
     if credentials is None:
@@ -212,7 +212,8 @@ async def _authenticated_device(
     return device
 
 
-def _enforce_rate_limit(request: Request, device: Device) -> None:
+def enforce_rate_limit(request: Request, device: Device) -> None:
+    """Answer 429, with ``Retry-After``, when the device exceeded its rate limit."""
     limiter: TokenBucketLimiter = request.app.state.ingest_limiter
     wait = limiter.acquire(device.device_id)
     if wait is None:
@@ -330,7 +331,7 @@ def _result(
     },
 )
 async def ingest_events(
-    request: Request, device: Annotated[Device, Depends(_authenticated_device)]
+    request: Request, device: Annotated[Device, Depends(authenticated_device)]
 ) -> IngestReport:
     """Store the valid events of a batch sent by the authenticated device.
 
@@ -339,7 +340,7 @@ async def ingest_events(
     response reports what happened to each event. Events whose
     ``source.device_id`` differs from the authenticated device are rejected.
     """
-    _enforce_rate_limit(request, device)
+    enforce_rate_limit(request, device)
     require_json(request, "Send the batch as application/json.")
     body = await read_bounded_body(
         request, MAX_BATCH_BYTES, f"A batch must not exceed {MAX_BATCH_BYTES} bytes."

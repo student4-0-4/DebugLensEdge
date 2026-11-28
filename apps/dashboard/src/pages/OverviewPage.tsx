@@ -50,6 +50,12 @@ const capabilities: readonly Capability[] = [
     detail: 'Forwards events that devices publish to an MQTT broker.',
   },
   {
+    name: 'OpenTelemetry log ingestion',
+    status: 'available',
+    detail:
+      'Applications that log through OpenTelemetry send records over OTLP/HTTP with a device token.',
+  },
+  {
     name: 'Browsing devices and events',
     status: 'available',
     detail: 'For operators signed in with an operator token.',

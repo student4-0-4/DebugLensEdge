@@ -23,11 +23,15 @@ sending members of a newer minor version.
 
 ## HTTP API v1
 
-- Base path: `/api/v1`. Content type: `application/json` (UTF-8).
-- Errors: RFC 9457 problem details (see [Errors](#errors)).
+- Base path: `/api/v1`. Content type: `application/json` (UTF-8), except
+  for the [OpenTelemetry receiver](#post-apiv1otlpv1logs), which follows
+  OTLP/HTTP (binary Protobuf or JSON).
+- Errors: RFC 9457 problem details (see [Errors](#errors)); the OpenTelemetry
+  receiver answers with OTLP's `google.rpc.Status` instead.
 - The OpenAPI document is served at `/api/openapi.json` and Swagger UI at
   `/api/docs` when API docs are enabled (development default).
-- **Authentication:** `POST /api/v1/events` requires a device token, and the
+- **Authentication:** `POST /api/v1/events` and the OpenTelemetry receiver
+  `POST /api/v1/otlp/v1/logs` require a device token, and the
   operator endpoints (`GET /api/v1/operators/me`, `GET /api/v1/devices`,
   `GET /api/v1/events`, `GET /api/v1/rules`, `GET /api/v1/findings`,
   `GET /api/v1/findings/{finding_id}`, `GET /api/v1/incidents`,
@@ -252,6 +256,115 @@ curl -s -X POST http://127.0.0.1:8000/api/v1/events/validate \
 Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/api/v1/events/validate `
   -ContentType 'application/json' -InFile examples/events/v1/telemetry-temperature.json
 ```
+
+### `POST /api/v1/otlp/v1/logs`
+
+Stores OpenTelemetry log records sent over OTLP/HTTP by a registered device
+([ADR-018](../architecture/decisions/ADR-018-opentelemetry-log-ingestion.md)).
+Point an OTLP/HTTP log exporter at `http://<api-host>:8000/api/v1/otlp`
+(`OTEL_EXPORTER_OTLP_ENDPOINT`; exporters append `/v1/logs`), or at the full
+URL (`OTEL_EXPORTER_OTLP_LOGS_ENDPOINT`). The receiver follows the
+[OTLP/HTTP specification](https://opentelemetry.io/docs/specs/otlp/#otlphttp);
+`DEBUGLENS_API_OTLP_ENABLED=false` switches it off (`404`).
+
+**Authentication:** `Authorization: Bearer <device token>`, the token of
+`debuglens-api devices add` (for exporters:
+`OTEL_EXPORTER_OTLP_HEADERS=Authorization=Bearer%20<token>`). Every record
+becomes an event of that device. Records of a resource whose `device.id`
+attribute names another device are rejected.
+
+**Request:** an `ExportLogsServiceRequest`
+(`opentelemetry/proto/collector/logs/v1/logs_service.proto`), at most
+4,194,304 bytes before and after decompression, with at most 1,000 log records
+and 300,000 attributes and values, nested at most 32 levels deep:
+
+| `Content-Type`           | Encoding                                                                                   |
+| ------------------------ | ------------------------------------------------------------------------------------------ |
+| `application/x-protobuf` | Binary Protobuf, the default of OpenTelemetry's exporters (`application/protobuf` too).     |
+| `application/json`       | OTLP/JSON: the Protobuf JSON mapping with hexadecimal trace and span ids; member names in lowerCamelCase or as in the `.proto` files; 64-bit numbers as strings or numbers; enumerations as numbers or names. |
+
+`Content-Encoding: gzip` and `deflate` are accepted; so is no compression.
+Unknown fields and members are ignored. Each record becomes one log event:
+
+| OTLP                                                  | Event                                                  |
+| ----------------------------------------------------- | ------------------------------------------------------ |
+| `body`                                                | `payload.message`; other value types as compact JSON, `(no log body)` when empty |
+| instrumentation scope name                            | `payload.logger`                                       |
+| attributes `exception.type`, `exception.message`, `exception.stacktrace` | `payload.exception` (when `exception.type` is set) |
+| `severityNumber` 1–8, 9, 10–12, 13–16, 17–20, 21–24   | `severity` `debug`, `info`, `notice`, `warning`, `error`, `critical`; when unspecified, `severityText` (`WARN`, `Error`, ...), else `info` |
+| `timeUnixNano`; when 0, `observedTimeUnixNano`; when both are 0, the time of receipt | `occurred_at` (microseconds) |
+| `observedTimeUnixNano`, when the record has its own time | `observed_at`                                       |
+| `traceId`, `spanId` (all zeros: none)                 | `correlation.trace_id`, `correlation.span_id`          |
+| `eventName`, else an `event.name` attribute, as a dotted name | `name`; `otel.log` when there is none or it cannot be one |
+| resource `service.name` (not `unknown_service...`)    | `source.component`                                     |
+| resource `telemetry.sdk.name`, `.language`, `.version` | `source.sdk`, for example `opentelemetry-python`      |
+| the record's, then the scope's, then the resource's attributes | `attributes`, names lowercased and made dotted names; the first value of a name wins |
+
+Arrays, key-value lists, and bytes become text (JSON and base64), longer
+values are truncated to the contract's limits, and attributes beyond 64, or
+whose names cannot become dotted names, are counted in
+`otel.dropped_attributes_count` with those the sender dropped.
+`otel.severity_number`, `otel.severity_text`, `otel.scope.name` (when it
+differs from the logger), `otel.scope.version`, and `otel.event_name` (when it
+differs from the name) keep the rest. The SDK's default redaction runs on
+every event before it is stored. Event ids derive from the device, the
+request's content, and each record's position, so a retried request is stored
+once.
+
+**Response `200 OK`** in the request's encoding: an empty
+`ExportLogsServiceResponse` (`{}` in JSON) when every record was stored or was
+already stored, or a partial success when some were rejected:
+
+```json
+{
+  "partialSuccess": {
+    "rejectedLogRecords": "1",
+    "errorMessage": "1 log record was rejected: the resource's device.id attribute names another device than the token's (1)"
+  }
+}
+```
+
+A record is rejected when its resource names another device, when it does not
+fit into an event (for example larger than 65,536 bytes after conversion), or
+when a different event already has its id. Retrying cannot help.
+
+**Other responses:** a `google.rpc.Status` (`code`, `message`) in the request's
+encoding, or in JSON when the content type is not supported:
+
+| Status | When                                                                     | Exporters      |
+| ------ | ------------------------------------------------------------------------ | -------------- |
+| `400`  | Not a valid request: not Protobuf or JSON, invalid UTF-8, ids of the wrong length, a value of the wrong type, broken compression. | Do not retry. |
+| `401`  | Token missing, unknown, rotated, or revoked (`WWW-Authenticate` as for `POST /api/v1/events`). | Do not retry. |
+| `413`  | Larger than 4,194,304 bytes, compressed or not; more than 1,000 records or 300,000 attributes and values. | Do not retry; send smaller batches. |
+| `415`  | Content type or content encoding not supported.                          | Do not retry. |
+| `429`  | The device exceeded its rate limit, shared with `POST /api/v1/events`; `Retry-After` gives the seconds to wait. | Retry. |
+| `503`  | The event store is unavailable.                                          | Retry.        |
+
+The checks run in this order: authentication, rate limit, content type and
+encoding, size, decoding, then each record. Logs record the device, the
+encoding, and the counts, never tokens or record content.
+
+Example requests from a shell, sending
+[`examples/otel/export-logs-request.json`](../../examples/otel/export-logs-request.json)
+with the token printed by `uv run debuglens-api devices add greenhouse-node-07`:
+
+```bash
+curl -s -X POST http://127.0.0.1:8000/api/v1/otlp/v1/logs \
+  -H "Authorization: Bearer $DEBUGLENS_TOKEN" \
+  -H "Content-Type: application/json" \
+  --data-binary @examples/otel/export-logs-request.json
+```
+
+```powershell
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/api/v1/otlp/v1/logs `
+  -Headers @{ Authorization = "Bearer $env:DEBUGLENS_TOKEN" } -ContentType 'application/json' `
+  -InFile examples/otel/export-logs-request.json
+```
+
+`curl` prints `{}` and PowerShell an empty object: the record is stored.
+Applications that use an OpenTelemetry SDK configure its exporter instead (see
+[`examples/otel/send_logs.py`](../../examples/otel/send_logs.py) and the
+[OpenTelemetry guide](../opentelemetry.md)).
 
 ### Operator endpoints
 

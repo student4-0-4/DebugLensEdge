@@ -12,7 +12,45 @@ detection rules and findings in
 incident in [ADR-014](decisions/ADR-014-incident-capsule.md); the optional
 AI analysis in [ADR-015](decisions/ADR-015-ai-incident-analysis.md); and
 operator roles and the audit log in
-[ADR-016](decisions/ADR-016-operator-roles-and-audit-log.md).
+[ADR-016](decisions/ADR-016-operator-roles-and-audit-log.md); OpenTelemetry
+log ingestion in
+[ADR-018](decisions/ADR-018-opentelemetry-log-ingestion.md).
+
+## OpenTelemetry log ingestion (implemented, Phase 11)
+
+Applications and Collectors that use OpenTelemetry send log records with an
+OTLP/HTTP exporter. The API turns each record into a log event of the device
+whose token the exporter sends, and from there the events take the same path as
+those of `POST /api/v1/events`.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant E as OTLP/HTTP exporter (device)
+    participant A as API (debuglens-api)
+    participant M as OTLP reader and mapping (standard library)
+    participant S as SDK (debuglens, in-process)
+    participant DB as Database (SQLite or PostgreSQL)
+
+    E->>A: POST /api/v1/otlp/v1/logs<br/>Authorization: Bearer token, Protobuf or JSON, maybe gzip
+    alt token missing, unknown, rotated, or revoked
+        A-->>E: 401 (google.rpc.Status): not retried
+    else device over its rate limit (shared with POST /api/v1/events)
+        A-->>E: 429 with Retry-After: retried later
+    else unsupported type or encoding, over 4 MiB, broken, or too many records
+        A-->>E: 415, 413, or 400: not retried
+    else
+        A->>M: decompress (bounded), decode, map each record
+        M->>S: build an Event per record, then redact it
+        S-->>M: a valid, redacted Event, or why it does not fit
+        A->>DB: store the events (one transaction, once per event id)
+        A-->>E: 200: empty, or a partial success counting rejected records
+    end
+    Note over A: Logs device_id, encoding, and counts only
+```
+
+Event ids derive from the device, the request's content, and each record's
+position, so an exporter's retry of the same request stores nothing twice.
 
 ## Roles and the audit log (implemented, Phase 9)
 

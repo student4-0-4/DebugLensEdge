@@ -410,6 +410,71 @@ def test_a_server_with_rules_turns_events_into_findings(tmp_path: Path) -> None:
     assert "canary-actor" not in server.output
 
 
+EXAMPLE_OTEL = Path(__file__).resolve().parents[3] / "examples" / "otel" / "send_logs.py"
+
+
+def _wait_for_findings(port: int, token: str) -> list[dict[str, object]]:
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline:
+        _, body = _get_json(port, "/api/v1/findings", token)
+        page = body["findings"]
+        assert isinstance(page, list)
+        if page:
+            return page
+        time.sleep(0.2)
+    pytest.fail("no finding appeared")
+
+
+def test_a_server_stores_opentelemetry_logs_from_the_official_exporter(tmp_path: Path) -> None:
+    rules = tmp_path / "rules"
+    rules.mkdir()
+    shutil.copy(EXAMPLE_RULES / "device-health.toml", rules)
+    device_token = _register("otel-node")
+    operator_token = _register("alice", "operators")
+
+    def run_example(token: str, url: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, str(EXAMPLE_OTEL), "--errors", "10"],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=120,
+            env={**os.environ, "DEBUGLENS_TOKEN": token, "DEBUGLENS_API_URL": url},
+        )
+
+    with _server(DEBUGLENS_API_RULES_DIR=str(rules)) as server:
+        sent = run_example(device_token, server.url)
+        refused = run_example("dlt_" + "A" * 43, server.url)
+        findings = _wait_for_findings(server.port, operator_token)
+        _, errors = _get_json(
+            server.port, "/api/v1/events?kind=log&min_severity=error&limit=1", operator_token
+        )
+
+    assert sent.returncode == 0, sent.stderr
+    assert sent.stdout.strip() == f"Exported 12 log records to {server.url}."
+    assert refused.returncode == 1
+    assert "12 could not be delivered" in refused.stderr
+    [finding] = findings
+    assert (finding["rule_id"], finding["device_id"], finding["event_count"]) == (
+        "health.error-burst",
+        "otel-node",
+        10,
+    )
+    events = errors["events"]
+    assert isinstance(events, list)
+    event = events[0]["event"]
+    assert event["source"]["device_id"] == "otel-node"
+    assert event["source"]["component"] == "telemetry-uplink"
+    assert event["payload"]["message"] == "MQTT keep-alive failed"
+    assert event["payload"]["exception"]["type"] == "TimeoutError"
+    assert len(event["correlation"]["trace_id"]) == 32
+    ingested = [r for r in server.records() if r["message"] == "otlp logs ingested"]
+    assert sum(int(str(r["stored"])) for r in ingested) == 12
+    assert device_token not in server.output
+    assert operator_token not in server.output
+    assert "PINGRESP" not in server.output
+
+
 EXAMPLE_INCIDENT = (
     Path(__file__).resolve().parents[3] / "examples" / "sdk" / "send_overheating_incident.py"
 )

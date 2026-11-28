@@ -65,6 +65,15 @@ include = ["/src", "/tests"]
 [tool.ruff]
 extend = "../../pyproject.toml"
 
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"google.protobuf".msg = "The API reads OTLP with the standard library (ADR-018); Protobuf libraries are for tests only."
+"opentelemetry".msg = "The API emits no telemetry and reads OTLP with the standard library (ADR-018); OpenTelemetry's packages are for tests and examples only."
+
+[tool.ruff.lint]
+# The OTLP tests compare the API's decoders against OpenTelemetry's official
+# bindings, and the telemetry tests use its SDK.
+extend-per-file-ignores = { "**/tests/**/*.py" = ["TID251"] }
+
 [tool.mypy]
 python_version = "3.11"
 strict = true

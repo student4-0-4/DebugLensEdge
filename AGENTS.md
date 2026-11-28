@@ -12,7 +12,7 @@ intelligence platform. The repository is a monorepo:
 | Path                   | What                                                    | Language / tools                         |
 | ---------------------- | ------------------------------------------------------- | ---------------------------------------- |
 | `packages/python-sdk/` | Standalone SDK `debuglens`: reference implementation of the event contract | Python 3.11+, stdlib only, Hatchling     |
-| `apps/api/`            | API service `debuglens-api`, import `debuglens_api`     | FastAPI, Pydantic v2, pydantic-settings, SQLite (`sqlite3`) or PostgreSQL (psycopg 3, optional extra), optional AI providers (Ollama over the standard library; Anthropic SDK, optional extra) |
+| `apps/api/`            | API service `debuglens-api`, import `debuglens_api`     | FastAPI, Pydantic v2, pydantic-settings, SQLite (`sqlite3`) or PostgreSQL (psycopg 3, optional extra), optional AI providers (Ollama over the standard library; Anthropic SDK, optional extra), an OTLP/HTTP log receiver (standard library) |
 | `apps/mqtt-bridge/`    | MQTT bridge `debuglens-mqtt-bridge`, import `debuglens_mqtt_bridge` | paho-mqtt, pydantic-settings |
 | `apps/dashboard/`      | Web dashboard `@debuglens/dashboard`                    | React 19, TypeScript 6, Vite 8, Tailwind 4 |
 | `schemas/`             | Versioned JSON Schema contracts (event v1.0 is stable)  | JSON Schema 2020-12                      |
@@ -119,6 +119,15 @@ structural changes.
   capsule leaves without its entry. Entries never hold tokens, token hashes,
   event content, briefs, or AI answers. Devices and operators stay managed on
   the API host only.
+- The OpenTelemetry receiver (ADR-018) lives in `debuglens_api/otlp/` and
+  `api/v1/otlp.py`. It reads OTLP with the standard library: Ruff bans
+  `opentelemetry` and `google.protobuf` imports in the API's source, and those
+  packages are development dependencies for the tests and `examples/otel`
+  only. Records are mapped to SDK `Event`s, redacted with the SDK's default
+  redactor, and stored through `store_events` like any other event; the token
+  decides the device. Decoding stays bounded (`otlp/model.py`), the mapping's
+  limits follow the event contract (`tests/test_otlp_contract.py`), and the
+  decoders are tested against OpenTelemetry's official bindings.
 - Architectural changes need a new ADR in `docs/architecture/decisions/`.
 
 ## Security rules

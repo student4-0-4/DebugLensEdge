@@ -159,6 +159,15 @@ only when its acceptance criteria are met and documented.
 - `examples/sdk/send_events.py` keeps its events in `DEBUGLENS_BUFFER_FILE`
   when it is set.
 
+## Phase 11: Release readiness (In progress)
+
+- OpenTelemetry log ingestion over OTLP/HTTP (ADR-018), done:
+  `POST /api/v1/otlp/v1/logs` accepts binary Protobuf and JSON, optionally
+  compressed, from devices with a device token, and stores each record as a log
+  event of that device, so that applications already using OpenTelemetry need
+  no DebugLens SDK. Decoded with the standard library, bounded, redacted, and
+  idempotent; `examples/otel/send_logs.py` uses the official SDK.
+
 ## Cross-cutting work
 
 - Limiting operators to devices, and administering devices and operators over

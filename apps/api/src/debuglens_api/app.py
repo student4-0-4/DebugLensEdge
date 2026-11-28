@@ -16,6 +16,7 @@ from debuglens_api import __version__
 from debuglens_api.ai.factory import open_provider
 from debuglens_api.ai.provider import AnalysisProvider
 from debuglens_api.ai.worker import SWITCHED_OFF, run_analyses
+from debuglens_api.api.v1.otlp import router as otlp_router
 from debuglens_api.api.v1.router import router as api_v1_router
 from debuglens_api.config import Settings, get_settings
 from debuglens_api.correlation.engine import run_correlation
@@ -147,7 +148,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.analysis_wake = analysis_wake
     app.state.ingest_limiter = TokenBucketLimiter(per_minute=settings.ingest_rate_limit_per_minute)
     install_problem_handlers(app)
-    app.include_router(api_v1_router)
+    _include_routers(app, settings)
 
     cors_origins = settings.resolved_cors_allowed_origins
     if cors_origins:
@@ -164,9 +165,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "environment": settings.environment,
             "cors_allowed_origins": list(cors_origins),
             "api_docs_enabled": docs_enabled,
+            "otlp_enabled": settings.otlp_enabled,
         },
     )
     return app
+
+
+def _include_routers(app: FastAPI, settings: Settings) -> None:
+    app.include_router(api_v1_router)
+    if settings.otlp_enabled:  # OTLP/HTTP log ingestion (ADR-018)
+        app.include_router(otlp_router, prefix="/api/v1")
 
 
 async def _start_analyses(

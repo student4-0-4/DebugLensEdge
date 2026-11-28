@@ -31,9 +31,16 @@ dev = [
   "httpx2>=2.16.2",
   "jsonschema>=4.26.0",
   "mypy>=2.4.1",
+  # OpenTelemetry's official Protobuf bindings, SDK, and OTLP/HTTP exporter:
+  # the OTLP ingestion tests compare the API against them, and examples/otel
+  # uses them. The API itself reads OTLP with the standard library (ADR-018).
+  "opentelemetry-exporter-otlp-proto-http>=1.45.2",
+  "opentelemetry-proto>=1.45.2",
+  "opentelemetry-sdk>=1.45.2",
   "pytest>=9.2.0",
   "ruff>=0.17.6",
   "types-jsonschema>=4.26.0.20261006",
+  "types-protobuf>=7.35.1.20260906",
 ]
 
 # -----------------------------------------------------------------------------

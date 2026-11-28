@@ -3,8 +3,8 @@
 The HTTP API service of [DebugLens Edge](../../README.md), built with FastAPI
 and Pydantic v2.
 
-> **Status: Phase 9.** The service ingests event batches from registered
-> devices, stores them in a local SQLite database or in PostgreSQL (validated
+> **Status: Phase 11.** The service ingests event batches from registered
+> devices, and OpenTelemetry log records over OTLP/HTTP, stores them in a local SQLite database or in PostgreSQL (validated
 > with the [Python SDK](../../packages/python-sdk/README.md)'s event model),
 > evaluates detection rules that turn stored events into findings, groups
 > related findings into incidents with root-cause hypotheses, lets signed-in
@@ -23,6 +23,7 @@ and Pydantic v2.
 | GET    | `/api/v1/health/live`      | none     | Liveness probe. Returns `200` while serving.        |
 | GET    | `/api/v1/health/ready`     | none     | Readiness probe: `200` while the database can be used, else `503`. |
 | POST   | `/api/v1/events`           | device   | Stores a batch of 1 to 100 events (at most 1 MiB) from the token's device, once per event id, and reports what happened to each event. Rate-limited per device. |
+| POST   | `/api/v1/otlp/v1/logs`     | device   | Stores OpenTelemetry log records (OTLP/HTTP, Protobuf or JSON, at most 4 MiB and 1,000 records) from the token's device as log events, once per record. Rate-limited per device, with the batch endpoint. |
 | POST   | `/api/v1/events/validate`  | none     | Checks one event (JSON, at most 64 KiB) against the event contract v1.0 and reports every issue. Stores nothing. |
 | GET    | `/api/v1/operators/me`     | operator | Names the signed-in operator, their role, and what it permits. |
 | GET    | `/api/v1/devices`          | operator | Lists devices with status, event count, and last receipt. |
@@ -53,8 +54,11 @@ echo request input. The contracts are documented in
 [ADR-012](../../docs/architecture/decisions/ADR-012-detection-rules.md),
 [ADR-013](../../docs/architecture/decisions/ADR-013-correlation-and-hypotheses.md),
 [ADR-014](../../docs/architecture/decisions/ADR-014-incident-capsule.md),
-[ADR-015](../../docs/architecture/decisions/ADR-015-ai-incident-analysis.md), and
-[ADR-016](../../docs/architecture/decisions/ADR-016-operator-roles-and-audit-log.md).
+[ADR-015](../../docs/architecture/decisions/ADR-015-ai-incident-analysis.md),
+[ADR-016](../../docs/architecture/decisions/ADR-016-operator-roles-and-audit-log.md), and
+[ADR-018](../../docs/architecture/decisions/ADR-018-opentelemetry-log-ingestion.md).
+The OpenTelemetry receiver answers errors with OTLP's `google.rpc.Status`
+instead of problem details.
 
 ## Running
 
@@ -141,6 +145,24 @@ event a device sends must carry its id in `source.device_id`.
 Commands exit with `0` on success, `1` when the device is unknown or already
 registered, a deletion is not confirmed, or the database is unusable, and `2`
 for invalid arguments or configuration.
+
+## Receiving OpenTelemetry logs
+
+Applications that log through OpenTelemetry send their records to
+`/api/v1/otlp/v1/logs` with an OTLP/HTTP exporter and a device token; each
+record becomes a log event of that device. Configure the exporter with the
+standard variables:
+
+```powershell
+$env:OTEL_EXPORTER_OTLP_LOGS_ENDPOINT = 'http://127.0.0.1:8000/api/v1/otlp/v1/logs'
+$env:OTEL_EXPORTER_OTLP_HEADERS = "Authorization=Bearer%20$env:DEBUGLENS_TOKEN"
+```
+
+The [OpenTelemetry guide](../../docs/opentelemetry.md) covers exporters, the
+Collector, the mapping, and troubleshooting, and
+[`examples/otel/send_logs.py`](../../examples/otel/send_logs.py) sends records
+with the official Python SDK. `DEBUGLENS_API_OTLP_ENABLED=false` switches the
+receiver off.
 
 ## Managing operators
 
@@ -387,6 +409,7 @@ All settings come from environment variables prefixed with `DEBUGLENS_API_`
 | `DEBUGLENS_API_RULES_DIR`            | unset: no detection rules are evaluated         |
 | `DEBUGLENS_API_CORRELATION_WINDOW_SECONDS` | `1800` (60 to 86400): one device's findings at most this far apart share an incident |
 | `DEBUGLENS_API_INGEST_RATE_LIMIT_PER_MINUTE` | `120` requests per device and minute    |
+| `DEBUGLENS_API_OTLP_ENABLED`         | `true`: the OpenTelemetry receiver accepts log records from devices |
 | `DEBUGLENS_API_RETENTION_DAYS_TELEMETRY`, `..._LOG`, `..._SECURITY` | unset: keep events of that kind |
 | `DEBUGLENS_API_AUDIT_RETENTION_DAYS` | unset: keep every audit entry (1 to 36500)      |
 | `DEBUGLENS_API_AI_PROVIDER`          | unset: AI analysis is off (`ollama` or `anthropic`) |

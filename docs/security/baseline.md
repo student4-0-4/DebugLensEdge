@@ -56,6 +56,31 @@ DebugLens Edge is a **defensive** tool. These commitments hold in every phase:
     device, so a device cannot write evidence in another device's name;
   - stores each event at most once per `event_id`; a different event reusing a
     stored id is reported as a conflict and never overwrites it.
+- `POST /api/v1/otlp/v1/logs`, the OpenTelemetry receiver
+  ([ADR-018](../architecture/decisions/ADR-018-opentelemetry-log-ingestion.md)):
+  - authenticates the device with its device token before looking at the
+    body, and shares the device's rate limit with `POST /api/v1/events`;
+    browsers cannot post to it (CORS);
+  - stores every record as an event of the authenticated device, and rejects
+    the records of a resource whose `device.id` names another device;
+  - refuses bodies over 4 MiB before and after decompression (decompression
+    stops at the limit, so a small compressed body cannot expand into a large
+    one), more than 1,000 records or 300,000 attributes and values, and values
+    nested more than 32 levels deep;
+  - reads Protobuf and JSON with the standard library: nothing in a request is
+    executed or deserialized into objects other than plain values, and a
+    malformed request fails as a whole (tested against truncated and
+    corrupted encodings);
+  - truncates values to the event contract's limits, builds every event with
+    the SDK, and applies the SDK's default redaction before storage, because
+    OTLP senders do not run DebugLens' redaction;
+  - logs the device, the encoding, and counts, never record content or tokens;
+  - is switched off with `DEBUGLENS_API_OTLP_ENABLED=false`.
+- The API emits no telemetry of its own. OpenTelemetry's SDK and exporter are
+  development dependencies (OTLP tests and `examples/otel`), never
+  dependencies of the API; Ruff bans their imports in the API's source, and
+  the telemetry tests check the declared dependencies and that environment
+  variables cannot switch FastAPI's exporters on.
 
 **Device tokens and registration**
 
@@ -338,6 +363,7 @@ DebugLens Edge is a **defensive** tool. These commitments hold in every phase:
 | Bridge token file                    | Holds the plaintext token of every device the bridge serves. Restrict it to the bridge's account (`chmod 600`) and keep it out of backups that others can read. |
 | MQTT client certificates             | The bridge authenticates to the broker with username and password only; client certificates (mutual TLS) are not supported yet. |
 | SDK buffer files                     | A `FileBuffer` keeps redacted event content on the device until it is delivered; the file is not encrypted, and on Windows it inherits its directory's permissions. Put it in a directory only the application's account can read, on an encrypted volume where devices' data is sensitive. |
+| OpenTelemetry senders                | OTLP senders run no DebugLens redaction on the device: the API applies the SDK's default redaction before storing their records, which removes common secrets and e-mail addresses but not every kind of personal data. Configure the sender's resource and attributes so that they hold no personal data. A Collector that forwards many devices' logs with one token stores them all as that device's events. |
 | SBOM and signed releases             | Planned before the first published release.                                       |
 
 ## Rules for contributors and coding agents

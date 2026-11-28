@@ -19,7 +19,7 @@ today.
 | Component                     | Location               | Status                                                                     |
 | ----------------------------- | ---------------------- | -------------------------------------------------------------------------- |
 | Python SDK (`debuglens`)      | `packages/python-sdk/` | Implemented: event model, validation, JSON parsing and serialization, redaction, batching, HTTP delivery with buffering and retries, and an opt-in file buffer that keeps undelivered events across restarts (ADR-017). |
-| API service (`debuglens-api`) | `apps/api/`            | Implemented: liveness and readiness, event validation, authenticated batch ingestion with per-device rate limits, read-only query API for operators with three roles, an append-only audit log, optional AI analysis on request, retention, device and operator management commands, problem details, configuration, logging, CORS. |
+| API service (`debuglens-api`) | `apps/api/`            | Implemented: liveness and readiness, event validation, authenticated batch ingestion with per-device rate limits, an OpenTelemetry log receiver over OTLP/HTTP (ADR-018), read-only query API for operators with three roles, an append-only audit log, optional AI analysis on request, retention, device and operator management commands, problem details, configuration, logging, CORS. |
 | Event storage                 | `apps/api/` (`storage/`) | Implemented behind storage ports: a SQLite database on the API host by default (schema version 6, ADR-008, ADR-010, ADR-012, ADR-013, ADR-015, ADR-016), or a PostgreSQL database with the optional `postgresql` extra (schema version 5, ADR-011). |
 | Web dashboard                 | `apps/dashboard/`      | Implemented: shell, navigation, live API connection state, operator sign-in, devices, stored events, rules, findings with their evidence, incidents with hypotheses, trace context, capsule export, optional AI analysis, and the audit log, with controls that follow the operator's role, empty states. |
 | Event contract v1.0           | `schemas/`             | Implemented: stable JSON Schema, kept in sync with the SDK by contract tests. |
@@ -67,6 +67,7 @@ flowchart LR
         sdk["DebugLens Python SDK<br/>(debuglens)"]
         app --> sdk
         mqttDevice["MQTT device"]
+        otelApp["Application or Collector<br/>with OpenTelemetry"]
     end
 
     broker["MQTT broker<br/>(operator's)"]
@@ -101,6 +102,7 @@ flowchart LR
     sdk -- "event batches<br/>POST /api/v1/events" --> ingest
     mqttDevice -- "v1 events" --> broker --> bridge
     bridge -- "event batches<br/>POST /api/v1/events" --> ingest
+    otelApp -- "OTLP/HTTP log records<br/>POST /api/v1/otlp/v1/logs" --> ingest
     dashboard -- "HTTP JSON /api/v1" --> api
     capsule -. "shared by an operator" .-> recipient
     ai -. "only if configured" .-> claude
