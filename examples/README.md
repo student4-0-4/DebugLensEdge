@@ -49,6 +49,11 @@ uv run python examples/sdk/send_events.py
 
 If the device is already registered, `devices add` refuses and prints no
 token; use `devices rotate greenhouse-node-07` to issue a new one.
+
+To see events survive a restart, set `DEBUGLENS_BUFFER_FILE` to a file path:
+the example then keeps undelivered events in that file. Run it once while the
+API is stopped (it reports that it kept the events), start the API, and run it
+again: it sends the waiting events first, then its new ones.
 `uv run debuglens-api devices list` then shows the stored event count. To send
 a sample event without the SDK, see the `curl` and PowerShell requests in the
 [API contract](../docs/api/contracts.md#post-apiv1events).

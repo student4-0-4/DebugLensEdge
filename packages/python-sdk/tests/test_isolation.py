@@ -74,3 +74,9 @@ def test_import_succeeds_without_network_access(modules_loaded_by_import: frozen
 
 def test_import_does_not_load_backend_modules(modules_loaded_by_import: frozenset[str]) -> None:
     assert modules_loaded_by_import.isdisjoint(FORBIDDEN_TOP_LEVEL_MODULES)
+
+
+def test_import_does_not_load_sqlite(modules_loaded_by_import: frozenset[str]) -> None:
+    # Only a FileBuffer needs sqlite3 (ADR-017), so Python builds without it
+    # can still import and use the SDK.
+    assert "sqlite3" not in modules_loaded_by_import

@@ -232,6 +232,21 @@ are always listed here). Nothing has been released yet.
 - Dashboard: an "Audit log" page for admins; the capsule export and the AI
   analysis request appear only for roles that permit them, and the top bar
   shows the role.
+- Phase 10: a restart-safe SDK buffer (ADR-017). `FileBuffer(path)` keeps the
+  events of an `EventSender` (`EventSender(transport, buffer=FileBuffer(path))`)
+  in a SQLite file through the standard library: they survive restarts and
+  crashes, and with the default `sync="full"` power cuts, and are sent first,
+  with their original event ids, after a restart. Limits by event count and
+  document bytes (`max_events`, `max_bytes`) drop the oldest waiting events,
+  never a batch in flight. The file is created readable by its owner only on
+  POSIX, used by one process at a time, and refused (and left unchanged) when
+  it belongs to something else, a newer SDK wrote it, or it is damaged
+  (`FileBufferError`); errors name their cause (a full disk, a read-only or
+  damaged file, a file in use). `MemoryBuffer` is the default buffer, as
+  before.
+- `examples/sdk/send_events.py` keeps its events in the file that
+  `DEBUGLENS_BUFFER_FILE` names, so that undelivered events are sent the next
+  time it runs.
 
 ### Changed
 
@@ -298,3 +313,9 @@ are always listed here). Nothing has been released yet.
   `devices delete --yes` reports the findings it actually deleted.
 - The retention task's failure message reads "deleting expired data failed",
   since it also deletes expired audit entries.
+- `EventSender` takes `buffer=` (a `MemoryBuffer` or a `FileBuffer`);
+  `max_buffered` still sets the default in-memory buffer's limit but cannot be
+  combined with `buffer`. `close()` also closes the buffer, and closing again
+  changes nothing. A transport that raises something other than a
+  `DeliveryError` no longer loses the batch it was sending: the events stay
+  buffered and the exception propagates.

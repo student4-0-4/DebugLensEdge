@@ -10,8 +10,11 @@ DEBUGLENS_TOKEN (and the API running, ``uv run debuglens-api``):
     DEBUGLENS_TOKEN=<token> uv run python examples/sdk/send_events.py          # POSIX shells
     $env:DEBUGLENS_TOKEN = '<token>'; uv run python examples/sdk/send_events.py  # PowerShell
 
-Optional: DEBUGLENS_API_URL (default http://127.0.0.1:8000) and
-DEBUGLENS_DEVICE_ID (default greenhouse-node-07, the registered device).
+Optional: DEBUGLENS_API_URL (default http://127.0.0.1:8000),
+DEBUGLENS_DEVICE_ID (default greenhouse-node-07, the registered device), and
+DEBUGLENS_BUFFER_FILE: a file in which events wait until they are delivered.
+With it, events that cannot be delivered (for example while the API is not
+running) are sent the next time the example runs (ADR-017).
 """
 
 import os
@@ -20,6 +23,8 @@ import sys
 from debuglens import (
     Event,
     EventSender,
+    FileBuffer,
+    FileBufferError,
     HttpTransport,
     LogPayload,
     Severity,
@@ -49,7 +54,17 @@ def main() -> int:
     except ValueError as error:
         print(f"Cannot send events: {error}", file=sys.stderr)
         return 2
-    sender = EventSender(transport)
+    # Without a buffer file, events wait in memory and are lost when the
+    # process ends; with one, they wait in the file until they are delivered.
+    buffer_file = os.environ.get("DEBUGLENS_BUFFER_FILE", "")
+    try:
+        buffer = FileBuffer(buffer_file) if buffer_file else None
+    except FileBufferError as error:
+        print(f"Cannot keep events in a file: {error}", file=sys.stderr)
+        return 2
+    sender = EventSender(transport, buffer=buffer)
+    if sender.buffered:
+        print(f"{sender.buffered} events from an earlier run are waiting in {buffer_file}")
     for value in (21.4, 21.7, 22.1):
         sender.submit(
             Event(
@@ -81,7 +96,8 @@ def main() -> int:
         for issue in result.issues:
             print(f"    {issue.path} {issue.message}")
     if report.error is not None:
-        print(f"Delivery failed, {report.remaining} events kept: {report.error}", file=sys.stderr)
+        kept = f"kept in {buffer_file} for the next run" if buffer_file else "lost on exit"
+        print(f"Delivery failed, {report.remaining} events {kept}: {report.error}", file=sys.stderr)
         return 1
     return 0
 

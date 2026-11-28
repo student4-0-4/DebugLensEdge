@@ -8,7 +8,7 @@ logs, and security-relevant events into **evidence-backed incident
 hypotheses**. It runs entirely on infrastructure you control. AI assistance is
 optional and never required.
 
-> **Project status: Phase 9, operator roles and audit log.**
+> **Project status: Phase 10, restart-safe SDK buffer.**
 > DebugLens Edge collects events from registered devices, over HTTP or through
 > an MQTT broker, stores them in SQLite or PostgreSQL on infrastructure you
 > control, turns them into findings with detection rules that you write, groups
@@ -25,7 +25,9 @@ optional and never required.
 > evidence; AI analysis is off unless configured. Operators have roles: viewers
 > read, responders also export capsules and request AI analyses, and admins also
 > read the audit log, which records administration, deletions, what left the
-> installation, and requests refused for a role.
+> installation, and requests refused for a role. On request, the SDK keeps
+> undelivered events in a file, so that they survive restarts of the device's
+> process.
 > See [Current status](#current-status) and the [roadmap](ROADMAP.md).
 
 ## The problem
@@ -75,7 +77,7 @@ flowchart LR
 
 | Component       | Path                   | Description                                                              |
 | --------------- | ---------------------- | ------------------------------------------------------------------------ |
-| Python SDK      | `packages/python-sdk/` | Standalone package `debuglens`: event model, validation, JSON, redaction, buffered delivery with retries. Zero runtime dependencies, typed. |
+| Python SDK      | `packages/python-sdk/` | Standalone package `debuglens`: event model, validation, JSON, redaction, buffered delivery with retries, optionally across restarts. Zero runtime dependencies, typed. |
 | API service     | `apps/api/`            | FastAPI service `debuglens-api`: health and readiness, authenticated event ingestion into SQLite or PostgreSQL, detection rules that turn stored events into findings, correlation of findings into incidents with root-cause hypotheses, Incident Capsule export, a read-only query API for operators, retention, device, operator, and rule-check commands, problem details, configuration, logging. |
 | MQTT bridge     | `apps/mqtt-bridge/`    | Service `debuglens-mqtt-bridge`: forwards v1 events from an MQTT broker to the API with each device's token, at least once. |
 | Dashboard       | `apps/dashboard/`      | React + TypeScript dashboard: live API connection state, operator sign-in, devices, stored events, rules, findings with their evidence, and incidents with hypotheses, trace context, and capsule export. |
@@ -109,6 +111,7 @@ Read more in the [architecture overview](docs/architecture/overview.md), the
 | Device registration and per-device tokens (`debuglens-api devices`), per-device rate limits | Implemented |
 | Local event storage (SQLite)                 | Implemented                     |
 | SDK delivery: `HttpTransport`, `EventSender` (buffer, retries, redaction) | Implemented |
+| SDK file buffer: undelivered events kept in a SQLite file across restarts and crashes (`FileBuffer`, opt-in) | Implemented |
 | RFC 9457 problem details, configuration, CORS allowlist, structured logging | Implemented |
 | Dashboard shell, navigation, live API connection state | Implemented             |
 | MQTT bridge `debuglens-mqtt-bridge` (v1 events, per-device tokens, at-least-once) | Implemented |
@@ -232,7 +235,9 @@ covers every command, the configuration variables (all optional, documented in
    readiness, retention, devices and events in the dashboard; **4b.
    PostgreSQL** (done): optional PostgreSQL storage.
 5. **Detection rules** (done), 6. **Correlation and incident hypotheses**
-   (done), 7. **Incident Capsule** (done), 8. **Optional AI analysis** (done).
+   (done), 7. **Incident Capsule** (done), 8. **Optional AI analysis** (done),
+   9. **Operator roles and audit log** (done), 10. **Restart-safe SDK buffer**
+   (done).
 
 Details and non-goals are in [ROADMAP.md](ROADMAP.md).
 

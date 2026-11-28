@@ -11,7 +11,9 @@
   [ADR-013](ADR-013-correlation-and-hypotheses.md), Phase 7 the export of
   an incident's evidence, see [ADR-014](ADR-014-incident-capsule.md), and
   Phase 8 the optional AI analysis of incidents on request, see
-  [ADR-015](ADR-015-ai-incident-analysis.md))
+  [ADR-015](ADR-015-ai-incident-analysis.md), and Phase 10 an opt-in SDK
+  buffer that also survives restarts of the producing process, see
+  [ADR-017](ADR-017-restart-safe-sdk-buffer.md))
 - **Date:** 2026-11-24
 
 ## Context

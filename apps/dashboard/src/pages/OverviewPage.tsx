@@ -26,7 +26,8 @@ const capabilities: readonly Capability[] = [
   {
     name: 'Python SDK',
     status: 'available',
-    detail: 'Build, validate, and redact events, and deliver them with retries.',
+    detail:
+      'Build, validate, and redact events, and deliver them with retries, optionally keeping undelivered events in a file across restarts.',
   },
   {
     name: 'Event validation endpoint',
@@ -113,7 +114,7 @@ export function OverviewPage() {
         <ApiHealthPanel className="xl:col-span-3" />
         <Panel
           title="Release capabilities"
-          description="What this release (Phase 9: operator roles and audit log) provides."
+          description="What this release (Phase 10: restart-safe SDK buffer) provides."
           className="xl:col-span-2"
         >
           <ul className="divide-y divide-line">

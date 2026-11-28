@@ -26,7 +26,8 @@ local buffering, and exporters. Applications on devices and gateways embed it.
 | `_errors.py`      | `EventValidationError`, `ValidationIssue`.                                       |
 | `_batch.py`       | `encode_batch`/`decode_batch`: the batch format of `POST /api/v1/events`, shared by producers and the API. |
 | `_transport.py`   | `HttpTransport` (standard-library `urllib`): sends one batch, classifies failures as `DeliveryError`s. |
-| `_sender.py`      | `EventSender`: redaction on submit, bounded in-memory buffer, batching, retries with backoff and jitter, optional background thread. |
+| `_sender.py`      | `EventSender`: redaction on submit, batching, retries with backoff and jitter, optional background thread. |
+| `_buffer.py`      | Where events wait: `MemoryBuffer` (the default, bounded) and `FileBuffer` (a SQLite file that survives restarts; imports `sqlite3` only when created, ADR-017). |
 
 Everything public is re-exported from `debuglens` (`debuglens.__all__`).
 Nothing is sent unless the application creates a transport; importing the SDK
@@ -403,7 +404,7 @@ small:
 | Process (bridge)       | Real API and bridge subprocesses, test broker, paho publisher | Events published by a device are stored once; invalid and unknown-device messages are dropped; logs contain no tokens or event content. |
 | Packaging              | `scripts/verify_sdk_wheel.py`              | Clean-venv install of the SDK wheel with `--no-index`.      |
 | Contracts              | Pytest with `jsonschema`                   | Schema validity; SDK and schema agree on limits, enumerations, patterns, examples, SDK output, and invalid documents; the rules schema and the rule loader agree on keys, fields, operators, limits, patterns, example rule files, and valid and invalid documents, hypothesis rules included; the capsule schema and the capsule writer agree on the manifest, documents, files, and event lines. |
-| Unit (SDK)             | Pytest                                     | Construction rules, hostile JSON, redaction, UUIDv7, timestamps. |
+| Unit (SDK)             | Pytest                                     | Construction rules, hostile JSON, redaction, UUIDv7, timestamps; buffers: restarts, a crashed producer process, batches in flight at a crash, limits, unreadable documents, foreign and newer files left unchanged, one process per file, sync modes. |
 | Repository hygiene     | Pytest                                     | `.env.example` completeness, license copies, no tracked secrets. |
 | AI providers (API)     | Pytest against a local stand-in HTTP server (`ai_testing.py`) | The exact bodies sent to Ollama and to Anthropic's Messages API, their headers and credentials, error mapping, timeouts, refusals, redirects and environment proxies ignored, capped SDK loggers, and the Anthropic SDK imported only when selected. |
 | Unit (TypeScript)      | Vitest                                     | Health client classification, monitor state machine, config; session store, query client and payload validation (AI payloads, roles, audit entries, and refusals included), event summaries; rule, hypothesis, AI analysis, and audit entry descriptions in words; file downloads. |

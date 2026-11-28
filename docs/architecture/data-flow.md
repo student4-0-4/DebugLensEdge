@@ -195,7 +195,7 @@ sequenceDiagram
 
     O->>DB: debuglens-api devices add device-id<br/>(stores the SHA-256 hash of a new token)
     O-->>D: token, handed over out of band
-    Note over D: submit(event): redact, then buffer (bounded, in memory)
+    Note over D: submit(event): redact, then buffer (bounded; in memory,<br/>or in a file that survives restarts)
     D->>A: POST /api/v1/events<br/>Authorization: Bearer token, 1 to 100 events
     alt token missing, unknown, rotated, or revoked
         A-->>D: 401: events kept, an operator must act
@@ -214,7 +214,10 @@ sequenceDiagram
 
 Network failures, `429`, and `5xx` answers keep the events in the SDK's
 buffer; they are retried with exponential backoff and the same event ids, so
-the API stores them once.
+the API stores them once. With a `FileBuffer`, the waiting events are in a file
+on the device: after a restart, they are sent first, and a batch that reached
+the API just before a crash is stored once
+([ADR-017](decisions/ADR-017-restart-safe-sdk-buffer.md)).
 
 ## Ingestion through MQTT (implemented, Phase 3b)
 
@@ -357,8 +360,10 @@ flowchart LR
    source, before anything leaves the process. Fields are bounded by the
    contract (for example 64 attributes, 8 KiB messages).
 3. **Buffer (SDK).** Events are buffered locally so that network outages do not
-   lose evidence. Delivery is at-least-once. Today the buffer is bounded and
-   held in memory: it survives outages, not restarts of the producing process.
+   lose evidence. Delivery is at-least-once. The buffer is bounded and held in
+   memory by default; an application that passes a `FileBuffer` keeps it in a
+   file, so that it also survives restarts, crashes, and power cuts
+   ([ADR-017](decisions/ADR-017-restart-safe-sdk-buffer.md)).
 4. **Ingest (API).** The ingestion endpoint authenticates the device,
    validates each event against the schema and size limits, and deduplicates by
    `event_id`, making retries idempotent. Invalid events are rejected with a

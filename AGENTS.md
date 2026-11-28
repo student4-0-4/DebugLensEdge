@@ -56,7 +56,9 @@ structural changes.
   the rules); MQTT bridge → SDK, and → API over HTTP only (it never imports
   `debuglens_api` or touches storage; Ruff `banned-api` rules enforce this);
   SDK → nothing.
-- Importing the SDK must not perform I/O or network access.
+- Importing the SDK must not perform I/O or network access. Only
+  `debuglens._buffer.FileBuffer` uses `sqlite3`, imported when a file buffer is
+  created (ADR-017); `import debuglens` never loads it (tested).
 - The dashboard talks to the API only through the versioned HTTP contract
   ([docs/api/contracts.md](docs/api/contracts.md)).
 - Contract changes (`schemas/`, HTTP response shapes, `debuglens.__all__`)

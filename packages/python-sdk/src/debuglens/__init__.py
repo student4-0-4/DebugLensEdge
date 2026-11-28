@@ -22,13 +22,16 @@ personal data before events leave the process.
 
 :class:`EventSender` with an :class:`HttpTransport` delivers events to a
 DebugLens API: buffered, batched, retried with backoff, and redacted by
-default. Nothing is sent unless you create a sender and flush it.
+default. Nothing is sent unless you create a sender and flush it. Events wait
+in memory unless you pass a :class:`FileBuffer`, which keeps them in a file so
+that they survive restarts of the process.
 """
 
 import logging
 from typing import Final
 
 from debuglens._batch import MAX_BATCH_BYTES, MAX_BATCH_EVENTS, decode_batch, encode_batch
+from debuglens._buffer import FileBuffer, FileBufferError, MemoryBuffer
 from debuglens._errors import EventValidationError, ValidationIssue
 from debuglens._events import (
     Correlation,
@@ -92,9 +95,12 @@ __all__ = [
     "EventSender",
     "EventValidationError",
     "ExceptionInfo",
+    "FileBuffer",
+    "FileBufferError",
     "FlushReport",
     "HttpTransport",
     "LogPayload",
+    "MemoryBuffer",
     "Payload",
     "RedactionRule",
     "Redactor",

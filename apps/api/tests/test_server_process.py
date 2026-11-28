@@ -237,6 +237,48 @@ def test_devices_deliver_events_with_the_sdk_exactly_once(tmp_path: Path) -> Non
     assert "canary-content-never-logged" not in server.output
 
 
+EXAMPLE_SEND = Path(__file__).resolve().parents[3] / "examples" / "sdk" / "send_events.py"
+
+
+def test_events_wait_in_a_buffer_file_until_the_api_is_back(tmp_path: Path) -> None:
+    token = _register("greenhouse-node-07")
+    environment = {
+        **os.environ,
+        "DEBUGLENS_TOKEN": token,
+        "DEBUGLENS_BUFFER_FILE": str(tmp_path / "spool" / "events.sqlite3"),
+    }
+    offline = subprocess.run(
+        [sys.executable, str(EXAMPLE_SEND)],
+        env={**environment, "DEBUGLENS_API_URL": f"http://127.0.0.1:{_free_port()}"},
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    assert offline.returncode == 1, offline.stderr
+    assert "Delivery failed, 4 events kept in" in offline.stderr
+
+    with _server() as server:
+        online = subprocess.run(
+            [sys.executable, str(EXAMPLE_SEND)],
+            env={**environment, "DEBUGLENS_API_URL": server.url},
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=60,
+        )
+
+    assert online.returncode == 0, online.stderr
+    assert "4 events from an earlier run are waiting" in online.stdout
+    assert "Delivered: 8, not accepted: 0" in online.stdout
+    store = SqliteStore.open(tmp_path / "data" / "debuglens.sqlite3")
+    try:
+        assert store.count_events("greenhouse-node-07") == 8
+    finally:
+        store.close()
+    assert token not in server.output
+
+
 def test_operators_read_stored_events_over_http() -> None:
     device_token = _register("e2e-node")
     operator_token = _register("alice", "operators")

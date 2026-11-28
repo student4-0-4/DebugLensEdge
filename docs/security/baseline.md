@@ -1,6 +1,6 @@
 # Security baseline
 
-This document lists the security controls in place as of Phase 9, how each is
+This document lists the security controls in place as of Phase 10, how each is
 enforced, and what is deliberately not implemented yet. It is a living document:
 every phase updates it. To report a vulnerability, follow
 [SECURITY.md](../../SECURITY.md).
@@ -152,6 +152,13 @@ DebugLens Edge is a **defensive** tool. These commitments hold in every phase:
   keeps the token out of its `repr`; and reads at most 4 MiB of a response.
 - `EventSender` holds at most `max_buffered` events (10,000 by default) and
   drops the oldest, counting them, instead of growing without bound.
+- A `FileBuffer` (opt-in, ADR-017) writes events to disk only after redaction,
+  bounds the backlog by event count and bytes, creates its file readable by its
+  owner only (POSIX), holds the file exclusively, refuses files that belong to
+  something else or a newer SDK without changing them, and reads stored
+  documents back with the hardened parser, dropping what does not parse.
+  Values reach SQL only as bound parameters. Importing the SDK never loads
+  `sqlite3` (tested).
 
 **Detection rules** ([ADR-012](../architecture/decisions/ADR-012-detection-rules.md))
 
@@ -330,6 +337,7 @@ DebugLens Edge is a **defensive** tool. These commitments hold in every phase:
 | Broker access control                | The MQTT bridge trusts the topic to identify the device. Configure the broker so that each device can publish only to its own `debuglens/v1/<device-id>/events` topic (for example a Mosquitto `pattern write debuglens/v1/%u/events` ACL); otherwise a device could send events in another device's name. |
 | Bridge token file                    | Holds the plaintext token of every device the bridge serves. Restrict it to the bridge's account (`chmod 600`) and keep it out of backups that others can read. |
 | MQTT client certificates             | The bridge authenticates to the broker with username and password only; client certificates (mutual TLS) are not supported yet. |
+| SDK buffer files                     | A `FileBuffer` keeps redacted event content on the device until it is delivered; the file is not encrypted, and on Windows it inherits its directory's permissions. Put it in a directory only the application's account can read, on an encrypted volume where devices' data is sensitive. |
 | SBOM and signed releases             | Planned before the first published release.                                       |
 
 ## Rules for contributors and coding agents

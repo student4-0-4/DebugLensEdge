@@ -147,14 +147,24 @@ only when its acceptance criteria are met and documented.
   JSON lines), and an "Audit log" page in the dashboard, whose controls follow
   the operator's role.
 
+## Phase 10: Restart-safe SDK buffer (Done)
+
+- `FileBuffer` (ADR-017): the SDK's `EventSender` keeps undelivered events in a
+  SQLite file through the standard library, so that they survive restarts,
+  crashes, and (by default) power cuts, and sends them first after a restart.
+  Opt-in with a path; the in-memory buffer stays the default.
+- Bounded by event count and document bytes, dropping the oldest waiting
+  events, never a batch in flight; events stored after redaction; one process
+  per file; foreign or newer files refused and left unchanged.
+- `examples/sdk/send_events.py` keeps its events in `DEBUGLENS_BUFFER_FILE`
+  when it is set.
+
 ## Cross-cutting work
 
 - Limiting operators to devices, and administering devices and operators over
   HTTP.
 - Packaging for deployment (container images, gateway-friendly builds, TLS
   configuration).
-- A delivery buffer in the SDK that survives restarts of the producing
-  process.
 - Release process: versioning, signed artifacts, SBOM, PyPI publication of the
   SDK.
 

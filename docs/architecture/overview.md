@@ -10,7 +10,7 @@ This document is the entry point to the architecture documentation. It
 describes the target architecture and states precisely which parts exist
 today.
 
-> **Current phase: Phase 9, operator roles and audit log (complete).** Only
+> **Current phase: Phase 10, restart-safe SDK buffer (complete).** Only
 > the components marked _Implemented_ below exist. Everything else is a
 > documented plan and may change. See the [roadmap](../../ROADMAP.md).
 
@@ -18,7 +18,7 @@ today.
 
 | Component                     | Location               | Status                                                                     |
 | ----------------------------- | ---------------------- | -------------------------------------------------------------------------- |
-| Python SDK (`debuglens`)      | `packages/python-sdk/` | Implemented: event model, validation, JSON parsing and serialization, redaction, batching, HTTP delivery with buffering and retries. |
+| Python SDK (`debuglens`)      | `packages/python-sdk/` | Implemented: event model, validation, JSON parsing and serialization, redaction, batching, HTTP delivery with buffering and retries, and an opt-in file buffer that keeps undelivered events across restarts (ADR-017). |
 | API service (`debuglens-api`) | `apps/api/`            | Implemented: liveness and readiness, event validation, authenticated batch ingestion with per-device rate limits, read-only query API for operators with three roles, an append-only audit log, optional AI analysis on request, retention, device and operator management commands, problem details, configuration, logging, CORS. |
 | Event storage                 | `apps/api/` (`storage/`) | Implemented behind storage ports: a SQLite database on the API host by default (schema version 6, ADR-008, ADR-010, ADR-012, ADR-013, ADR-015, ADR-016), or a PostgreSQL database with the optional `postgresql` extra (schema version 5, ADR-011). |
 | Web dashboard                 | `apps/dashboard/`      | Implemented: shell, navigation, live API connection state, operator sign-in, devices, stored events, rules, findings with their evidence, incidents with hypotheses, trace context, capsule export, optional AI analysis, and the audit log, with controls that follow the operator's role, empty states. |

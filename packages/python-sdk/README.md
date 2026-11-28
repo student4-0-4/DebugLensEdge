@@ -7,8 +7,9 @@ reference implementation of the
 
 > **Status: pre-alpha (0.1.x).** The SDK builds, validates, serializes,
 > parses, and redacts events, and delivers them to a DebugLens API with
-> buffering and retries. It sends nothing unless you create a transport (see
-> the [roadmap](../../ROADMAP.md)).
+> buffering and retries, optionally keeping undelivered events in a file across
+> restarts. It sends nothing unless you create a transport (see the
+> [roadmap](../../ROADMAP.md)).
 
 ## Design constraints
 
@@ -184,9 +185,49 @@ happens on delivery:
   events too: `last_error` and each `FlushReport.error` say what is wrong.
 - Events the API rejects as invalid or conflicting are dropped and reported in
   `FlushReport.dropped`, because retrying cannot help.
-- The buffer holds at most `max_buffered` events (10,000 by default) in
+- By default the buffer holds at most `max_buffered` events (10,000) in
   memory. When it is full the oldest event is dropped and counted in
-  `dropped`. Buffered events do not survive a restart of the process.
+  `dropped`. These events do not survive a restart of the process; a
+  `FileBuffer` keeps them (below).
+
+### Keeping events across restarts
+
+Pass a `FileBuffer` to keep the events that wait for delivery in a file
+([ADR-017](../../docs/architecture/decisions/ADR-017-restart-safe-sdk-buffer.md)).
+After a restart, a crash, or a power cut, the next sender with the same file
+sends them first, oldest first, with their original event ids:
+
+```python
+from debuglens import EventSender, FileBuffer, HttpTransport
+
+buffer = FileBuffer("/var/lib/my-app/debuglens-events.sqlite3")
+sender = EventSender(HttpTransport("https://gateway.example:8443", token), buffer=buffer)
+print(sender.buffered, "events from earlier runs wait for delivery")
+sender.start(interval=5.0)
+...
+sender.close()  # also closes the file; undelivered events stay in it
+```
+
+- The file is a SQLite database (through the standard library's `sqlite3`).
+  It and its directory are created if missing, readable by the owner only on
+  POSIX systems. Events are stored after redaction, as they would be sent.
+- `sync="full"` (the default): `submit()` returns once the event is synced to
+  disk, so even a power cut loses nothing submitted; each event costs a disk
+  sync. `sync="normal"` is faster: a power cut or an operating system crash can
+  lose the most recent events, an application crash cannot.
+- `max_events` (50,000) and `max_bytes` (16 MiB of event documents, at least
+  64 KiB) bound the backlog; the oldest waiting events make room and are
+  counted in `dropped`, never a batch being sent. The file itself is larger
+  than its documents and does not shrink after delivery.
+- One process at a time uses a file. A file that belongs to something else,
+  that a newer SDK wrote, or that is damaged (checked when it is opened) is
+  refused with `FileBufferError` and left unchanged; so is a Python build
+  without `sqlite3`. Messages name the cause: a full disk, a read-only file,
+  an input/output error, a damaged file, or a file in use.
+- `submit()` never raises because of the file: an event that cannot be written
+  is dropped, counted, and logged. `flush()` raises `FileBufferError` if the
+  file cannot be read. A batch delivered just before a crash is sent again
+  after the restart; the API stores it once.
 
 Call `flush()` yourself instead of `start()` if the program has its own loop.
 `HttpTransport` sends tokens only over HTTPS, except to loopback addresses

@@ -1079,4 +1079,5 @@ private.
 | `HttpTransport` | 0.1.0 | Sends one batch; HTTPS required except to loopback; never follows redirects. |
 | `EventSender`, `FlushReport` | 0.1.0 | Bounded buffer, batching, retries with backoff honoring `Retry-After`, default redaction, optional background thread. |
 | `Transport` | 0.1.0 | Protocol for other transports (for example in tests). |
+| `MemoryBuffer`, `FileBuffer`, `FileBufferError` | 0.1.0 | Where an `EventSender` keeps waiting events: in memory (the default), or in a SQLite file that survives restarts (ADR-017). |
 | `DeliveryResult`, `DeliveryStatus`, `DeliveryError`, `DeliveryErrorKind` | 0.1.0 | Per-event delivery outcomes and batch failures (`unavailable`, `misconfigured`, `rejected`). |
