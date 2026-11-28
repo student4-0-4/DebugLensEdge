@@ -29,5 +29,6 @@ describe('OverviewPage', () => {
     expect(statusOf('Incident correlation')).toHaveTextContent('Available')
     expect(statusOf('Incident Capsule')).toHaveTextContent('Available')
     expect(statusOf('Optional AI analysis')).toHaveTextContent('Available')
+    expect(statusOf('Operator roles and audit log')).toHaveTextContent('Available')
   })
 })

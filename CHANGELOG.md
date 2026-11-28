@@ -213,6 +213,25 @@ are always listed here). Nothing has been released yet.
   hypotheses: who would receive the brief, a review of the exact request before
   anything is sent, and the analyses, labeled as AI-generated advice, with
   their citations, what the checks left out, and the request that was sent.
+- Phase 9: operator roles and an audit log (ADR-016). Roles `viewer` (reads
+  stored data), `responder` (also exports Incident Capsules and reviews and
+  requests AI analyses), and `admin` (also reads the audit log), set with
+  `debuglens-api operators add <name> --role <role>` and the new
+  `debuglens-api operators set-role <name> <role>`. The API answers what a role
+  does not permit with `403` and `"reason": "insufficient_role"`.
+- An append-only audit log, written in the same transaction as each change:
+  device and operator registration, token rotation, revocation, deletion, and
+  role changes (with the host account that ran the command), retention runs
+  that deleted something, capsule exports, AI analysis requests, and requests
+  refused for a role. Entries never hold tokens or event content; a database
+  trigger refuses updates. SQLite schema version 6, PostgreSQL schema version 5.
+  New setting `DEBUGLENS_API_AUDIT_RETENTION_DAYS` (off by default).
+- `GET /api/v1/audit-log` (admins): newest first, filtered by action, actor,
+  target, and outcome, with cursor paging; `debuglens-api audit list` prints
+  the same as a table or as JSON lines (`--json`).
+- Dashboard: an "Audit log" page for admins; the capsule export and the AI
+  analysis request appear only for roles that permit them, and the top bar
+  shows the role.
 
 ### Changed
 
@@ -268,3 +287,14 @@ are always listed here). Nothing has been released yet.
   warnings, because at debug level they would log request bodies.
 - Ruff keeps the Anthropic SDK out of the SDK and the MQTT bridge, and the
   development environment installs the API's `anthropic` extra.
+- New operators are viewers: exporting capsules and requesting AI analyses
+  need `--role responder` or `admin`. Operators registered before roles existed
+  become admins when the database is migrated.
+- `GET /api/v1/operators/me` also returns the operator's `role` and
+  `permissions`. The dashboard keeps them with the session, so sessions from
+  before ask to sign in again.
+- `debuglens-api operators list` shows each operator's role, and the
+  `devices` and `operators` commands record what they change in the audit log.
+  `devices delete --yes` reports the findings it actually deleted.
+- The retention task's failure message reads "deleting expired data failed",
+  since it also deletes expired audit entries.

@@ -57,8 +57,11 @@ def test_list_shows_operators_without_tokens(capsys: pytest.CaptureFixture[str])
 
     assert code == 0
     header, *rows = [line.split() for line in out.splitlines()]
-    assert header == ["NAME", "STATUS", "REGISTERED", "TOKEN", "ISSUED"]
-    assert [(row[0], row[1]) for row in rows] == [("alice", "active"), ("bob", "revoked")]
+    assert header == ["NAME", "ROLE", "STATUS", "REGISTERED", "TOKEN", "ISSUED"]
+    assert [tuple(row[:3]) for row in rows] == [
+        ("alice", "viewer", "active"),
+        ("bob", "viewer", "revoked"),
+    ]
     assert token_out.strip() not in out + err
 
 

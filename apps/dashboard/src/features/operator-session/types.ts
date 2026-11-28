@@ -1,7 +1,29 @@
-/** The operator signed in to this browser tab (ADR-010). */
+/** What an operator may do over HTTP, depending on their role (ADR-016). */
+export type OperatorPermission =
+  'read_data' | 'export_capsules' | 'request_ai_analyses' | 'read_audit_log'
+
+export const OPERATOR_PERMISSIONS: readonly OperatorPermission[] = [
+  'read_data',
+  'export_capsules',
+  'request_ai_analyses',
+  'read_audit_log',
+]
+
+/** The signed-in operator, as `GET /api/v1/operators/me` describes them. */
+export interface CurrentOperator {
+  readonly name: string
+  /** `viewer`, `responder`, or `admin`; shown as given, so that newer roles still read. */
+  readonly role: string
+  /** What the role permits; permissions this dashboard does not know are left out. */
+  readonly permissions: readonly OperatorPermission[]
+}
+
+/** The operator signed in to this browser tab (ADR-010), and their role when they signed in. */
 export interface OperatorSession {
   readonly token: string
   readonly operatorName: string
+  readonly role: string
+  readonly permissions: readonly OperatorPermission[]
 }
 
 export type EventKind = 'telemetry' | 'log' | 'security'
@@ -342,4 +364,62 @@ export interface AnalysisRecord {
 export interface AnalysisDetail extends AnalysisRecord {
   readonly request: { readonly url: string; readonly body: Readonly<Record<string, unknown>> }
   readonly output: string | null
+}
+
+/** What an audit entry records (ADR-016). */
+export type AuditAction =
+  | 'device.register'
+  | 'device.rotate_token'
+  | 'device.revoke'
+  | 'device.delete'
+  | 'operator.register'
+  | 'operator.rotate_token'
+  | 'operator.revoke'
+  | 'operator.set_role'
+  | 'capsule.export'
+  | 'ai_analysis.review'
+  | 'ai_analysis.request'
+  | 'audit_log.read'
+  | 'retention.delete_events'
+  | 'retention.delete_audit_entries'
+
+export const AUDIT_ACTIONS: readonly AuditAction[] = [
+  'device.register',
+  'device.rotate_token',
+  'device.revoke',
+  'device.delete',
+  'operator.register',
+  'operator.rotate_token',
+  'operator.revoke',
+  'operator.set_role',
+  'capsule.export',
+  'ai_analysis.review',
+  'ai_analysis.request',
+  'audit_log.read',
+  'retention.delete_events',
+  'retention.delete_audit_entries',
+]
+
+/** One entry of `GET /api/v1/audit-log`. Actions and kinds are kept as given, also unknown ones. */
+export interface AuditEntryRecord {
+  readonly sequence: number
+  readonly occurredAt: string
+  readonly actorKind: string
+  readonly actorName: string
+  readonly action: string
+  /** `succeeded`, or `denied` when the operator's role did not permit it. */
+  readonly outcome: string
+  readonly targetKind: string | null
+  readonly targetId: string | null
+  readonly details: Readonly<Record<string, string | number | boolean>>
+}
+
+export interface AuditLogPage {
+  readonly entries: readonly AuditEntryRecord[]
+  readonly nextCursor: string | null
+}
+
+export interface AuditFilters {
+  readonly action?: AuditAction | undefined
+  readonly outcome?: 'succeeded' | 'denied' | undefined
 }

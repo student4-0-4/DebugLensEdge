@@ -84,7 +84,10 @@ A few seconds later the rule `auth.repeated-failures` has a finding for
 `gateway-01`: see the dashboard's Findings page, or
 `GET /api/v1/findings` with an operator token
 (`uv run debuglens-api operators add <name>`). The finding also becomes an
-incident of its own on the Incidents page.
+incident of its own on the Incidents page. Exporting it and requesting an AI
+analysis (below) need the responder or admin role: register the operator with
+`--role responder`, or change the role with
+`uv run debuglens-api operators set-role <name> responder` and sign in again.
 
 ## Trying correlation
 
@@ -107,8 +110,9 @@ again within 30 minutes adds to the same incident.
 
 ## Exporting the incident
 
-On the incident's page, **Export capsule** downloads
-`debuglens-capsule-<incident-id>.zip`. Extract it and open `report.html` in a
+On the incident's page, **Export capsule** (shown to responders and admins)
+downloads `debuglens-capsule-<incident-id>.zip`, and the export is recorded in
+the audit log (`uv run debuglens-api audit list`). Extract it and open `report.html` in a
 browser (it works offline), or check the files:
 
 ```bash

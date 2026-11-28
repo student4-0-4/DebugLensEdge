@@ -4,6 +4,7 @@ import {
   ANALYSIS_STATUSES,
   EVENT_KINDS,
   HYPOTHESIS_BASES,
+  OPERATOR_PERMISSIONS,
   RULE_OPERATORS,
   SEVERITIES,
   type AiLocation,
@@ -14,9 +15,13 @@ import {
   type AnalysisRequestPreview,
   type AnalysisStatement,
   type AnalysisStatus,
+  type AuditEntryRecord,
+  type AuditFilters,
+  type AuditLogPage,
   type CitedEvent,
   type CitedFinding,
   type ConditionScalar,
+  type CurrentOperator,
   type DeviceInfo,
   type EventFilters,
   type EventKind,
@@ -35,6 +40,7 @@ import {
   type IncidentFilters,
   type IncidentPage,
   type IncidentRecord,
+  type OperatorPermission,
   type RankedHypothesis,
   type RuleCondition,
   type RuleInfo,
@@ -52,6 +58,8 @@ export const FINDINGS_PATH = '/api/v1/findings'
 export const INCIDENTS_PATH = '/api/v1/incidents'
 export const AI_PROVIDER_PATH = '/api/v1/ai/provider'
 export const ANALYSES_PATH = '/api/v1/analyses'
+export const AUDIT_LOG_PATH = '/api/v1/audit-log'
+export const AUDIT_PAGE_SIZE = 50
 export const EVENTS_PAGE_SIZE = 50
 export const FINDINGS_PAGE_SIZE = 50
 export const INCIDENTS_PAGE_SIZE = 50
@@ -59,7 +67,12 @@ export const INCIDENTS_PAGE_SIZE = 50
 export type QueryResult<T> =
   | { readonly kind: 'ok'; readonly data: T }
   | { readonly kind: 'unauthorized' }
-  | { readonly kind: 'failed'; readonly reason: string }
+  | {
+      readonly kind: 'failed'
+      readonly reason: string
+      /** The API answered `403`: the operator's role does not permit this (ADR-016). */
+      readonly forbidden?: true
+    }
   | { readonly kind: 'aborted' }
 
 export interface QueryOptions {
@@ -123,6 +136,22 @@ async function exchange(
   }
 }
 
+/** A `403`: the operator's role does not permit the request, in the API's words. */
+async function forbidden(response: Response): Promise<Failure> {
+  let problem: unknown = null
+  try {
+    problem = await response.json()
+  } catch {
+    // A refusal without problem details is still a refusal.
+  }
+  const detail = isRecord(problem) && isNonEmptyString(problem.detail) ? problem.detail : null
+  return {
+    kind: 'failed',
+    reason: detail ?? 'Your role does not permit this.',
+    forbidden: true,
+  }
+}
+
 /** GET an operator endpoint: the response if it succeeded, else why it did not. */
 async function send(
   path: string,
@@ -135,6 +164,9 @@ async function send(
   }
   if (response.status === 401) {
     return { kind: 'unauthorized' }
+  }
+  if (response.status === 403) {
+    return forbidden(response)
   }
   if (!response.ok) {
     return { kind: 'failed', reason: `The API responded with HTTP ${response.status}.` }
@@ -179,6 +211,9 @@ export async function postJson<T>(
   }
   if (response.status === 401) {
     return { kind: 'unauthorized' }
+  }
+  if (response.status === 403) {
+    return forbidden(response)
   }
   if (REFUSALS.includes(response.status)) {
     return refusal(response)
@@ -269,9 +304,26 @@ function isSeverity(value: unknown): value is Severity {
   return SEVERITIES.some((severity) => severity === value)
 }
 
-/** Payload of `GET /api/v1/operators/me`. */
-export function parseOperator(value: unknown): { readonly name: string } | null {
-  return isRecord(value) && isNonEmptyString(value.name) ? { name: value.name } : null
+function isPermission(value: unknown): value is OperatorPermission {
+  return OPERATOR_PERMISSIONS.some((permission) => permission === value)
+}
+
+/** Payload of `GET /api/v1/operators/me`: the operator, their role, and what it permits. */
+export function parseOperator(value: unknown): CurrentOperator | null {
+  if (
+    !isRecord(value) ||
+    !isNonEmptyString(value.name) ||
+    !isNonEmptyString(value.role) ||
+    !Array.isArray(value.permissions) ||
+    !value.permissions.every((permission) => typeof permission === 'string')
+  ) {
+    return null
+  }
+  return {
+    name: value.name,
+    role: value.role,
+    permissions: value.permissions.filter(isPermission),
+  }
 }
 
 function parseDevice(value: unknown): DeviceInfo | null {
@@ -1039,4 +1091,81 @@ export function parseAnalysisDetail(value: unknown): AnalysisDetail | null {
     return null
   }
   return { ...analysis, request: { url: request.url, body: request.body }, output }
+}
+
+/** `GET /api/v1/audit-log` with filters, continuing after `cursor`. */
+export function auditLogPath(filters: AuditFilters, cursor: string | null = null): string {
+  const params = new URLSearchParams({ limit: String(AUDIT_PAGE_SIZE) })
+  if (filters.action !== undefined) {
+    params.set('action', filters.action)
+  }
+  if (filters.outcome !== undefined) {
+    params.set('outcome', filters.outcome)
+  }
+  if (cursor !== null) {
+    params.set('cursor', cursor)
+  }
+  return `${AUDIT_LOG_PATH}?${params.toString()}`
+}
+
+function isDetailValue(value: unknown): value is string | number | boolean {
+  return (
+    typeof value === 'string' ||
+    typeof value === 'boolean' ||
+    (typeof value === 'number' && Number.isFinite(value))
+  )
+}
+
+function parseAuditEntry(value: unknown): AuditEntryRecord | null {
+  if (
+    !isRecord(value) ||
+    !isCount(value.sequence) ||
+    !isNonEmptyString(value.occurred_at) ||
+    !isRecord(value.actor) ||
+    !isNonEmptyString(value.actor.kind) ||
+    !isNonEmptyString(value.actor.name) ||
+    !isNonEmptyString(value.action) ||
+    !isNonEmptyString(value.outcome) ||
+    !(value.target === null || isRecord(value.target)) ||
+    !isRecord(value.details)
+  ) {
+    return null
+  }
+  let targetKind: string | null = null
+  let targetId: string | null = null
+  if (value.target !== null) {
+    const { kind, id } = value.target
+    if (!isNonEmptyString(kind) || !isOptionalString(id)) {
+      return null
+    }
+    targetKind = kind
+    targetId = id
+  }
+  const details: Record<string, string | number | boolean> = {}
+  for (const [key, item] of Object.entries(value.details)) {
+    if (!isDetailValue(item)) {
+      return null
+    }
+    details[key] = item
+  }
+  return {
+    sequence: value.sequence,
+    occurredAt: value.occurred_at,
+    actorKind: value.actor.kind,
+    actorName: value.actor.name,
+    action: value.action,
+    outcome: value.outcome,
+    targetKind,
+    targetId,
+    details,
+  }
+}
+
+/** Payload of `GET /api/v1/audit-log`. */
+export function parseAuditLogPage(value: unknown): AuditLogPage | null {
+  if (!isRecord(value) || !Array.isArray(value.entries) || !isOptionalString(value.next_cursor)) {
+    return null
+  }
+  const entries = value.entries.map(parseAuditEntry)
+  return allParsed(entries) ? { entries, nextCursor: value.next_cursor } : null
 }

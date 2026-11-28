@@ -20,7 +20,8 @@ export function OperatorStatus() {
   return (
     <div className="flex items-center gap-2">
       <p className="hidden text-xs text-fg-muted sm:block">
-        Signed in as <span className="font-medium text-fg">{session.operatorName}</span>
+        Signed in as <span className="font-medium text-fg">{session.operatorName}</span> (
+        {session.role})
       </p>
       <Button onClick={signOut} className="px-2.5 py-1 text-xs">
         <LogOut aria-hidden="true" className="size-3.5" />

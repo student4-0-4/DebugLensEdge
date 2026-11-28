@@ -12,7 +12,8 @@ const LOADING = { status: 'loading' } as const
 
 /**
  * Load an operator endpoint for the signed-in operator, again whenever `path`
- * or `reloadKey` changes. A `401` signs the operator out of the tab.
+ * or `reloadKey` changes. A `401` signs the operator out of the tab; a `403`
+ * (the role changed since sign-in) makes the session read the role again.
  *
  * `parse` must be a stable function (defined at module level).
  */
@@ -21,7 +22,7 @@ export function useOperatorRequest<T>(
   parse: (value: unknown) => T | null,
   reloadKey = 0,
 ): RequestState<T> {
-  const { session, fetchFn, expire } = useOperatorSession()
+  const { session, fetchFn, expire, refresh } = useOperatorSession()
   const token = session?.token ?? null
   const requestKey = `${path}#${reloadKey}#${token ?? ''}`
   const [result, setResult] = useState<{
@@ -42,6 +43,9 @@ export function useOperatorRequest<T>(
         expire()
         return
       }
+      if (outcome.kind === 'failed' && outcome.forbidden === true) {
+        void refresh()
+      }
       setResult({
         key: requestKey,
         state:
@@ -53,7 +57,7 @@ export function useOperatorRequest<T>(
     return () => {
       controller.abort()
     }
-  }, [path, parse, token, fetchFn, expire, requestKey])
+  }, [path, parse, token, fetchFn, expire, refresh, requestKey])
 
   return result !== null && result.key === requestKey ? result.state : LOADING
 }

@@ -1,6 +1,6 @@
 # Security baseline
 
-This document lists the security controls in place as of Phase 8, how each is
+This document lists the security controls in place as of Phase 9, how each is
 enforced, and what is deliberately not implemented yet. It is a living document:
 every phase updates it. To report a vulnerability, follow
 [SECURITY.md](../../SECURITY.md).
@@ -83,6 +83,34 @@ DebugLens Edge is a **defensive** tool. These commitments hold in every phase:
   issue are refused) and at most 100 events are returned per request.
 - Operator queries are logged with the operator's name and the number of
   items; filters, tokens, and event content are not logged.
+
+**Operator roles and the audit log** ([ADR-016](../architecture/decisions/ADR-016-operator-roles-and-audit-log.md))
+
+- Every operator has one of three roles. Every role reads stored data; only
+  responders and admins can export capsules and review or request AI analyses
+  (the two ways data leaves the installation), and only admins can read the
+  audit log. New operators are viewers. The API checks the permission on every
+  gated endpoint and refuses others with `403` (tested for every role and
+  endpoint); the dashboard hides what a role does not permit and explains why.
+- Roles are set on the API host only (`debuglens-api operators add --role`,
+  `operators set-role`); nothing over HTTP changes devices, operators, or roles.
+- The audit log records device and operator registration, token rotation,
+  revocation, deletion, and role changes (with the operating system account
+  that ran the command), retention runs that deleted something, capsule
+  exports, AI analysis requests, and every request refused for a role. A change
+  and its entry are written in the same transaction, and a capsule is handed
+  out only after its entry is written (tested on both storage backends and on
+  a real server process).
+- Entries hold names, ids, counts, roles, and the AI provider's location, model,
+  and URL; never tokens, token hashes, event content, briefs, or AI answers
+  (tested). Requests without a valid token are never written to the database.
+- The log is append-only: no storage port, command, or endpoint changes or
+  deletes single entries, and a database trigger refuses updates (tested on
+  both backends). Only retention deletes entries, when
+  `DEBUGLENS_API_AUDIT_RETENTION_DAYS` is set, and it records how many. Entries
+  stay when the device, operator, or incident they name is deleted.
+- Names written to the log lose control characters and are cut to 128
+  characters; the command line and the dashboard show entries as text.
 
 **Storage**
 
@@ -169,11 +197,12 @@ DebugLens Edge is a **defensive** tool. These commitments hold in every phase:
 **Incident Capsule** ([ADR-014](../architecture/decisions/ADR-014-incident-capsule.md))
 
 - A capsule deliberately copies an incident's event content, as stored, out of
-  the installation. Only signed-in operators can export one (operator token);
+  the installation. Only signed-in responders and admins can export one;
   the dashboard and the documentation say that it contains event content and
   must be shared only with people who may see it.
-- Every export is logged as `capsule exported` with the operator's name, the
-  incident id, and counts, never content (tested on a real server process).
+- Every export is recorded in the audit log before the capsule is sent, and
+  logged as `capsule exported` with the operator's name, the incident id, and
+  counts, never content (tested on a real server process).
 - Exports are bounded: at most 1,000 findings, 10,000 events, and 50 MiB of
   event documents per capsule; the ZIP is built in a temporary file that spills
   to disk above 16 MiB and is deleted when the response ends.
@@ -248,7 +277,9 @@ DebugLens Edge is a **defensive** tool. These commitments hold in every phase:
 - `<meta name="referrer" content="no-referrer">`; no cookies or local storage
   are used. The operator token is kept in the tab's session storage only, sent
   as a bearer header (so cross-site requests cannot use it), and dropped on
-  sign-out or on any `401`.
+  sign-out or on any `401`. The session also keeps the operator's role and
+  permissions from sign-in, to hide controls; the API decides on every request,
+  and a `403` makes the dashboard read the role again.
 - Event content from devices is untrusted: it is rendered as text (React
   escaping), never as HTML, and its JSON is shown verbatim in a `<pre>`
   element (tested with markup in a log message).
@@ -281,7 +312,7 @@ DebugLens Edge is a **defensive** tool. These commitments hold in every phase:
 
 | Gap                                  | Consequence and interim guidance                                                  |
 | ------------------------------------ | --------------------------------------------------------------------------------- |
-| Operator roles                       | Every operator can read every device's data. Devices, operators, and deletions are managed on the API host only. The health endpoints and event validation need no token: keep the default loopback binding or restrict access at the network level. |
+| Operator scopes                      | Roles apply to the whole installation: every role reads every device's data, and operators cannot be limited to some devices. Devices, operators, and deletions are managed on the API host only. The health endpoints and event validation need no token: keep the default loopback binding or restrict access at the network level. |
 | Content Security Policy for the dashboard | A script injected into the dashboard could read the operator token from session storage. The dashboard loads no third-party code; set a strict CSP at the reverse proxy that serves it. |
 | TLS                                  | The API speaks plain HTTP. Device tokens are bearer credentials: before devices connect over a network, put a TLS-terminating reverse proxy in front of the API. The SDK refuses plain HTTP to remote hosts by default. |
 | Rate limiting of unauthenticated requests and operator queries | Limits apply per authenticated device and per server process. Requests with missing or invalid tokens are not counted; each is answered after at most one indexed lookup, without reading its body. Operator queries are not rate limited. |
@@ -289,9 +320,10 @@ DebugLens Edge is a **defensive** tool. These commitments hold in every phase:
 | Encryption at rest                   | DebugLens does not encrypt the database. Use full-disk encryption, or the PostgreSQL server's storage encryption, where devices' data is sensitive. |
 | PostgreSQL role separation           | The API uses one PostgreSQL role for migrations and requests, so the role must be allowed to create tables in its schema. Give it a dedicated database and nothing else. |
 | Security headers (CSP, HSTS) for the served dashboard | Configure them at the reverse proxy for now; documented when the API serves the dashboard. |
-| Audit logging                        | Registration, rotation, and revocation times are kept per device and operator in the database, and operator queries are logged with the operator's name; a dedicated audit log of administration and deletions is planned together with operator roles. |
+| Audit log integrity                  | The audit log holds operators accountable, not the host's administrators: whoever can write the database or its files can change or delete entries, or drop the trigger, and entries are not chained or signed. Restrict access to the database, and keep a copy away from the API host (`debuglens-api audit list --json`). Reads of stored data are not in the audit log (they are in the application log), and neither are requests with missing or invalid tokens. The host account of a command is what the operating system reports for the account that ran it. |
+| Upgraded operators                   | Operators registered before roles existed became admins when the database was migrated, so that nothing they did stopped working. Review their roles (`debuglens-api operators list`) and lower them with `operators set-role`. |
 | Retention of findings and incidents  | Findings stay until their device is deleted, and incidents until a device whose findings they hold is deleted; retention deletes only evidence events and trace context. Rule matches below a threshold stay until their events are deleted. Hypotheses keep a snapshot of their cause event (device, name, severity, time) after the event itself expires. |
-| Rule changes                         | Rule files change on the API host and apply after a restart; nothing records who changed a rule. Keep the rules directory writable only by the account that administers the API, and under version control where possible. |
+| Rule changes                         | Rule files change on the API host and apply after a restart; the audit log does not record who changed a rule. Keep the rules directory writable only by the account that administers the API, and under version control where possible. |
 | Shared Incident Capsules             | Once shared, a capsule is outside the installation's access control and retention, and its checksums do not prove who exported it (capsules are not signed). Share capsules only with people who may see the content, through channels you trust, and delete copies that are no longer needed. |
 | Remote AI providers                  | With `DEBUGLENS_API_AI_PROVIDER=anthropic`, each requested analysis sends a redacted copy of the incident's event content to Anthropic, where its terms and data handling apply; DebugLens cannot delete it there. Use the local provider for data that must stay on your machines. Ollama can run hosted "cloud models" through its local API: start it with `OLLAMA_NO_CLOUD=1`. |
 | Trust in AI answers                  | Citations are checked, but citing evidence does not make a statement true, and event content can try to steer a model. Treat every AI analysis as advice to verify against the cited evidence; the deterministic hypotheses stay authoritative. |

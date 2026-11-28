@@ -73,7 +73,7 @@ def test_operators_see_who_they_are_signed_in_as(api: TestClient, operator_token
     response = get(api, "/api/v1/operators/me", operator_token)
 
     assert response.status_code == 200
-    assert response.json() == {"name": "alice"}
+    assert response.json() == {"name": "alice", "role": "viewer", "permissions": ["read_data"]}
 
 
 @pytest.mark.parametrize("path", ["/api/v1/operators/me", "/api/v1/devices", "/api/v1/events"])

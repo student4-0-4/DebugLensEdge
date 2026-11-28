@@ -38,10 +38,14 @@ from debuglens_api.storage.base import (
     AnalysisRefusal,
     AnalysisRefusedError,
     AnalysisStatus,
+    AuditEntry,
+    AuditPage,
+    AuditQuery,
     ClaimedAnalysis,
     CorrelatedFinding,
     CorrelationWork,
     Device,
+    DeviceDeletion,
     DeviceExistsError,
     DeviceSummary,
     EventPage,
@@ -59,12 +63,14 @@ from debuglens_api.storage.base import (
     IncidentStats,
     MemberFinding,
     NewAnalysis,
+    NewAuditEntry,
     NewFinding,
     Operator,
     OperatorExistsError,
     PendingEvent,
     PendingEvidence,
     ReferenceKind,
+    Role,
     RuleActivity,
     RuleWork,
     StoredEvent,
@@ -73,7 +79,9 @@ from debuglens_api.storage.base import (
     TraceEvent,
     UnknownDeviceError,
     UnknownOperatorError,
+    audit_details_json,
     microseconds_since_epoch,
+    parse_audit_details,
     trace_id_of,
 )
 
@@ -270,6 +278,39 @@ _MIGRATIONS: Final[tuple[tuple[str, ...], ...]] = (
         """,
         "CREATE INDEX analysis_events_by_event ON analysis_events (event_id)",
     ),
+    (
+        # Operators registered before roles existed keep full access (ADR-016);
+        # new operators are always registered with an explicit role.
+        "ALTER TABLE operators ADD COLUMN role TEXT NOT NULL DEFAULT 'admin' "
+        "CHECK (role IN ('viewer', 'responder', 'admin'))",
+        # An identity column's numbers are never reused, also after retention.
+        """
+        CREATE TABLE audit_log (
+            sequence    BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+            occurred_at TIMESTAMPTZ NOT NULL,
+            actor_kind  TEXT NOT NULL,
+            actor       TEXT NOT NULL,
+            action      TEXT NOT NULL,
+            outcome     TEXT NOT NULL,
+            target_kind TEXT,
+            target      TEXT,
+            details     TEXT NOT NULL
+        )
+        """,
+        "CREATE INDEX audit_log_by_time ON audit_log (occurred_at)",
+        """
+        CREATE OR REPLACE FUNCTION debuglens_refuse_audit_update() RETURNS trigger
+        LANGUAGE plpgsql AS $$
+        BEGIN
+            RAISE EXCEPTION 'the audit log is append-only';
+        END
+        $$
+        """,
+        """
+        CREATE TRIGGER audit_log_is_append_only BEFORE UPDATE ON audit_log
+        FOR EACH ROW EXECUTE FUNCTION debuglens_refuse_audit_update()
+        """,
+    ),
 )
 
 SCHEMA_VERSION: Final = len(_MIGRATIONS)
@@ -435,6 +476,41 @@ _DELETE_ORPHANED_ANALYSES: Final = """
         WHERE NOT EXISTS (SELECT 1 FROM events AS e WHERE e.event_id = h.event_id)
     )
 """
+_INSERT_AUDIT: Final = """
+    INSERT INTO audit_log (occurred_at, actor_kind, actor, action, outcome, target_kind, target,
+                           details)
+    VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+"""
+_QUERY_AUDIT: Final = """
+    SELECT sequence, occurred_at, actor_kind, actor, action, outcome, target_kind, target, details
+    FROM audit_log
+    WHERE (%(before)s::bigint IS NULL OR sequence < %(before)s::bigint)
+      AND (%(action)s::text IS NULL OR action = %(action)s::text)
+      AND (%(actor)s::text IS NULL OR actor = %(actor)s::text)
+      AND (%(target)s::text IS NULL OR target = %(target)s::text)
+      AND (%(outcome)s::text IS NULL OR outcome = %(outcome)s::text)
+    ORDER BY sequence DESC
+    LIMIT %(limit)s
+"""
+
+
+def _record(db: Connection, entry: NewAuditEntry | None) -> None:
+    """Append ``entry`` to the audit log in the current transaction, if there is one."""
+    if entry is None:
+        return
+    db.execute(
+        _INSERT_AUDIT,
+        (
+            entry.occurred_at,
+            entry.actor.kind.value,
+            entry.actor.name,
+            entry.action.value,
+            entry.outcome.value,
+            None if entry.target_kind is None else entry.target_kind.value,
+            entry.target,
+            audit_details_json(entry.details),
+        ),
+    )
 
 
 def connection_parameters(url: str, *, allow_insecure: bool = False) -> dict[str, Any]:
@@ -604,44 +680,54 @@ class PostgresqlStore:
 
     # -- devices -----------------------------------------------------------
 
-    def add_device(self, device_id: str, token_hash: str, now: datetime) -> None:
+    def add_device(
+        self, device_id: str, token_hash: str, now: datetime, *, audit: NewAuditEntry | None = None
+    ) -> None:
         """Register a device. Raises :class:`DeviceExistsError`."""
-        with self._connection() as db:
+        with self._transaction() as db:
             added = db.execute(
                 "INSERT INTO devices (device_id, token_hash, created_at) VALUES (%s, %s, %s) "
                 "ON CONFLICT (device_id) DO NOTHING",
                 (device_id, token_hash, now),
             ).rowcount
-        if added == 0:
-            raise DeviceExistsError(device_id)
+            if added == 0:
+                raise DeviceExistsError(device_id)
+            _record(db, audit)
 
-    def replace_token(self, device_id: str, token_hash: str, now: datetime) -> None:
+    def replace_token(
+        self, device_id: str, token_hash: str, now: datetime, *, audit: NewAuditEntry | None = None
+    ) -> None:
         """Store a new token hash and re-enable the device. Raises :class:`UnknownDeviceError`."""
-        with self._connection() as db:
+        with self._transaction() as db:
             updated = db.execute(
                 "UPDATE devices SET token_hash = %s, token_rotated_at = %s, revoked_at = NULL "
                 "WHERE device_id = %s",
                 (token_hash, now, device_id),
             ).rowcount
-        if updated == 0:
-            raise UnknownDeviceError(device_id)
+            if updated == 0:
+                raise UnknownDeviceError(device_id)
+            _record(db, audit)
 
-    def revoke_device(self, device_id: str, now: datetime) -> None:
+    def revoke_device(
+        self, device_id: str, now: datetime, *, audit: NewAuditEntry | None = None
+    ) -> None:
         """Disable a device's token; its events are kept. Raises :class:`UnknownDeviceError`."""
-        with self._connection() as db:
+        with self._transaction() as db:
             updated = db.execute(
                 "UPDATE devices SET revoked_at = COALESCE(revoked_at, %s) WHERE device_id = %s",
                 (now, device_id),
             ).rowcount
-        if updated == 0:
-            raise UnknownDeviceError(device_id)
+            if updated == 0:
+                raise UnknownDeviceError(device_id)
+            _record(db, audit)
 
-    def delete_device(self, device_id: str) -> int:
+    def delete_device(
+        self, device_id: str, *, audit: NewAuditEntry | None = None
+    ) -> DeviceDeletion:
         """Delete a device, its events, its findings, and their incidents in one transaction.
 
         The other devices' findings in those incidents are queued for
-        correlation again. Returns the number of deleted events. Raises
-        :class:`UnknownDeviceError`.
+        correlation again. Raises :class:`UnknownDeviceError`.
         """
         with self._transaction() as db:
             # The evaluator's lock keeps rule evaluation and correlation from
@@ -672,10 +758,22 @@ class PostgresqlStore:
                     "UPDATE findings SET incident_id = NULL WHERE incident_id = %s", (incident_id,)
                 )
                 db.execute("DELETE FROM incidents WHERE incident_id = %s", (incident_id,))
-            db.execute("DELETE FROM findings WHERE device_id = %s", (device_id,))
-            deleted = db.execute("DELETE FROM events WHERE device_id = %s", (device_id,)).rowcount
+            findings = db.execute(
+                "DELETE FROM findings WHERE device_id = %s", (device_id,)
+            ).rowcount
+            events = db.execute("DELETE FROM events WHERE device_id = %s", (device_id,)).rowcount
             db.execute("DELETE FROM devices WHERE device_id = %s", (device_id,))
-        return deleted
+            deletion = DeviceDeletion(events=events, findings=findings, incidents=len(incidents))
+            if audit is not None:
+                _record(
+                    db,
+                    audit.with_details(
+                        events=deletion.events,
+                        findings=deletion.findings,
+                        incidents=deletion.incidents,
+                    ),
+                )
+        return deletion
 
     def list_devices(self) -> list[Device]:
         """All registered devices, ordered by id."""
@@ -716,46 +814,83 @@ class PostgresqlStore:
 
     # -- operators -----------------------------------------------------------
 
-    def add_operator(self, name: str, token_hash: str, now: datetime) -> None:
-        """Register an operator. Raises :class:`OperatorExistsError`."""
-        with self._connection() as db:
+    def add_operator(
+        self,
+        name: str,
+        token_hash: str,
+        now: datetime,
+        *,
+        role: Role = Role.VIEWER,
+        audit: NewAuditEntry | None = None,
+    ) -> None:
+        """Register an operator with a role. Raises :class:`OperatorExistsError`."""
+        with self._transaction() as db:
             added = db.execute(
-                "INSERT INTO operators (name, token_hash, created_at) VALUES (%s, %s, %s) "
-                "ON CONFLICT (name) DO NOTHING",
-                (name, token_hash, now),
+                "INSERT INTO operators (name, token_hash, created_at, role) "
+                "VALUES (%s, %s, %s, %s) ON CONFLICT (name) DO NOTHING",
+                (name, token_hash, now, role.value),
             ).rowcount
-        if added == 0:
-            raise OperatorExistsError(name)
+            if added == 0:
+                raise OperatorExistsError(name)
+            _record(db, audit)
 
-    def replace_operator_token(self, name: str, token_hash: str, now: datetime) -> None:
+    def replace_operator_token(
+        self, name: str, token_hash: str, now: datetime, *, audit: NewAuditEntry | None = None
+    ) -> None:
         """Store a new token hash and re-enable the operator.
 
         Raises :class:`UnknownOperatorError`.
         """
-        with self._connection() as db:
+        with self._transaction() as db:
             updated = db.execute(
                 "UPDATE operators SET token_hash = %s, token_rotated_at = %s, revoked_at = NULL "
                 "WHERE name = %s",
                 (token_hash, now, name),
             ).rowcount
-        if updated == 0:
-            raise UnknownOperatorError(name)
+            if updated == 0:
+                raise UnknownOperatorError(name)
+            _record(db, audit)
 
-    def revoke_operator(self, name: str, now: datetime) -> None:
+    def revoke_operator(
+        self, name: str, now: datetime, *, audit: NewAuditEntry | None = None
+    ) -> None:
         """Disable an operator's token. Raises :class:`UnknownOperatorError`."""
-        with self._connection() as db:
+        with self._transaction() as db:
             updated = db.execute(
                 "UPDATE operators SET revoked_at = COALESCE(revoked_at, %s) WHERE name = %s",
                 (now, name),
             ).rowcount
-        if updated == 0:
-            raise UnknownOperatorError(name)
+            if updated == 0:
+                raise UnknownOperatorError(name)
+            _record(db, audit)
+
+    def set_operator_role(
+        self, name: str, role: Role, *, audit: NewAuditEntry | None = None
+    ) -> Role:
+        """Give an operator another role; return the role they had.
+
+        Nothing is changed or recorded if they already have ``role``. Raises
+        :class:`UnknownOperatorError`.
+        """
+        with self._transaction() as db:
+            row = db.execute(
+                "SELECT role FROM operators WHERE name = %s FOR UPDATE", (name,)
+            ).fetchone()
+            if row is None:
+                raise UnknownOperatorError(name)
+            previous = Role(row[0])
+            if previous is not role:
+                db.execute("UPDATE operators SET role = %s WHERE name = %s", (role.value, name))
+                if audit is not None:
+                    _record(db, audit.with_details(previous_role=previous.value))
+        return previous
 
     def list_operators(self) -> list[Operator]:
         """All registered operators, ordered by name."""
         with self._connection() as db:
             rows = db.execute(
-                "SELECT name, created_at, token_rotated_at, revoked_at FROM operators ORDER BY name"
+                "SELECT name, created_at, token_rotated_at, revoked_at, role FROM operators "
+                "ORDER BY name"
             ).fetchall()
         return [_operator(row) for row in rows]
 
@@ -763,7 +898,7 @@ class PostgresqlStore:
         """The active operator holding the token with this hash, if any."""
         with self._connection() as db:
             row = db.execute(
-                "SELECT name, created_at, token_rotated_at, revoked_at FROM operators "
+                "SELECT name, created_at, token_rotated_at, revoked_at, role FROM operators "
                 "WHERE token_hash = %s AND revoked_at IS NULL",
                 (token_hash,),
             ).fetchone()
@@ -1045,7 +1180,7 @@ class PostgresqlStore:
 
     # -- AI analyses ---------------------------------------------------------
 
-    def add_analysis(self, analysis: NewAnalysis) -> None:
+    def add_analysis(self, analysis: NewAnalysis, *, audit: NewAuditEntry | None = None) -> None:
         """Record a pending analysis, keeping the incident's newest; may refuse it."""
         incident_id = analysis.incident_id
         event_ids = list(dict.fromkeys(analysis.event_ids))
@@ -1113,6 +1248,7 @@ class PostgresqlStore:
                 "ORDER BY analysis_id DESC LIMIT %s)",
                 (incident_id, incident_id, MAX_KEPT_ANALYSES),
             )
+            _record(db, audit)
 
     def analyses_of_incident(self, incident_id: str, limit: int) -> list[Analysis]:
         """The incident's analyses, newest first."""
@@ -1196,6 +1332,38 @@ class PostgresqlStore:
                 ),
             ).rowcount
         return updated == 1
+
+    # -- audit log -----------------------------------------------------------
+
+    def record_audit(self, entry: NewAuditEntry) -> None:
+        """Append an entry to the audit log."""
+        with self._transaction() as db:
+            _record(db, entry)
+
+    def audit_entries(self, query: AuditQuery) -> AuditPage:
+        """List audit entries, newest first."""
+        parameters: dict[str, object] = {
+            "before": query.before,
+            "action": None if query.action is None else query.action.value,
+            "actor": query.actor,
+            "target": query.target,
+            "outcome": None if query.outcome is None else query.outcome.value,
+            "limit": query.limit + 1,  # one more, to tell whether another page follows
+        }
+        with self._connection() as db:
+            rows = db.execute(_QUERY_AUDIT, parameters).fetchall()
+        return AuditPage(
+            entries=[_audit_entry(row) for row in rows[: query.limit]],
+            has_more=len(rows) > query.limit,
+        )
+
+    def delete_audit_entries_before(self, cutoff: datetime, *, audit: NewAuditEntry) -> int:
+        """Delete the entries that occurred before ``cutoff``, and record that; return how many."""
+        with self._transaction() as db:
+            deleted = db.execute("DELETE FROM audit_log WHERE occurred_at < %s", (cutoff,)).rowcount
+            if deleted:
+                _record(db, audit.with_details(entries=deleted))
+        return deleted
 
 
 def _analysis(row: Sequence[Any]) -> Analysis:
@@ -1634,10 +1802,26 @@ def _device(row: TupleRow) -> Device:
 
 
 def _operator(row: TupleRow) -> Operator:
-    name, created_at, rotated_at, revoked_at = row
+    name, created_at, rotated_at, revoked_at, role = row
     return Operator(
         name=name,
         created_at=_utc(created_at),
         token_rotated_at=_optional_utc(rotated_at),
         revoked_at=_optional_utc(revoked_at),
+        role=Role(role),
+    )
+
+
+def _audit_entry(row: TupleRow) -> AuditEntry:
+    sequence, occurred_at, actor_kind, actor, action, outcome, target_kind, target, details = row
+    return AuditEntry(
+        sequence=sequence,
+        occurred_at=_utc(occurred_at),
+        actor_kind=actor_kind,
+        actor=actor,
+        action=action,
+        outcome=outcome,
+        target_kind=target_kind,
+        target=target,
+        details=parse_audit_details(details),
     )

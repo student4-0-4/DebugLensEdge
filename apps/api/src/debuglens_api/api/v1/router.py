@@ -4,6 +4,7 @@ from fastapi import APIRouter
 
 from debuglens_api.api.v1 import (
     analyses,
+    audit_log,
     devices,
     events,
     findings,
@@ -22,3 +23,4 @@ router.include_router(rules.router)
 router.include_router(findings.router)
 router.include_router(incidents.router)
 router.include_router(analyses.router)
+router.include_router(audit_log.router)

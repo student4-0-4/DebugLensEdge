@@ -85,6 +85,8 @@ class Settings(BaseSettings):
         retention_days_log: Days to keep log events. ``None`` keeps them.
         retention_days_security: Days to keep security events. ``None`` keeps
             them.
+        audit_retention_days: Days to keep audit log entries (ADR-016).
+            ``None`` (unset) keeps them.
         ai_provider: The AI provider that analyzes incidents when an operator
             asks (ADR-015): ``ollama`` (a model on an Ollama server the
             operator runs) or ``anthropic`` (Claude, a remote service).
@@ -125,6 +127,7 @@ class Settings(BaseSettings):
     retention_days_telemetry: int | None = Field(default=None, ge=1, le=36_500)
     retention_days_log: int | None = Field(default=None, ge=1, le=36_500)
     retention_days_security: int | None = Field(default=None, ge=1, le=36_500)
+    audit_retention_days: int | None = Field(default=None, ge=1, le=36_500)
     ai_provider: AiProviderName | None = None
     ai_model: str | None = None
     ai_ollama_url: str | None = None

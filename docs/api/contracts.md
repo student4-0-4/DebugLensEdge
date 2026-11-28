@@ -32,9 +32,11 @@ sending members of a newer minor version.
   `GET /api/v1/events`, `GET /api/v1/rules`, `GET /api/v1/findings`,
   `GET /api/v1/findings/{finding_id}`, `GET /api/v1/incidents`,
   `GET /api/v1/incidents/{incident_id}`,
-  `GET /api/v1/incidents/{incident_id}/capsule`, and the
-  [AI analysis endpoints](#ai-analysis-of-incidents)) require an operator token
-  (see [Operator endpoints](#operator-endpoints)). The health endpoints and
+  `GET /api/v1/incidents/{incident_id}/capsule`, the
+  [AI analysis endpoints](#ai-analysis-of-incidents), and
+  `GET /api/v1/audit-log`) require an operator token, and some of them a role
+  that permits them (see [Operator endpoints](#operator-endpoints)). The health
+  endpoints and
   `POST /api/v1/events/validate` need no token. The API binds to `127.0.0.1`
   by default and speaks plain HTTP: do not expose it beyond trusted networks
   without a TLS-terminating reverse proxy.
@@ -258,6 +260,34 @@ Read-only access to stored data for operators
 The one exception is requesting an
 [AI analysis](#ai-analysis-of-incidents), which changes nothing on devices.
 
+**Roles** ([ADR-016](../architecture/decisions/ADR-016-operator-roles-and-audit-log.md)):
+every operator has one role, set on the API host with
+`debuglens-api operators add <name> --role <role>` or
+`debuglens-api operators set-role <name> <role>`.
+
+| Role        | Permissions                                                                 | Endpoints beyond reading                                   |
+| ----------- | --------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| `viewer`    | `read_data`                                                                 | none                                                       |
+| `responder` | `read_data`, `export_capsules`, `request_ai_analyses`                       | the capsule export, the AI analysis request and its review |
+| `admin`     | `read_data`, `export_capsules`, `request_ai_analyses`, `read_audit_log`     | also `GET /api/v1/audit-log`                               |
+
+Every role may use every other operator endpoint. A signed-in operator whose
+role lacks the permission gets `403` with `"reason": "insufficient_role"`, their
+`role`, and the missing `permission`; the refusal is recorded in the
+[audit log](#get-apiv1audit-log):
+
+```json
+{
+  "type": "about:blank",
+  "title": "Forbidden",
+  "status": 403,
+  "detail": "Your role, viewer, does not permit exporting Incident Capsules: that needs the responder or admin role. Administrators change roles on the API host with 'debuglens-api operators set-role'.",
+  "reason": "insufficient_role",
+  "role": "viewer",
+  "permission": "export_capsules"
+}
+```
+
 **Authentication:** `Authorization: Bearer <operator token>`. An operator token
 is issued on the API host with `debuglens-api operators add <name>` (see the
 [API README](../../apps/api/README.md#managing-operators)). Device tokens are not
@@ -269,8 +299,15 @@ is unavailable.
 
 #### `GET /api/v1/operators/me`
 
-`200 OK` with `{"name": "alice"}`: the operator the token belongs to. The
-dashboard uses it to check a token at sign-in.
+`200 OK` with the operator the token belongs to, their role, and what it
+permits:
+
+```json
+{ "name": "alice", "role": "responder", "permissions": ["read_data", "export_capsules", "request_ai_analyses"] }
+```
+
+The dashboard uses it to check a token at sign-in and to show only the actions
+the role permits. Clients ignore permissions they do not know.
 
 #### `GET /api/v1/devices`
 
@@ -544,8 +581,11 @@ and `Cache-Control: no-store`
 ([ADR-014](../architecture/decisions/ADR-014-incident-capsule.md)). The capsule
 holds event content as stored: share it only with people who may see it. An
 incident that was merged into another one exports as that one; an unknown or
-malformed incident id gets `404`. Every export is logged as
-`capsule exported` with the operator's name, the incident id, and counts.
+malformed incident id gets `404`. Needs the `export_capsules` permission
+(responders and admins). Every export is recorded in the audit log as
+`capsule.export` before the capsule is sent (if the entry cannot be written,
+the export fails with `503`), and logged as `capsule exported` with the
+operator's name, the incident id, and counts.
 
 ```bash
 curl -sOJ "http://127.0.0.1:8000/api/v1/incidents/$INCIDENT_ID/capsule" \
@@ -566,7 +606,9 @@ operator first reviews exactly what a provider would receive, then requests the
 analysis by quoting the request's SHA-256 digest. A background worker sends the
 request exactly as approved, and checks the answer: a summary and a ranking of
 the incident's hypotheses, every statement citing findings and events. The
-analysis is AI-generated advice; nothing acts on it.
+analysis is AI-generated advice; nothing acts on it. Reviewing and requesting
+need the `request_ai_analyses` permission (responders and admins); every role
+may read the provider and the analyses.
 
 #### `GET /api/v1/ai/provider`
 
@@ -613,7 +655,10 @@ Requests an analysis. Body (`application/json`, at most 1 KiB):
 ```
 
 `202 Accepted` with the analysis, `status: "pending"`. The request is built
-again and must match the reviewed one. The analysis runs in the background.
+again and must match the reviewed one. The analysis runs in the background. It
+is queued together with its audit entry, `ai_analysis.request`, which names the
+analysis, the provider, its location, the model, the URL, the request's digest,
+and its size.
 
 | Status | Problem `reason`        | Meaning                                                                 |
 | ------ | ----------------------- | ----------------------------------------------------------------------- |
@@ -660,6 +705,58 @@ sent), `labels` (what each label of the brief stands for: `kind`, and `id` or
 the hypothesis `rank`), and `output` (the provider's answer before the checks,
 or `null`). Every read is logged as `AI analysis read`. Unknown ids get `404`.
 
+### `GET /api/v1/audit-log`
+
+The audit log ([ADR-016](../architecture/decisions/ADR-016-operator-roles-and-audit-log.md)),
+for operators with the `read_audit_log` permission (admins). `200 OK` with one
+page of entries, newest first:
+
+```json
+{
+  "entries": [
+    {
+      "sequence": 42,
+      "occurred_at": "2026-11-28T12:00:00.123456Z",
+      "actor": { "kind": "operator", "name": "alice" },
+      "action": "capsule.export",
+      "outcome": "succeeded",
+      "target": { "kind": "incident", "id": "0194a1b2-..." },
+      "details": { "bytes": 18234, "complete": true, "events": 12, "findings": 2 }
+    }
+  ],
+  "next_cursor": null
+}
+```
+
+| Member | Description |
+| ------ | ----------- |
+| `sequence` | Grows with every entry and is never reused. Gaps can occur (retention, and rolled-back transactions on PostgreSQL). |
+| `actor` | `kind` is `operator` (signed in with a token), `host` (a `debuglens-api` command on the API host; `name` is the operating system account), or `system` (`retention`). |
+| `action` | `device.register`, `device.rotate_token`, `device.revoke`, `device.delete`, `operator.register`, `operator.rotate_token`, `operator.revoke`, `operator.set_role`, `capsule.export`, `ai_analysis.review`, `ai_analysis.request`, `audit_log.read`, `retention.delete_events`, or `retention.delete_audit_entries`. Clients show actions they do not know by their code. |
+| `outcome` | `succeeded`, or `denied` for a request refused for the operator's role (`ai_analysis.review` and `audit_log.read` are recorded only then). |
+| `target` | `{"kind", "id"}`: a `device`, `operator`, or `incident` with its id, `events` or `audit_log` with `id: null`; `null` when there is none. |
+| `details` | Strings, numbers, and booleans: counts (`events`, `findings`, `incidents`, `entries`, events per kind), roles (`role`, `previous_role`, `permission`), and for AI requests the `analysis_id`, `provider`, `location`, `model`, `url`, `request_sha256`, and `bytes`. Never tokens or event content. |
+
+| Query parameter | Meaning |
+| --------------- | ------- |
+| `action` | Only entries of this action. |
+| `actor` | Only entries of this actor name (exact). |
+| `target` | Only entries about this device id, operator name, or incident id (exact). |
+| `outcome` | `succeeded` or `denied`. |
+| `limit` | Entries per page, 1 to 100 (default 50). |
+| `cursor` | `next_cursor` of the previous page. |
+
+Unknown parameters and cursors that this API did not issue get `422`. Entries
+cannot be changed or deleted over HTTP (other methods get `405`); only
+retention deletes them (`DEBUGLENS_API_AUDIT_RETENTION_DAYS`), and records
+that. Every read is logged as `audit log read`. `debuglens-api audit list --json`
+prints the same entries as JSON lines on the API host.
+
+```bash
+curl -s "http://127.0.0.1:8000/api/v1/audit-log?outcome=denied" \
+  -H "Authorization: Bearer $DEBUGLENS_OPERATOR_TOKEN"
+```
+
 ### Errors
 
 Every error response is an RFC 9457 problem details document with the media
@@ -680,6 +777,7 @@ type `application/problem+json`:
 | `status` | The HTTP status code.                                                       |
 | `detail` | Optional explanation specific to this request.                              |
 | `errors` | `422` only: `[{"path": "/events", "message": "..."}]`, every way in which the request does not match the contract (for example a body that is not an event batch). |
+| `reason` | Some refusals only: a code for programs, such as `insufficient_role` (`403`) or `request_changed` (`409`). |
 
 Problem documents never echo request input and never include stack traces;
 unexpected failures are answered with a generic `500`.

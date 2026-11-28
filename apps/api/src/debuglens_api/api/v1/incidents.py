@@ -4,7 +4,8 @@
 ``GET /api/v1/incidents/{incident_id}`` returns one incident with its
 findings, hypotheses, cited events, and trace context; and
 ``GET /api/v1/incidents/{incident_id}/capsule`` exports it as an Incident
-Capsule (ADR-014). Incidents cannot be changed over HTTP.
+Capsule (ADR-014), for responders and admins (ADR-016). Incidents cannot be
+changed over HTTP.
 """
 
 import json
@@ -21,9 +22,12 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from debuglens import EventKind, Severity
 from debuglens_api import __version__
+from debuglens_api.access import Permission
 from debuglens_api.api.v1.dependencies import (
+    FORBIDDEN_RESPONSE,
     OPERATOR_RESPONSES,
     SignedInOperator,
+    require_permission,
     store_of,
     store_unavailable,
 )
@@ -35,6 +39,7 @@ from debuglens_api.api.v1.findings import (
     finding_fields,
     is_uuid_text,
 )
+from debuglens_api.audit import operator_actor
 from debuglens_api.capsule.builder import assemble_capsule
 from debuglens_api.capsule.writer import MEDIA_TYPE, file_name, write_capsule
 from debuglens_api.config import Settings
@@ -42,11 +47,14 @@ from debuglens_api.correlation.hypotheses import Basis, Hypothesis
 from debuglens_api.problems import Problem, ProblemError, ValidationProblem
 from debuglens_api.rules.model import RuleSet
 from debuglens_api.storage.base import (
+    AuditAction,
     EventSnapshot,
     Incident,
     IncidentQuery,
+    NewAuditEntry,
     StoredEvent,
     StoreError,
+    TargetKind,
 )
 
 logger = logging.getLogger(__name__)
@@ -401,6 +409,7 @@ def _chunks(spool: IO[bytes]) -> Iterator[bytes]:
             "events, offline report, and checksums (capsule format version 1).",
         },
         **OPERATOR_RESPONSES,
+        **FORBIDDEN_RESPONSE,
         _NOT_FOUND: {"model": Problem, "description": "There is no incident with this id."},
     },
 )
@@ -409,14 +418,23 @@ async def export_capsule(
     operator: SignedInOperator,
     incident_id: Annotated[str, Path(max_length=36, description="The incident's id.")],
 ) -> StreamingResponse:
-    """Export one incident as an Incident Capsule (ADR-014).
+    """Export one incident as an Incident Capsule (ADR-014), for responders and admins.
 
     The capsule holds event content as stored; share it only with people who
     may see it. An incident that was merged into another one exports as that
-    one. Every export is logged with the operator's name.
+    one. Every export is recorded in the audit log before the capsule is
+    handed out, and logged with the operator's name.
     """
     if not is_uuid_text(incident_id):
         raise HTTPException(_NOT_FOUND, "There is no incident with this id.")
+    await require_permission(
+        request,
+        operator,
+        Permission.EXPORT_CAPSULES,
+        action=AuditAction.CAPSULE_EXPORT,
+        target_kind=TargetKind.INCIDENT,
+        target=incident_id,
+    )
     settings: Settings = request.app.state.settings
     rule_set: RuleSet = request.app.state.rules
     try:
@@ -434,14 +452,34 @@ async def export_capsule(
     if content is None:
         raise HTTPException(_NOT_FOUND, "There is no incident with this id.")
     spool: IO[bytes] = SpooledTemporaryFile(max_size=_SPOOL_BYTES)  # noqa: SIM115 (closed by _chunks)
+    exported = content.incident.incident_id
     try:
         await run_in_threadpool(write_capsule, content, spool, producer_version=__version__)
         size = spool.tell()
         spool.seek(0)
+        # No capsule leaves without its audit entry.
+        await run_in_threadpool(
+            store_of(request).record_audit,
+            NewAuditEntry(
+                occurred_at=datetime.now(UTC),
+                actor=operator_actor(operator.name),
+                action=AuditAction.CAPSULE_EXPORT,
+                target_kind=TargetKind.INCIDENT,
+                target=exported,
+                details={
+                    "findings": len(content.findings),
+                    "events": len(content.events),
+                    "complete": content.complete,
+                    "bytes": size,
+                },
+            ),
+        )
+    except StoreError as error:
+        spool.close()
+        raise store_unavailable(error) from error
     except BaseException:
         spool.close()
         raise
-    exported = content.incident.incident_id
     logger.info(
         "capsule exported",
         extra={

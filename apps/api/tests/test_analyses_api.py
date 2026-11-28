@@ -27,7 +27,7 @@ from debuglens_api.config import Settings
 from debuglens_api.correlation.engine import correlate_pending_evidence
 from debuglens_api.operators import register_operator
 from debuglens_api.rules.engine import evaluate_pending_events
-from debuglens_api.storage.base import IncidentQuery, Store
+from debuglens_api.storage.base import AuditAction, AuditQuery, IncidentQuery, Role, Store
 from debuglens_api.storage.sqlite import SqliteStore
 
 NOW = datetime(2026, 11, 27, 12, 0, tzinfo=UTC)
@@ -95,7 +95,7 @@ def api(app: FastAPI) -> Iterator[TestClient]:
 
 @pytest.fixture
 def token(store: SqliteStore) -> str:
-    return register_operator(store, "alice")
+    return register_operator(store, "alice", role=Role.RESPONDER)
 
 
 def headers(token: str | None) -> dict[str, str]:
@@ -168,7 +168,7 @@ def test_the_provider_is_shown_to_signed_in_operators(
 
 
 def test_ai_analysis_is_off_unless_configured(rules_dir: Path, store: SqliteStore) -> None:
-    token = register_operator(store, "alice")
+    token = register_operator(store, "alice", role=Role.RESPONDER)
     with TestClient(create_app(Settings(rules_dir=rules_dir))) as client:
         provider = client.get("/api/v1/ai/provider", headers=headers(token))
         reviewed = client.get(
@@ -307,6 +307,38 @@ def test_a_request_is_refused_when_the_incident_changed_since_the_review(
 
     assert (response.status_code, response.json()["reason"]) == (409, "request_changed")
     assert ollama.requests == []
+    requests = AuditQuery(limit=10, action=AuditAction.AI_ANALYSIS_REQUEST)
+    assert store.audit_entries(requests).entries == []  # nothing was requested
+
+
+def test_every_request_is_recorded_in_the_audit_log(
+    api: TestClient, app: FastAPI, store: SqliteStore, token: str, ollama: FakeProviderServer
+) -> None:
+    incident_id = incident_with_errors(app, store)
+    reviewed = preview(api, token, incident_id)
+
+    response = approve(api, token, incident_id, str(reviewed["sha256"]))
+    wait_for(api, token, incident_id)
+
+    assert response.status_code == 202, response.text
+    requests = AuditQuery(limit=10, action=AuditAction.AI_ANALYSIS_REQUEST)
+    [entry] = store.audit_entries(requests).entries
+    assert (entry.actor_kind, entry.actor, entry.action, entry.outcome) == (
+        "operator",
+        "alice",
+        "ai_analysis.request",
+        "succeeded",
+    )
+    assert (entry.target_kind, entry.target) == ("incident", incident_id)
+    assert entry.details == {
+        "analysis_id": response.json()["analysis_id"],
+        "provider": "ollama",
+        "location": "local",
+        "model": "llama3.2",
+        "url": f"{ollama.url}/api/chat",
+        "request_sha256": reviewed["sha256"],
+        "bytes": reviewed["bytes"],
+    }
 
 
 def test_one_analysis_of_an_incident_runs_at_a_time(

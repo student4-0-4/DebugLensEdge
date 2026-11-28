@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { Button } from '../../components/ui/Button'
 import { Panel } from '../../components/ui/Panel'
 import { formatBytes, saveFile } from '../../lib/download'
-import { useOperatorSession } from '../operator-session/operatorSessionContext'
+import { mayDo, useOperatorSession } from '../operator-session/operatorSessionContext'
 import { capsuleFileName, getBlob, incidentCapsulePath } from '../operator-session/queryClient'
 
 type ExportState =
@@ -13,11 +13,27 @@ type ExportState =
   | { readonly status: 'saved'; readonly bytes: number }
   | { readonly status: 'failed'; readonly reason: string }
 
+const DESCRIPTION =
+  'A ZIP file of this incident for sharing and offline review: its findings, hypotheses, and events as stored, the rule definitions, a report that opens in any browser, and SHA-256 checksums.'
+
 /** Exports an incident as an Incident Capsule, a ZIP file the browser saves (ADR-014). */
 export function CapsuleExport({ incidentId }: { readonly incidentId: string }) {
-  const { session, fetchFn, expire } = useOperatorSession()
+  const { session, fetchFn, expire, refresh } = useOperatorSession()
   const [state, setState] = useState<ExportState>({ status: 'idle' })
   const fileName = capsuleFileName(incidentId)
+
+  if (session !== null && !mayDo(session, 'export_capsules')) {
+    return (
+      <Panel title="Incident Capsule" description={DESCRIPTION}>
+        <p className="text-sm text-fg-muted">
+          Your role, {session.role}, does not permit exporting capsules: a capsule takes the
+          incident&apos;s event content out of this installation. Operators with the responder or
+          admin role can export it. An administrator changes roles on the API host with{' '}
+          <code className="font-mono">debuglens-api operators set-role</code>.
+        </p>
+      </Panel>
+    )
+  }
 
   const exportCapsule = async () => {
     if (session === null) {
@@ -35,6 +51,9 @@ export function CapsuleExport({ incidentId }: { readonly incidentId: string }) {
       expire()
     } else if (result.kind === 'failed') {
       setState({ status: 'failed', reason: result.reason })
+      if (result.forbidden === true) {
+        void refresh() // the role changed since sign-in
+      }
     } else {
       setState({ status: 'idle' })
     }
@@ -43,7 +62,7 @@ export function CapsuleExport({ incidentId }: { readonly incidentId: string }) {
   return (
     <Panel
       title="Incident Capsule"
-      description="A ZIP file of this incident for sharing and offline review: its findings, hypotheses, and events as stored, the rule definitions, a report that opens in any browser, and SHA-256 checksums."
+      description={DESCRIPTION}
       actions={
         <Button
           onClick={() => {
@@ -58,7 +77,7 @@ export function CapsuleExport({ incidentId }: { readonly incidentId: string }) {
     >
       <p className="text-sm text-warning">
         The capsule contains this incident&apos;s event content as stored. Share it only with people
-        who may see that content. The export is logged with your operator name.
+        who may see that content. The export is recorded in the audit log with your operator name.
       </p>
       {state.status === 'saved' ? (
         <p role="status" className="mt-2 text-sm text-fg-muted">

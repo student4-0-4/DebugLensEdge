@@ -36,7 +36,15 @@ from debuglens_api.devices import register_device
 from debuglens_api.operators import register_operator
 from debuglens_api.rules.engine import evaluate_pending_events
 from debuglens_api.rules.model import Condition, HypothesisRule, Operator, Rule, RuleSet
-from debuglens_api.storage.base import IncidentQuery, Store
+from debuglens_api.storage.base import (
+    AuditAction,
+    AuditQuery,
+    IncidentQuery,
+    NewAuditEntry,
+    Role,
+    Store,
+    StoreError,
+)
 from debuglens_api.storage.sqlite import SqliteStore
 
 NOW = datetime(2026, 11, 27, 12, 0, tzinfo=UTC)
@@ -475,7 +483,7 @@ def test_exporting_needs_an_operator_token(api: TestClient, store: SqliteStore) 
 def test_a_capsule_downloads_as_a_zip_and_the_export_is_logged(
     api: TestClient, app: FastAPI, store: SqliteStore, caplog: pytest.LogCaptureFixture
 ) -> None:
-    token = register_operator(store, "alice")
+    token = register_operator(store, "alice", role=Role.RESPONDER)
     store.add_device("node-1", "a" * 64, NOW)
     store.store_events("node-1", [log(0, message=HOSTILE)], NOW)
     live: Store = app.state.store
@@ -502,13 +510,44 @@ def test_a_capsule_downloads_as_a_zip_and_the_export_is_logged(
     assert record.__dict__["events"] == 1
     assert "I/O" not in str(record.__dict__)
     assert "script" not in str(record.__dict__)
+    [entry] = store.audit_entries(AuditQuery(limit=10, action=AuditAction.CAPSULE_EXPORT)).entries
+    assert (entry.actor_kind, entry.actor, entry.outcome) == ("operator", "alice", "succeeded")
+    assert (entry.target_kind, entry.target) == ("incident", incident_id)
+    assert entry.details == {
+        "findings": 1,
+        "events": 1,
+        "complete": True,
+        "bytes": len(response.content),
+    }
+
+
+def test_no_capsule_leaves_without_its_audit_entry(
+    api: TestClient, app: FastAPI, store: SqliteStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    token = register_operator(store, "alice", role=Role.RESPONDER)
+    store.add_device("node-1", "a" * 64, NOW)
+    store.store_events("node-1", [log(0)], NOW)
+    live: Store = app.state.store
+    evaluate_pending_events(live, app.state.rules.active, LATER)
+    correlate_pending_evidence(live, (), LATER)
+    incident_id = only_incident(live)
+
+    def unavailable(_entry: NewAuditEntry) -> None:
+        raise StoreError("database error: disk I/O error")
+
+    monkeypatch.setattr(live, "record_audit", unavailable)
+    response = get(api, f"/api/v1/incidents/{incident_id}/capsule", token)
+
+    assert response.status_code == 503
+    assert response.headers["content-type"] == "application/problem+json"
+    assert b"PK" not in response.content
 
 
 @pytest.mark.parametrize("incident_id", ["0193f0c2-8e21-7f40-a1b2-c3d4e5f6a7b8", "not-a-uuid"])
 def test_unknown_incidents_cannot_be_exported(
     api: TestClient, store: SqliteStore, incident_id: str
 ) -> None:
-    token = register_operator(store, "alice")
+    token = register_operator(store, "alice", role=Role.RESPONDER)
 
     response = get(api, f"/api/v1/incidents/{incident_id}/capsule", token)
 

@@ -27,11 +27,12 @@ structural changes.
 ## Ground rules
 
 1. **Stay within the current phase.** Implement only what the task asks for.
-   Do not start future-phase features (operator roles, audit log, deletion
-   over HTTP, managing rules, findings, or incidents over HTTP, copying SQLite
+   Do not start future-phase features (administration or deletion over HTTP,
+   operators limited to devices, permission flags beyond the three roles of
+   ADR-016, managing rules, findings, or incidents over HTTP, copying SQLite
    data into PostgreSQL, payload mappings in the MQTT bridge, signed or
-   pseudonymized capsules, AI beyond the analysis of ADR-015, such as new AI
-   capabilities or providers) unless asked.
+   pseudonymized capsules, hash-chained audit entries, AI beyond the analysis
+   of ADR-015, such as new AI capabilities or providers) unless asked.
 2. **No fake functionality.** No placeholder APIs that pretend to work, no
    decorative controls that do nothing, and no fabricated data in the
    dashboard (device counts, incidents, scores, traffic). Missing capabilities
@@ -106,6 +107,16 @@ structural changes.
   operator's approval of the exact request (its SHA-256 digest), the worker
   sends stored requests unchanged, every answer passes `ai/answer.py`'s checks,
   and analyses never change hypotheses or trigger anything.
+- Operator roles and the audit log (ADR-016): the API checks permissions with
+  `require_permission` (`api/v1/dependencies.py`), which also records every
+  refusal; the role-to-permission mapping lives only in `debuglens_api/access.py`.
+  The audit log is append-only: the `AuditStore` port adds and lists entries,
+  only retention deletes them (and records that), and a database trigger
+  refuses updates. An administrative change and its entry are written in the
+  same transaction (the `audit=` arguments of the storage ports), and no
+  capsule leaves without its entry. Entries never hold tokens, token hashes,
+  event content, briefs, or AI answers. Devices and operators stay managed on
+  the API host only.
 - Architectural changes need a new ADR in `docs/architecture/decisions/`.
 
 ## Security rules
@@ -118,7 +129,9 @@ Follow [docs/security/baseline.md](docs/security/baseline.md). In particular:
 - Device (`dlt_`) and operator (`dlo_`) tokens are shown once and stored only
   as hashes; never log them, echo them in responses, or write them anywhere
   else, and never accept one kind in place of the other. Stored data is
-  readable over HTTP only with an operator token (ADR-010).
+  readable over HTTP only with an operator token (ADR-010), and exporting,
+  requesting AI analyses, and reading the audit log need a role that permits
+  them (ADR-016).
 - The dashboard keeps the operator token in the tab's session storage only
   (never cookies or local storage) and renders event content as text, never
   as HTML.
@@ -156,8 +169,9 @@ pnpm dev                        # dashboard on http://localhost:5173
 # Devices and operators (database in DEBUGLENS_API_DATA_DIR, default data/)
 uv run debuglens-api devices add <device-id>     # prints the token once
 uv run debuglens-api devices list                # also: rotate, revoke, delete --yes
-uv run debuglens-api operators add <name>        # operator token for the dashboard
-uv run debuglens-api operators list              # also: rotate, revoke
+uv run debuglens-api operators add <name>        # a viewer; --role responder or admin
+uv run debuglens-api operators list              # also: set-role, rotate, revoke
+uv run debuglens-api audit list                  # the audit log; --json for JSON lines
 uv run debuglens-api rules check examples/rules  # validate rule files (DEBUGLENS_API_RULES_DIR)
 
 # MQTT bridge (needs DEBUGLENS_BRIDGE_TOKENS_FILE and an MQTT broker)

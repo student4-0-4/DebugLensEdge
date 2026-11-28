@@ -3,7 +3,7 @@
 The HTTP API service of [DebugLens Edge](../../README.md), built with FastAPI
 and Pydantic v2.
 
-> **Status: Phase 8.** The service ingests event batches from registered
+> **Status: Phase 9.** The service ingests event batches from registered
 > devices, stores them in a local SQLite database or in PostgreSQL (validated
 > with the [Python SDK](../../packages/python-sdk/README.md)'s event model),
 > evaluates detection rules that turn stored events into findings, groups
@@ -12,7 +12,9 @@ and Pydantic v2.
 > incident as an Incident Capsule, and deletes expired events when retention is
 > configured. When an AI provider is configured (off by default), an operator
 > can have an incident summarized and its hypotheses ranked by a local Ollama
-> model or by Claude, after reviewing exactly what is sent.
+> model or by Claude, after reviewing exactly what is sent. Operators have
+> roles, and an append-only audit log records administration, deletions,
+> exports, AI analysis requests, and refusals.
 
 ## Endpoints
 
@@ -22,7 +24,7 @@ and Pydantic v2.
 | GET    | `/api/v1/health/ready`     | none     | Readiness probe: `200` while the database can be used, else `503`. |
 | POST   | `/api/v1/events`           | device   | Stores a batch of 1 to 100 events (at most 1 MiB) from the token's device, once per event id, and reports what happened to each event. Rate-limited per device. |
 | POST   | `/api/v1/events/validate`  | none     | Checks one event (JSON, at most 64 KiB) against the event contract v1.0 and reports every issue. Stores nothing. |
-| GET    | `/api/v1/operators/me`     | operator | Names the signed-in operator.                       |
+| GET    | `/api/v1/operators/me`     | operator | Names the signed-in operator, their role, and what it permits. |
 | GET    | `/api/v1/devices`          | operator | Lists devices with status, event count, and last receipt. |
 | GET    | `/api/v1/events`           | operator | Lists stored events, newest first, with filters and cursor pagination. |
 | GET    | `/api/v1/rules`            | operator | Lists the loaded detection rules with their conditions and findings, and the hypothesis rules. |
@@ -30,15 +32,18 @@ and Pydantic v2.
 | GET    | `/api/v1/findings/{finding_id}` | operator | One finding with up to 100 of its evidence events. |
 | GET    | `/api/v1/incidents`        | operator | Lists incidents, newest first, by device and minimum severity. |
 | GET    | `/api/v1/incidents/{incident_id}` | operator | One incident with its findings, hypotheses, cited events, and trace context. |
-| GET    | `/api/v1/incidents/{incident_id}/capsule` | operator | The incident as an Incident Capsule: a ZIP file for sharing and offline review. |
+| GET    | `/api/v1/incidents/{incident_id}/capsule` | responder | The incident as an Incident Capsule: a ZIP file for sharing and offline review. Recorded in the audit log. |
 | GET    | `/api/v1/ai/provider`      | operator | Whether AI analysis is on, and which provider, model, and URL it uses. |
-| GET    | `/api/v1/incidents/{incident_id}/analysis-request` | operator | Exactly what an AI analysis of the incident would send, with its SHA-256 digest. Sends nothing. |
-| POST   | `/api/v1/incidents/{incident_id}/analyses` | operator | Requests an AI analysis, quoting the digest of the reviewed request; it runs in the background. |
+| GET    | `/api/v1/incidents/{incident_id}/analysis-request` | responder | Exactly what an AI analysis of the incident would send, with its SHA-256 digest. Sends nothing. |
+| POST   | `/api/v1/incidents/{incident_id}/analyses` | responder | Requests an AI analysis, quoting the digest of the reviewed request; it runs in the background. Recorded in the audit log. |
 | GET    | `/api/v1/incidents/{incident_id}/analyses` | operator | The incident's AI analyses, newest first. |
 | GET    | `/api/v1/analyses/{analysis_id}` | operator | One AI analysis with the exact request that was sent and the raw answer. |
+| GET    | `/api/v1/audit-log`        | admin    | The audit log, newest first, with filters and cursor pagination. |
 | GET    | `/api/openapi.json`        | none     | OpenAPI document (development default only).        |
 | GET    | `/api/docs`                | none     | Swagger UI (development default only; loads its assets from a CDN). |
 
+In the Token column, "operator" means any signed-in operator, "responder" the
+responder or admin role, and "admin" the admin role only; other roles get `403`.
 Errors are RFC 9457 problem details (`application/problem+json`) that never
 echo request input. The contracts are documented in
 [docs/api/contracts.md](../../docs/api/contracts.md), the design in
@@ -47,8 +52,9 @@ echo request input. The contracts are documented in
 [ADR-011](../../docs/architecture/decisions/ADR-011-postgresql-storage.md),
 [ADR-012](../../docs/architecture/decisions/ADR-012-detection-rules.md),
 [ADR-013](../../docs/architecture/decisions/ADR-013-correlation-and-hypotheses.md),
-[ADR-014](../../docs/architecture/decisions/ADR-014-incident-capsule.md), and
-[ADR-015](../../docs/architecture/decisions/ADR-015-ai-incident-analysis.md).
+[ADR-014](../../docs/architecture/decisions/ADR-014-incident-capsule.md),
+[ADR-015](../../docs/architecture/decisions/ADR-015-ai-incident-analysis.md), and
+[ADR-016](../../docs/architecture/decisions/ADR-016-operator-roles-and-audit-log.md).
 
 ## Running
 
@@ -138,21 +144,58 @@ for invalid arguments or configuration.
 
 ## Managing operators
 
-Operators read stored devices and events, in the dashboard or through the
-operator endpoints. Register each operator on the API host; their token is
-printed once, like a device token:
+Operators read stored data, in the dashboard or through the operator
+endpoints, and their role says what else they may do (ADR-016):
+
+| Role        | May                                                                        |
+| ----------- | -------------------------------------------------------------------------- |
+| `viewer`    | Read devices, events, rules, findings, incidents, and stored AI analyses.  |
+| `responder` | Also export Incident Capsules, and review and request AI analyses.         |
+| `admin`     | Also read the audit log.                                                   |
+
+Register each operator on the API host; their token is printed once, like a
+device token. New operators are viewers unless `--role` says otherwise:
 
 ```bash
-uv run debuglens-api operators add alice      # prints the new operator token once
-uv run debuglens-api operators list
-uv run debuglens-api operators rotate alice   # new token; the old one stops working
-uv run debuglens-api operators revoke alice   # token stops working
+uv run debuglens-api operators add alice                     # a viewer; prints the token once
+uv run debuglens-api operators add bob --role responder
+uv run debuglens-api operators list                          # names, roles, and status
+uv run debuglens-api operators set-role alice admin          # from alice's next request on
+uv run debuglens-api operators rotate alice                  # new token; the old one stops working
+uv run debuglens-api operators revoke alice                  # token stops working
 ```
 
 Operator tokens start with `dlo_`, device tokens with `dlt_`; neither works in
-place of the other. Every operator can read every device's data. In the
-dashboard, the token is kept in the browser tab only and forgotten when the tab
-closes.
+place of the other. Every role reads every device's data. Operators registered
+before roles existed are admins: review their roles after upgrading. The
+dashboard learns the role at sign-in, so it shows a changed role once the
+operator signs in again. In the dashboard, the token is kept in the browser tab
+only and forgotten when the tab closes.
+
+## Audit log
+
+The audit log records who changed what, what was deleted, and what left the
+installation: device and operator registration, token rotation, revocation,
+deletion, and role changes (with the account on the API host that ran the
+command), retention runs that deleted something, capsule exports, AI analysis
+requests, and every request refused because the operator's role does not
+permit it. Each change is recorded in the same transaction as the change
+itself, and no capsule is handed out without its entry. Entries never hold
+tokens or event content.
+
+```bash
+uv run debuglens-api audit list                                    # the 50 newest entries
+uv run debuglens-api audit list --outcome denied --limit 200       # refused requests
+uv run debuglens-api audit list --action device.delete --json      # JSON lines
+```
+
+Admins also read it on the dashboard's Audit log page and with
+`GET /api/v1/audit-log`. Entries are only added: nothing changes or deletes
+them except retention (`DEBUGLENS_API_AUDIT_RETENTION_DAYS`, off by default),
+which records how many it deleted, and the database refuses updates. Whoever
+can write the database or its files can still alter the log; to keep a copy
+away from the API host, save `debuglens-api audit list --json --limit 100000`
+regularly.
 
 ## Detection rules
 
@@ -232,8 +275,9 @@ details are in
 
 ## Exporting incidents
 
-An operator can export an incident as an Incident Capsule, with the "Export
-capsule" button on its page in the dashboard or over the API:
+An operator with the responder or admin role can export an incident as an
+Incident Capsule, with the "Export capsule" button on its page in the dashboard
+or over the API. Every export is recorded in the audit log:
 
 ```bash
 curl -sOJ "http://127.0.0.1:8000/api/v1/incidents/$INCIDENT_ID/capsule" \
@@ -253,10 +297,12 @@ and [ADR-014](../../docs/architecture/decisions/ADR-014-incident-capsule.md).
 ## AI analysis (optional)
 
 AI analysis is off unless `DEBUGLENS_API_AI_PROVIDER` names a provider. When it
-is on, an operator can ask a model to summarize an incident and rank its
-hypotheses. Every statement cites the findings and events it rests on, and the
-API checks the citations. The answer is advice: the deterministic hypotheses
-stay as they are, and nothing acts on it.
+is on, an operator with the responder or admin role can ask a model to
+summarize an incident and rank its hypotheses; every request is recorded in the
+audit log, and every role can read the analyses. Every statement cites the
+findings and events it rests on, and the API checks the citations. The answer
+is advice: the deterministic hypotheses stay as they are, and nothing acts on
+it.
 
 | Provider    | Where the model runs | Settings |
 | ----------- | -------------------- | -------- |
@@ -314,7 +360,10 @@ Events are kept until they are deleted, unless a retention period is set for
 their kind: `DEBUGLENS_API_RETENTION_DAYS_TELEMETRY`, `..._LOG`, and
 `..._SECURITY`, in days. Age counts from when the API received an event, so a
 wrong device clock cannot shorten or extend it. The API deletes expired events
-at startup and then every hour and logs how many it deleted.
+at startup and then every hour, logs how many it deleted, and records each run
+that deleted something in the audit log. Audit entries are kept unless
+`DEBUGLENS_API_AUDIT_RETENTION_DAYS` is set; the same hourly run then deletes
+older ones and records how many.
 
 ## Configuration
 
@@ -339,6 +388,7 @@ All settings come from environment variables prefixed with `DEBUGLENS_API_`
 | `DEBUGLENS_API_CORRELATION_WINDOW_SECONDS` | `1800` (60 to 86400): one device's findings at most this far apart share an incident |
 | `DEBUGLENS_API_INGEST_RATE_LIMIT_PER_MINUTE` | `120` requests per device and minute    |
 | `DEBUGLENS_API_RETENTION_DAYS_TELEMETRY`, `..._LOG`, `..._SECURITY` | unset: keep events of that kind |
+| `DEBUGLENS_API_AUDIT_RETENTION_DAYS` | unset: keep every audit entry (1 to 36500)      |
 | `DEBUGLENS_API_AI_PROVIDER`          | unset: AI analysis is off (`ollama` or `anthropic`) |
 | `DEBUGLENS_API_AI_MODEL`             | required for `ollama`; `claude-opus-5-5` for `anthropic` |
 | `DEBUGLENS_API_AI_OLLAMA_URL`        | `http://127.0.0.1:11434`                        |
@@ -368,8 +418,12 @@ id, and counts. AI analysis logs `AI analysis request reviewed`,
 `AI analysis requested`, `AI analysis started`, `AI analysis completed` or
 `AI analysis failed` (with the reason), and `AI analysis read`, with the
 operator, incident, and analysis ids, the provider and model, sizes, and
-durations. The loggers of the Anthropic SDK and its HTTP client are capped at
-warnings, because at debug level they would log request bodies. Client
+durations. A request refused for the operator's role is logged as
+`request refused: insufficient role` with the operator, role, and permission,
+and reading the audit log as `audit log read`; retention logs
+`expired audit entries deleted`. The loggers of the Anthropic SDK and its HTTP
+client are capped at warnings, because at debug level they would log request
+bodies. Client
 addresses, query strings, headers, bodies, tokens, trace ids, event content,
 briefs, and AI answers are never logged.
 

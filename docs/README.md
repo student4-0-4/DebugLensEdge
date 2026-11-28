@@ -5,7 +5,7 @@
 | [Architecture overview](architecture/overview.md)              | Start here: principles, component map, implementation status.   |
 | [System design](architecture/system-design.md)                 | Responsibilities, module boundaries, security boundaries.       |
 | [Data flow](architecture/data-flow.md)                         | Today's flows and the evidence pipeline.                        |
-| [Architecture decisions](architecture/decisions/)              | ADR-001 to ADR-015: why the system is shaped this way.          |
+| [Architecture decisions](architecture/decisions/)              | ADR-001 to ADR-016: why the system is shaped this way.          |
 | [API and event contracts](api/contracts.md)                    | HTTP API v1, event contract v1.0, SDK public API.               |
 | [Security baseline](security/baseline.md)                      | Implemented controls, known gaps, rules for contributors.       |
 | [Development guide](development.md)                            | Setup, commands, troubleshooting (PowerShell and POSIX shells). |
@@ -27,3 +27,4 @@ Architecture decision records:
 13. [ADR-013: Incidents, correlation, and root-cause hypotheses](architecture/decisions/ADR-013-correlation-and-hypotheses.md)
 14. [ADR-014: Incident Capsule, an exportable evidence bundle](architecture/decisions/ADR-014-incident-capsule.md)
 15. [ADR-015: Optional AI analysis of incidents](architecture/decisions/ADR-015-ai-incident-analysis.md)
+16. [ADR-016: Operator roles and the audit log](architecture/decisions/ADR-016-operator-roles-and-audit-log.md)

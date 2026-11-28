@@ -12,13 +12,19 @@ from debuglens_api.rules.model import Condition, Operator, Rule
 from debuglens_api.storage.base import (
     MAX_KEPT_ANALYSES,
     MAX_WAITING_ANALYSES,
+    Actor,
+    ActorKind,
     AnalysisOutcome,
     AnalysisRefusal,
     AnalysisRefusedError,
     AnalysisStatus,
+    AuditAction,
+    AuditQuery,
     IncidentQuery,
     NewAnalysis,
+    NewAuditEntry,
     Store,
+    TargetKind,
 )
 
 NOW = datetime(2026, 11, 27, 12, 0, tzinfo=UTC)
@@ -221,6 +227,44 @@ def test_analyses_of_unknown_incidents_or_deleted_events_are_refused(backend: St
 
     assert unknown.value.reason is AnalysisRefusal.INCIDENT_GONE
     assert gone.value.reason is AnalysisRefusal.EVIDENCE_GONE
+
+
+def requested(incident_id: str, analysis_id: str) -> NewAuditEntry:
+    return NewAuditEntry(
+        occurred_at=NOW,
+        actor=Actor(ActorKind.OPERATOR, "alice"),
+        action=AuditAction.AI_ANALYSIS_REQUEST,
+        target_kind=TargetKind.INCIDENT,
+        target=incident_id,
+        details={"analysis_id": analysis_id},
+    )
+
+
+def test_an_analysis_is_recorded_in_the_audit_log_with_its_request(backend: Store) -> None:
+    incident_id, event_id = one_incident(backend)
+    analysis = new_analysis(incident_id, (event_id,))
+
+    backend.add_analysis(analysis, audit=requested(incident_id, analysis.analysis_id))
+
+    [entry] = backend.audit_entries(AuditQuery(limit=10)).entries
+    assert (entry.action, entry.target) == ("ai_analysis.request", incident_id)
+    assert entry.details == {"analysis_id": analysis.analysis_id}
+
+
+def test_a_refused_analysis_is_not_recorded(backend: Store) -> None:
+    incident_id, _ = one_incident(backend)
+    first = new_analysis(incident_id)
+    backend.add_analysis(first, audit=requested(incident_id, first.analysis_id))
+    second = new_analysis(incident_id)
+
+    with pytest.raises(AnalysisRefusedError):
+        backend.add_analysis(second, audit=requested(incident_id, second.analysis_id))
+    gone = str(new_event_id())
+    with pytest.raises(AnalysisRefusedError):
+        backend.add_analysis(new_analysis(gone), audit=requested(gone, "x"))
+
+    [entry] = backend.audit_entries(AuditQuery(limit=10)).entries
+    assert entry.details == {"analysis_id": first.analysis_id}
 
 
 def test_the_newest_analyses_of_an_incident_are_kept(backend: Store) -> None:

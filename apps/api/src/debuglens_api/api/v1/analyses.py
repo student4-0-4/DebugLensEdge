@@ -7,7 +7,8 @@ requests an analysis by quoting that request's SHA-256 digest;
 ``GET /api/v1/incidents/{incident_id}/analyses`` lists an incident's analyses;
 and ``GET /api/v1/analyses/{analysis_id}`` returns one with its exact request
 and the provider's raw answer. Analyses are AI-generated advice: nothing acts
-on them.
+on them. Reviewing and requesting need the responder or admin role, and every
+request is recorded in the audit log (ADR-016).
 """
 
 import asyncio
@@ -22,18 +23,22 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from debuglens import EventKind, Severity, new_event_id
+from debuglens_api.access import Permission
 from debuglens_api.ai.brief import build_brief
 from debuglens_api.ai.provider import PROVIDER_LOCATIONS, AnalysisProvider, Location
 from debuglens_api.ai.request import PreparedRequest, prepare_request
 from debuglens_api.api.v1.dependencies import (
+    FORBIDDEN_RESPONSE,
     OPERATOR_RESPONSES,
     SignedInOperator,
+    require_permission,
     store_of,
     store_unavailable,
 )
 from debuglens_api.api.v1.events import read_bounded_body, require_json
 from debuglens_api.api.v1.findings import is_uuid_text
 from debuglens_api.api.v1.incidents import HypothesisModel
+from debuglens_api.audit import operator_actor
 from debuglens_api.config import ENV_PREFIX, Settings
 from debuglens_api.problems import Problem, ProblemError, ValidationProblem
 from debuglens_api.rules.model import RuleSet
@@ -43,8 +48,11 @@ from debuglens_api.storage.base import (
     AnalysisRefusal,
     AnalysisRefusedError,
     AnalysisStatus,
+    AuditAction,
     NewAnalysis,
+    NewAuditEntry,
     StoreError,
+    TargetKind,
 )
 
 logger = logging.getLogger(__name__)
@@ -315,6 +323,7 @@ async def ai_provider(request: Request, operator: SignedInOperator) -> AiProvide
     summary="Exactly what the AI provider would receive for an incident",
     responses={
         **OPERATOR_RESPONSES,
+        **FORBIDDEN_RESPONSE,
         _NOT_FOUND: {"model": Problem, "description": "There is no incident with this id."},
         _CONFLICT: {"model": Problem, "description": "AI analysis is off."},
     },
@@ -325,6 +334,14 @@ async def preview_analysis_request(
     """Build the request an analysis of the incident would send, without sending it."""
     if not is_uuid_text(incident_id):
         raise HTTPException(_NOT_FOUND, _NO_INCIDENT)
+    await require_permission(
+        request,
+        operator,
+        Permission.REQUEST_AI_ANALYSES,
+        action=AuditAction.AI_ANALYSIS_REVIEW,
+        target_kind=TargetKind.INCIDENT,
+        target=incident_id,
+    )
     provider = _required_provider(request)
     prepared = await _prepared(request, incident_id, provider)
     brief = prepared.brief
@@ -365,6 +382,7 @@ async def preview_analysis_request(
     summary="Request an AI analysis of an incident",
     responses={
         **OPERATOR_RESPONSES,
+        **FORBIDDEN_RESPONSE,
         _NOT_FOUND: {"model": Problem, "description": "There is no incident with this id."},
         _CONFLICT: {
             "model": Problem,
@@ -395,9 +413,18 @@ async def request_analysis(
 
     The request is built again; if it differs from the reviewed one (the
     incident changed), nothing is queued. The analysis runs in the background.
+    It is queued together with its audit entry.
     """
     if not is_uuid_text(incident_id):
         raise HTTPException(_NOT_FOUND, _NO_INCIDENT)
+    await require_permission(
+        request,
+        operator,
+        Permission.REQUEST_AI_ANALYSES,
+        action=AuditAction.AI_ANALYSIS_REQUEST,
+        target_kind=TargetKind.INCIDENT,
+        target=incident_id,
+    )
     provider = _required_provider(request)
     approved = await _approval(request)
     prepared = await _prepared(request, incident_id, provider)
@@ -424,8 +451,24 @@ async def request_analysis(
         labels=prepared.labels_json(),
         event_ids=brief.event_ids,
     )
+    entry = NewAuditEntry(
+        occurred_at=now,
+        actor=operator_actor(operator.name),
+        action=AuditAction.AI_ANALYSIS_REQUEST,
+        target_kind=TargetKind.INCIDENT,
+        target=analysis.incident_id,
+        details={
+            "analysis_id": analysis.analysis_id,
+            "provider": provider.name,
+            "location": provider.location.value,
+            "model": provider.model,
+            "url": provider.url,
+            "request_sha256": prepared.sha256,
+            "bytes": prepared.size,
+        },
+    )
     try:
-        await run_in_threadpool(store_of(request).add_analysis, analysis)
+        await run_in_threadpool(store_of(request).add_analysis, analysis, audit=entry)
     except AnalysisRefusedError as error:
         raise _refusal(error.reason) from None
     except StoreError as error:

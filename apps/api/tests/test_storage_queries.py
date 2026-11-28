@@ -20,6 +20,7 @@ from debuglens import (
 )
 from debuglens_api.correlation.engine import correlate_pending_evidence
 from debuglens_api.storage.base import (
+    DeviceDeletion,
     EventQuery,
     IncidentQuery,
     OperatorExistsError,
@@ -95,8 +96,8 @@ def test_a_version_1_database_is_migrated_and_keeps_its_data(database: Path) -> 
     finally:
         store.close()
 
-    assert SCHEMA_VERSION == 5
-    assert query(database, "PRAGMA user_version") == [(5,)]
+    assert SCHEMA_VERSION == 6
+    assert query(database, "PRAGMA user_version") == [(6,)]
     names = {name for (name,) in query(database, "SELECT name FROM sqlite_master")}
     assert {"operators", "events_by_time", "events_by_kind_and_receipt"} <= names
     assert {"rule_queue", "rule_matches", "findings"} <= names
@@ -109,6 +110,7 @@ def test_a_version_1_database_is_migrated_and_keeps_its_data(database: Path) -> 
         "events_by_trace",
     } <= names
     assert {"analyses", "analysis_events", "analysis_events_by_event"} <= names
+    assert {"audit_log", "audit_log_by_time", "audit_log_is_append_only"} <= names
 
 
 def test_a_version_2_database_is_migrated_without_evaluating_old_events(database: Path) -> None:
@@ -318,7 +320,7 @@ def test_deleting_a_device_deletes_its_events_only(store: Store) -> None:
     store.store_events("node-1", [telemetry("node-1"), telemetry("node-1", 1)], NOW)
     store.store_events("node-2", [telemetry("node-2")], NOW)
 
-    assert store.delete_device("node-1") == 2
+    assert store.delete_device("node-1") == DeviceDeletion(events=2, findings=0, incidents=0)
 
     assert [device.device_id for device in store.list_devices()] == ["node-2"]
     assert store.count_events() == 1

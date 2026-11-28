@@ -1,6 +1,8 @@
 # ADR-010: Operator tokens, a read-only query API, and retention
 
-- **Status:** Accepted
+- **Status:** Accepted. Phase 9 adds operator roles and an audit log, which
+  also records deletions and retention runs (see
+  [ADR-016](ADR-016-operator-roles-and-audit-log.md)).
 - **Date:** 2026-11-25
 
 ## Context

@@ -17,7 +17,9 @@ const CONFIG = { baseUrl: 'http://api.test', configurationWarning: null }
 
 describe('getJson', () => {
   it('sends the operator token as a bearer header, without cookies or caching', async () => {
-    const fetchFn = stubFetch(() => jsonResponse({ name: 'alice' }))
+    const fetchFn = stubFetch(() =>
+      jsonResponse({ name: 'alice', role: 'viewer', permissions: ['read_data'] }),
+    )
 
     const result = await getJson(OPERATOR_PATH, parseOperator, {
       token: TEST_OPERATOR_TOKEN,
@@ -25,7 +27,10 @@ describe('getJson', () => {
       config: CONFIG,
     })
 
-    expect(result).toEqual({ kind: 'ok', data: { name: 'alice' } })
+    expect(result).toEqual({
+      kind: 'ok',
+      data: { name: 'alice', role: 'viewer', permissions: ['read_data'] },
+    })
     const [url, init] = fetchFn.mock.calls[0] ?? []
     expect(url).toBe('http://api.test/api/v1/operators/me')
     expect(authorizationOf(init)).toBe(`Bearer ${TEST_OPERATOR_TOKEN}`)

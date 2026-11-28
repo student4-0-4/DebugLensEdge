@@ -49,7 +49,12 @@ export function SignInPage() {
     switch (result.kind) {
       case 'ok':
         setToken('')
-        signIn({ token: candidate, operatorName: result.data.name })
+        signIn({
+          token: candidate,
+          operatorName: result.data.name,
+          role: result.data.role,
+          permissions: result.data.permissions,
+        })
         void navigate(returnPath(location.state))
         return
       case 'unauthorized':
@@ -67,7 +72,7 @@ export function SignInPage() {
     <>
       <PageHeader
         title="Sign in"
-        description="Operators sign in with an operator token to see stored devices and events."
+        description="Operators sign in with an operator token to see stored devices and events. Their role says what else they may do."
       />
       <div className="max-w-xl">
         {session === null ? (
@@ -120,7 +125,10 @@ export function SignInPage() {
             </form>
           </Panel>
         ) : (
-          <Panel title="Signed in" description={`You are signed in as ${session.operatorName}.`}>
+          <Panel
+            title="Signed in"
+            description={`You are signed in as ${session.operatorName}, with the role ${session.role}.`}
+          >
             <div className="flex flex-wrap gap-3">
               <Link to="/events" className={buttonClassName('primary')}>
                 Go to events

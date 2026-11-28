@@ -16,9 +16,26 @@ export const TEST_HEALTH_URL = 'http://127.0.0.1:8000/api/v1/health/live'
 /** A well-formed operator token for tests (the stubbed API decides whether it is valid). */
 export const TEST_OPERATOR_TOKEN = `dlo_${'a'.repeat(43)}`
 
+/** An admin: every control of the dashboard is available. */
 export const TEST_SESSION: OperatorSession = {
   token: TEST_OPERATOR_TOKEN,
   operatorName: 'alice',
+  role: 'admin',
+  permissions: ['read_data', 'export_capsules', 'request_ai_analyses', 'read_audit_log'],
+}
+
+/** A viewer: reads stored data only (ADR-016). */
+export const TEST_VIEWER_SESSION: OperatorSession = {
+  ...TEST_SESSION,
+  role: 'viewer',
+  permissions: ['read_data'],
+}
+
+/** A responder: also exports capsules and requests AI analyses, but cannot read the audit log. */
+export const TEST_RESPONDER_SESSION: OperatorSession = {
+  ...TEST_SESSION,
+  role: 'responder',
+  permissions: ['read_data', 'export_capsules', 'request_ai_analyses'],
 }
 
 interface RenderAppOptions {

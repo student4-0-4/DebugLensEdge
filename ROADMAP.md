@@ -131,10 +131,26 @@ only when its acceptance criteria are met and documented.
 - The AI analysis endpoints, and an "AI analysis" panel on the dashboard's
   incident page.
 
+## Phase 9: Operator roles and audit log (Done)
+
+- Three fixed operator roles (ADR-016): viewers read stored data, responders
+  also export Incident Capsules and request AI analyses, and admins also read
+  the audit log. New operators are viewers; operators registered before are
+  admins. Roles are set on the API host (`debuglens-api operators add --role`,
+  `operators set-role`), and the API refuses what a role does not permit with
+  `403`.
+- An append-only audit log of device and operator administration, deletions
+  (devices and retention runs), capsule exports, AI analysis requests, and
+  requests refused for a role, written in the same transaction as each change.
+  Optional retention (`DEBUGLENS_API_AUDIT_RETENTION_DAYS`).
+- `GET /api/v1/audit-log` for admins, `debuglens-api audit list` (a table or
+  JSON lines), and an "Audit log" page in the dashboard, whose controls follow
+  the operator's role.
+
 ## Cross-cutting work
 
-- Operator roles (authorization beyond "every operator reads everything") and
-  an audit log of operator and device administration.
+- Limiting operators to devices, and administering devices and operators over
+  HTTP.
 - Packaging for deployment (container images, gateway-friendly builds, TLS
   configuration).
 - A delivery buffer in the SDK that survives restarts of the producing

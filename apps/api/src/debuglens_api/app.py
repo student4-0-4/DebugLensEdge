@@ -101,7 +101,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     "event retention enabled",
                     extra={f"{kind.value}_days": days for kind, days in retention_days.items()},
                 )
-                tasks.append(asyncio.create_task(run_retention(store, retention_days)))
+            if settings.audit_retention_days is not None:
+                logger.info(
+                    "audit log retention enabled",
+                    extra={"days": settings.audit_retention_days},
+                )
+            if retention_days or settings.audit_retention_days is not None:
+                tasks.append(
+                    asyncio.create_task(
+                        run_retention(
+                            store,
+                            retention_days,
+                            audit_retention_days=settings.audit_retention_days,
+                        )
+                    )
+                )
             provider = open_provider(settings)
             app.state.ai_provider = provider
             await _start_analyses(store, provider, settings, analysis_wake, tasks)

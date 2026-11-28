@@ -62,14 +62,17 @@ evidence, run analysis, and serve results to the dashboard.
 | `api/v1/router.py`         | Aggregates version 1 routers under `/api/v1`.                                               |
 | `api/v1/health.py`         | `GET /api/v1/health/live` (liveness) and `GET /api/v1/health/ready` (checks the database).  |
 | `api/v1/events.py`         | `POST /api/v1/events` (authenticated, rate-limited batch ingestion with per-event results), `GET /api/v1/events` (operators: filters, cursor pagination), and `POST /api/v1/events/validate` (stores nothing). |
-| `api/v1/devices.py`, `api/v1/operators.py` | `GET /api/v1/devices` and `GET /api/v1/operators/me` for operators.            |
+| `api/v1/devices.py`, `api/v1/operators.py` | `GET /api/v1/devices` and `GET /api/v1/operators/me` (the operator's role and permissions) for operators. |
+| `api/v1/audit_log.py`      | `GET /api/v1/audit-log` (filters, cursor pagination) for admins; read-only (ADR-016).      |
 | `api/v1/rules.py`, `api/v1/findings.py` | `GET /api/v1/rules` (with the hypothesis rules), `GET /api/v1/findings` (filters, cursor pagination), and `GET /api/v1/findings/{finding_id}` (with evidence) for operators; read-only. |
 | `api/v1/incidents.py`      | `GET /api/v1/incidents` (filters, cursor pagination), `GET /api/v1/incidents/{incident_id}` (findings, hypotheses, cited events, trace context; merged incidents answer as the one they joined), and `GET /api/v1/incidents/{incident_id}/capsule` (the Incident Capsule, streamed from a spooled temporary file) for operators; read-only (ADR-013, ADR-014). |
 | `api/v1/analyses.py`       | `GET /api/v1/ai/provider`, `GET /api/v1/incidents/{incident_id}/analysis-request` (exactly what would be sent), `POST /api/v1/incidents/{incident_id}/analyses` (approved by the request's digest), and the analyses of an incident and one analysis, for operators (ADR-015). |
-| `api/v1/dependencies.py`   | Shared request dependencies: operator sign-in (`SignedInOperator`) and storage access.      |
-| `devices.py`               | Device use cases: register, rotate, revoke, authenticate; device ids follow the event contract. |
-| `operators.py`             | Operator use cases: register, rotate, revoke, authenticate (ADR-010).                       |
-| `retention.py`             | Deletes expired events per kind at startup and hourly (ADR-010).                            |
+| `api/v1/dependencies.py`   | Shared request dependencies: operator sign-in (`SignedInOperator`), `require_permission` (answers `403` and records the refusal), and storage access. |
+| `devices.py`               | Device use cases: register, rotate, revoke, delete, authenticate; device ids follow the event contract; each change carries its audit entry. |
+| `operators.py`             | Operator use cases: register with a role, rotate, revoke, set a role, authenticate (ADR-010, ADR-016); each change carries its audit entry. |
+| `access.py`                | The roles and what each permits: the only place that maps roles to permissions (ADR-016).   |
+| `audit.py`                 | Audit actors (operators, the host account of a command, retention) and how entries read as text and JSON. |
+| `retention.py`             | Deletes expired events per kind, and expired audit entries, at startup and hourly, and records each run that deleted something (ADR-010, ADR-016). |
 | `rules/model.py`           | Rules, conditions, the event fields that rules can test, and how they match an event (ADR-012); hypothesis rules that declare which rules' findings can cause others (ADR-013). |
 | `rules/loader.py`          | Reads and validates rule files (TOML, rule format v1, `[[rules]]` and `[[hypotheses]]`) and reports every problem with its file and key. |
 | `rules/engine.py`          | Evaluates queued events in batches through the storage ports, records matches, groups them into findings, queues new evidence for correlation, and runs as a background task. |
@@ -85,11 +88,11 @@ evidence, run analysis, and serve results to the dashboard.
 | `ai/worker.py`             | Sends approved requests one at a time as a background task, checks the answers, and records the outcomes; marks interrupted analyses as failed. |
 | `security/tokens.py`       | Device tokens: generation, format check, SHA-256 hashing.                                   |
 | `security/rate_limit.py`   | `TokenBucketLimiter`: per-device, in-process token buckets.                                 |
-| `storage/base.py`          | Storage ports (`DeviceStore`, `OperatorStore`, `EventStore`, `FindingStore`, `IncidentStore`, `AnalysisStore`, `Store`, `RuleWork` for one evaluation step, and `CorrelationWork` for one correlation step), event, finding, incident, and analysis records, queries and pages, errors, and outcomes. |
+| `storage/base.py`          | Storage ports (`DeviceStore`, `OperatorStore`, `EventStore`, `FindingStore`, `IncidentStore`, `AnalysisStore`, `AuditStore`, `Store`, `RuleWork` for one evaluation step, and `CorrelationWork` for one correlation step), event, finding, incident, analysis, and audit records, roles, queries and pages, errors, and outcomes. Changing methods take the audit entry to write in the same transaction. |
 | `storage/sqlite.py`        | `SqliteStore`: the SQLite adapter (the default), with schema migrations and idempotent event writes. |
 | `storage/postgresql.py`    | `PostgresqlStore`: the PostgreSQL adapter (optional `postgresql` extra): the same behavior, a connection pool, migrations under an advisory lock, verified TLS for remote servers (ADR-011). |
 | `storage/factory.py`       | Opens the store that the settings select, and describes where it keeps its data.            |
-| `cli.py`, `__main__.py`    | `debuglens-api` command: runs uvicorn with the app factory (after checking the rule files), manages devices (`devices add`, `list`, `rotate`, `revoke`, `delete`) and operators (`operators add`, `list`, `rotate`, `revoke`), and validates rule files (`rules check`). |
+| `cli.py`, `__main__.py`    | `debuglens-api` command: runs uvicorn with the app factory (after checking the rule files), manages devices (`devices add`, `list`, `rotate`, `revoke`, `delete`) and operators (`operators add --role`, `list`, `set-role`, `rotate`, `revoke`), shows the audit log (`audit list`, a table or JSON lines), and validates rule files (`rules check`). |
 
 **Planned internal layering.** As capabilities arrive, the service will be
 organized in layers with dependencies pointing inward:
@@ -117,7 +120,9 @@ threads, so a busy database does not stall the event loop. Phase 8 adds the AI
 provider port in `ai/provider.py`, with an Ollama and a Claude adapter that
 `ai/factory.py` opens when the settings select one; a provider call runs in a
 daemon thread of its own, so that it neither blocks the event loop nor keeps
-the process alive at shutdown.
+the process alive at shutdown. Phase 9 adds the `AuditStore` port: the storage
+methods that change devices, operators, or analyses take the audit entry that
+records the change and write both in one transaction.
 
 ### MQTT bridge: `apps/mqtt-bridge` (import `debuglens_mqtt_bridge`)
 
@@ -174,7 +179,8 @@ data, and it renders event content as text only.
 | `src/features/api-health/` | Framework-agnostic health client and monitor, React provider, status views.   |
 | `src/features/operator-session/` | Operator session store (tab session storage), query client with runtime validation, React provider, request hook, sign-in guard, top-bar status, stored-event and finding items. |
 | `src/features/rules/`    | Describes rule conditions, thresholds, and hypothesis rules in words (framework-independent). |
-| `src/features/incidents/` | Describes incidents and hypotheses in words (framework-independent), and exports Incident Capsules. |
+| `src/features/incidents/` | Describes incidents and hypotheses in words (framework-independent), and exports Incident Capsules (for roles that may). |
+| `src/features/audit-log/` | Describes audit entries in words (framework-independent).                       |
 | `src/components/layout/` | Shell, sidebar (fixed column or modal drawer), top bar, brand.                   |
 | `src/components/ui/`     | Reusable primitives: panel, status badge, empty, loading, and error states, button. |
 | `src/pages/`             | One component per route.                                                         |
@@ -325,17 +331,22 @@ flowchart LR
   analyzed per incident), and incidents and hypotheses are read-only over HTTP
   and advisory ([ADR-013](decisions/ADR-013-correlation-and-hypotheses.md)).
 - An Incident Capsule deliberately takes event content out of the
-  installation's access control: only signed-in operators can export one,
-  every export is logged, its size is bounded, and its report is a static page
+  installation's access control: only responders and admins can export one,
+  every export is recorded in the audit log, its size is bounded, and its report is a static page
   (escaped content, no scripts, a Content Security Policy that allows only its
   inline styles) ([ADR-014](decisions/ADR-014-incident-capsule.md)).
 - Ingestion is authenticated per device: tokens are stored only as hashes,
   every event must name the authenticated device, and each device has its own
   rate limit ([ADR-008](decisions/ADR-008-authenticated-ingestion.md)).
 - Stored data is readable over HTTP only with an operator token. Operator and
-  device tokens are separate and never accepted in place of each other; every
-  operator can read every device's data (no roles yet)
-  ([ADR-010](decisions/ADR-010-operator-access-and-retention.md)).
+  device tokens are separate and never accepted in place of each other
+  ([ADR-010](decisions/ADR-010-operator-access-and-retention.md)). Every role
+  reads every device's data; exporting capsules and requesting AI analyses need
+  the responder or admin role, and reading the audit log the admin role
+  ([ADR-016](decisions/ADR-016-operator-roles-and-audit-log.md)).
+- The audit log is append-only: administration, deletions, exports, AI
+  requests, and refusals are recorded with each change, never with tokens or
+  event content, and only retention deletes entries.
 - The API binds to the loopback interface by default and speaks plain HTTP.
   Device and operator tokens are bearer credentials, so the API must not be
   exposed beyond trusted networks except through a TLS-terminating reverse
@@ -384,9 +395,9 @@ small:
 | Level                  | Tooling                                    | Examples                                                    |
 | ---------------------- | ------------------------------------------ | ----------------------------------------------------------- |
 | Unit (Python)          | Pytest                                     | Settings validation, formatters, CLI argument handling; rule matching (every field and operator, absent values, mixed types, severity order) and rule file validation (every error, every file, hypothesis rules and their references); hypotheses (each basis, delays, ranking, limits, stored form); capsules (assembly on both backends, limits, ZIP layout and checksums, events as stored, report wording and escaping); AI analysis (settings, the brief on both backends: labels, redaction, essentials, limits; the output schema and every answer check; the worker: outcomes, configuration changes, stale and cancelled analyses). |
-| HTTP (API)             | FastAPI `TestClient`                       | Health and readiness contracts, CORS policy, OpenAPI exposure; ingestion authentication, rate limits, partial acceptance, idempotency; operator authentication, query filters, cursor pagination, retention at startup; rules, findings, and incidents endpoints, findings created by the background evaluator after ingestion, merged incidents; capsule export (headers, logging, unknown incidents); AI analysis (review, approval by digest, refusals, the background worker against a stand-in Ollama, restarts with AI off or another model); CORS `POST` only where AI analyses are requested. |
-| Storage (API)          | Pytest with temporary SQLite databases and a PostgreSQL test database (a throwaway local cluster or a server; skipped without one) | The same behavior tests on both backends: duplicates and conflicts, rollback, concurrent writers, byte-order listings, queries and paging, retention; rule evaluation (grouping, thresholds, late events, atomic batches, cascading deletes); correlation (device and time, traces and parents across devices, merges and aliases, trace context, device deletion, expired evidence); AI analyses (limits and refusals, claims, stale analyses, merges, deletion with devices and by retention); SQLite migrations and files; PostgreSQL TLS rules, schema versions, concurrent migrations, time zones, replaced connections. |
-| Process (API)          | Real `debuglens-api` subprocesses          | Logs contain no client addresses or query strings; devices registered with the CLI deliver events with the SDK exactly once, and logs contain no tokens or event content; the same on PostgreSQL; with example rules, failed logins become a finding, and the example overheating story becomes an incident with declared and trace hypotheses, whose exported capsule's checksums match its files; with a stand-in Ollama, the story's approved request is sent byte for byte and its checked analysis is served, with no answer content in the logs. |
+| HTTP (API)             | FastAPI `TestClient`                       | Health and readiness contracts, CORS policy, OpenAPI exposure; ingestion authentication, rate limits, partial acceptance, idempotency; operator authentication, query filters, cursor pagination, retention at startup; rules, findings, and incidents endpoints, findings created by the background evaluator after ingestion, merged incidents; capsule export (headers, logging, unknown incidents, no capsule without its audit entry); AI analysis (review, approval by digest, refusals, the background worker against a stand-in Ollama, restarts with AI off or another model); CORS `POST` only where AI analyses are requested; roles (what each role may do, `403` and its recorded refusal, a changed role on the next request), and the audit log endpoint (shape, filters, paging, invalid queries). |
+| Storage (API)          | Pytest with temporary SQLite databases and a PostgreSQL test database (a throwaway local cluster or a server; skipped without one) | The same behavior tests on both backends: duplicates and conflicts, rollback, concurrent writers, byte-order listings, queries and paging, retention; rule evaluation (grouping, thresholds, late events, atomic batches, cascading deletes); correlation (device and time, traces and parents across devices, merges and aliases, trace context, device deletion, expired evidence); AI analyses (limits and refusals, claims, stale analyses, merges, deletion with devices and by retention); roles and the audit log (every change recorded in its transaction, nothing recorded for failed changes, filters and paging, retention, sequence numbers never reused, updates refused by the database, operators from before roles becoming admins); SQLite migrations and files; PostgreSQL TLS rules, schema versions, concurrent migrations, time zones, replaced connections. |
+| Process (API)          | Real `debuglens-api` subprocesses          | Logs contain no client addresses or query strings; devices registered with the CLI deliver events with the SDK exactly once, and logs contain no tokens or event content; the same on PostgreSQL; with example rules, failed logins become a finding, and the example overheating story becomes an incident with declared and trace hypotheses, whose exported capsule's checksums match its files; with a stand-in Ollama, the story's approved request is sent byte for byte and its checked analysis is served, with no answer content in the logs; `debuglens-api audit list --json` shows the CLI registrations and the capsule export, without tokens. |
 | Unit (MQTT bridge)     | Pytest with fake transports and clocks     | Message classification, batching limits, retries and backoff, acknowledgement order, reconnects, throttled logs. |
 | MQTT (bridge)          | Real paho client against a minimal MQTT 3.1.1 test broker | Persistent QoS 1 session, acknowledgements only after delivery, redelivery after lost connections, in-flight window, credentials, TLS verification. |
 | Process (bridge)       | Real API and bridge subprocesses, test broker, paho publisher | Events published by a device are stored once; invalid and unknown-device messages are dropped; logs contain no tokens or event content. |
@@ -395,8 +406,8 @@ small:
 | Unit (SDK)             | Pytest                                     | Construction rules, hostile JSON, redaction, UUIDv7, timestamps. |
 | Repository hygiene     | Pytest                                     | `.env.example` completeness, license copies, no tracked secrets. |
 | AI providers (API)     | Pytest against a local stand-in HTTP server (`ai_testing.py`) | The exact bodies sent to Ollama and to Anthropic's Messages API, their headers and credentials, error mapping, timeouts, refusals, redirects and environment proxies ignored, capped SDK loggers, and the Anthropic SDK imported only when selected. |
-| Unit (TypeScript)      | Vitest                                     | Health client classification, monitor state machine, config; session store, query client and payload validation (AI payloads and refusals included), event summaries; rule, hypothesis, and AI analysis descriptions in words; file downloads. |
-| Integration (frontend) | Vitest, Testing Library, user-event        | Routing, focus management, connection states, empty states; sign-in and sign-out, device table, event list with filters and "Load more", signing out on `401`; rules and hypothesis rules in words, findings with filters, "Load more", and evidence; incidents with filters and "Load more", hypotheses in words, trace context, merged incidents, capsule export; AI analysis off and on, review before sending, a remote provider's warning, refusals, completed and failed analyses with citations and escaping, following an analysis until it ends, the request that was sent. |
+| Unit (TypeScript)      | Vitest                                     | Health client classification, monitor state machine, config; session store, query client and payload validation (AI payloads, roles, audit entries, and refusals included), event summaries; rule, hypothesis, AI analysis, and audit entry descriptions in words; file downloads. |
+| Integration (frontend) | Vitest, Testing Library, user-event        | Routing, focus management, connection states, empty states; sign-in and sign-out, device table, event list with filters and "Load more", signing out on `401`; rules and hypothesis rules in words, findings with filters, "Load more", and evidence; incidents with filters and "Load more", hypotheses in words, trace context, merged incidents, capsule export; AI analysis off and on, review before sending, a remote provider's warning, refusals, completed and failed analyses with citations and escaping, following an analysis until it ends, the request that was sent; controls that follow the role, a refusal that makes the dashboard read the role again, sessions from before roles; the audit log for admins only, with filters, "Load older entries", and escaping. |
 
 ## Technology choices
 

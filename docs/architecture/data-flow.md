@@ -9,8 +9,41 @@ stored data in [ADR-010](decisions/ADR-010-operator-access-and-retention.md);
 detection rules and findings in
 [ADR-012](decisions/ADR-012-detection-rules.md); incidents and hypotheses in
 [ADR-013](decisions/ADR-013-correlation-and-hypotheses.md); exporting an
-incident in [ADR-014](decisions/ADR-014-incident-capsule.md); and the optional
-AI analysis in [ADR-015](decisions/ADR-015-ai-incident-analysis.md).
+incident in [ADR-014](decisions/ADR-014-incident-capsule.md); the optional
+AI analysis in [ADR-015](decisions/ADR-015-ai-incident-analysis.md); and
+operator roles and the audit log in
+[ADR-016](decisions/ADR-016-operator-roles-and-audit-log.md).
+
+## Roles and the audit log (implemented, Phase 9)
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant H as Administrator (API host)
+    participant B as Browser (dashboard)
+    participant A as API (debuglens-api)
+    participant D as Database
+
+    H->>A: debuglens-api operators add bob --role responder
+    A->>D: one transaction: the operator (role, token hash)<br/>and the audit entry operator.register (host account)
+    B->>A: GET /api/v1/operators/me
+    A-->>B: 200 {"name": "bob", "role": "responder", "permissions": [...]}
+    Note over B: shows only the actions the role permits
+    B->>A: GET /api/v1/incidents/{incident_id}/capsule
+    A->>D: the audit entry capsule.export, before the capsule is sent
+    A-->>B: 200 the capsule
+    B->>A: GET /api/v1/audit-log
+    A->>D: the audit entry audit_log.read, outcome denied
+    A-->>B: 403 "reason": "insufficient_role"
+    H->>A: debuglens-api audit list
+    A-->>H: the entries, newest first (or JSON lines)
+```
+
+Every change to devices and operators goes through the `debuglens-api`
+command on the API host, which writes the change and its audit entry in one
+transaction. Over HTTP, operators only read and request; what their role does
+not permit is refused and recorded. Entries are only added; retention, if
+configured, deletes old ones and records how many.
 
 ## AI analysis of an incident (implemented, Phase 8, optional)
 
@@ -134,7 +167,7 @@ sequenceDiagram
     O->>A: debuglens-api operators add name<br/>(stores the hash of a new dlo_ token)
     O->>B: paste the token on the sign-in page
     B->>A: GET /api/v1/operators/me<br/>Authorization: Bearer token
-    A-->>B: 200 {"name": ...}
+    A-->>B: 200 {"name": ..., "role": ..., "permissions": [...]}
     Note over B: token kept in the tab's session storage only
     B->>A: GET /api/v1/devices, GET /api/v1/events?filters&cursor
     alt token rotated or revoked
@@ -279,7 +312,7 @@ Stages 1 to 5 exist (buffering, ingestion, and storage since Phase 3), with
 the limits noted below, and so do stage 6 (detection rules, Phase 5), stage 7
 (correlation, Phase 6), stage 8 (optional AI analysis on request, Phase 8),
 and stage 9, which lists devices, events, rules, findings, incidents, and
-analyses (Phases 4 to 8).
+analyses (Phases 4 to 8), and the audit log to admins (Phase 9).
 
 ```mermaid
 flowchart LR
@@ -350,7 +383,8 @@ flowchart LR
    exact request. The answer is labeled as AI-generated, its citations are
    checked against what was sent, it never changes the hypotheses, and it
    never triggers actions ([ADR-015](decisions/ADR-015-ai-incident-analysis.md)).
-9. **Present.** The dashboard reads everything through the versioned query API.
+9. **Present.** The dashboard reads everything through the versioned query API,
+   and shows each operator only the actions their role permits.
 
 ## Invariants
 
@@ -372,10 +406,11 @@ These hold for every stage, today and in the future:
 
 | Concern      | Plan                                                                      |
 | ------------ | ------------------------------------------------------------------------- |
-| Retention    | Implemented: days per event kind, counted from receipt, off unless configured. Expired events are deleted at startup and hourly, not archived elsewhere. |
-| Deletion     | Implemented: `debuglens-api devices delete <device-id> --yes` deletes a device, all its events, its findings, and the incidents those findings belong to; the other devices' findings in those incidents are correlated again. Revoking a device stops new events but keeps stored ones. Deletion over HTTP is planned with operator roles and an audit log. |
+| Retention    | Implemented: days per event kind, counted from receipt, off unless configured. Expired events are deleted at startup and hourly, not archived elsewhere. Each run that deleted something is recorded in the audit log. |
+| Deletion     | Implemented: `debuglens-api devices delete <device-id> --yes` deletes a device, all its events, its findings, and the incidents those findings belong to; the other devices' findings in those incidents are correlated again. The deletion is recorded in the audit log, with what it deleted. Revoking a device stops new events but keeps stored ones. Deletion over HTTP is not planned yet. |
 | Findings     | Implemented: kept until their device is deleted. Events deleted by retention leave a finding's evidence; the finding stays and shows how many evidence events remain. Findings have no retention of their own yet. |
 | Incidents    | Implemented: kept until a device whose findings they hold is deleted. Retention removes evidence and trace context, not incidents or hypotheses; a hypothesis keeps a snapshot of its cause event. Incidents have no retention of their own yet. |
-| Export       | Implemented: operators export an incident as an Incident Capsule (a ZIP file with its findings, hypotheses, evidence and trace events as stored, rule definitions, an offline report, and checksums). Every export is logged. Once shared, a capsule is outside the installation's retention and access control. |
+| Export       | Implemented: responders and admins export an incident as an Incident Capsule (a ZIP file with its findings, hypotheses, evidence and trace events as stored, rule definitions, an offline report, and checksums). Every export is recorded in the audit log and logged. Once shared, a capsule is outside the installation's retention and access control. |
 | AI analyses  | Implemented: stored with the exact request (a redacted brief) and the raw answer; the 20 newest per incident are kept. Deleted with their incident, with any device whose events they hold, and by retention once one of their events is deleted. A request sent to a remote provider is outside the installation's retention from then on. |
+| Audit log    | Implemented: append-only entries of administration, deletions, exports, AI analysis requests, and refusals, without tokens or event content. Kept until `DEBUGLENS_API_AUDIT_RETENTION_DAYS` (off by default) expires them; entries stay when what they name is deleted. |
 | Access       | Implemented: through the API with an operator token only; the dashboard never reads storage directly. |

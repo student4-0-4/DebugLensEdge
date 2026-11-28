@@ -1,6 +1,7 @@
 import type { RouteObject } from 'react-router'
 
 import { AppShell } from '../components/layout/AppShell'
+import { AuditLogPage } from '../pages/AuditLogPage'
 import { DevicesPage } from '../pages/DevicesPage'
 import { EventsPage } from '../pages/EventsPage'
 import { FindingsPage } from '../pages/FindingsPage'
@@ -34,6 +35,7 @@ export const routes: RouteObject[] = [
           { path: 'incidents', element: <IncidentsPage /> },
           { path: 'incidents/:incidentId', element: <IncidentPage /> },
           { path: 'rules', element: <RulesPage /> },
+          { path: 'audit-log', element: <AuditLogPage /> },
           { path: 'settings', element: <SettingsPage /> },
           { path: 'sign-in', element: <SignInPage /> },
           { path: '*', element: <NotFoundPage /> },

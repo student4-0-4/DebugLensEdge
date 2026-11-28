@@ -41,7 +41,11 @@ function operatorApi() {
   return routeFetch({
     '/api/v1/operators/me': (_url, init) =>
       authorizationOf(init) === `Bearer ${TEST_OPERATOR_TOKEN}`
-        ? jsonResponse({ name: 'alice' })
+        ? jsonResponse({
+            name: 'alice',
+            role: 'admin',
+            permissions: ['read_data', 'export_capsules', 'request_ai_analyses', 'read_audit_log'],
+          })
         : jsonResponse({ status: 401 }, 401),
     '/api/v1/devices': () => jsonResponse(DEVICES),
     '/api/v1/events': (url) => {

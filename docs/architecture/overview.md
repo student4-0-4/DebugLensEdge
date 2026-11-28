@@ -10,7 +10,7 @@ This document is the entry point to the architecture documentation. It
 describes the target architecture and states precisely which parts exist
 today.
 
-> **Current phase: Phase 8, optional AI analysis (complete).** Only
+> **Current phase: Phase 9, operator roles and audit log (complete).** Only
 > the components marked _Implemented_ below exist. Everything else is a
 > documented plan and may change. See the [roadmap](../../ROADMAP.md).
 
@@ -19,14 +19,15 @@ today.
 | Component                     | Location               | Status                                                                     |
 | ----------------------------- | ---------------------- | -------------------------------------------------------------------------- |
 | Python SDK (`debuglens`)      | `packages/python-sdk/` | Implemented: event model, validation, JSON parsing and serialization, redaction, batching, HTTP delivery with buffering and retries. |
-| API service (`debuglens-api`) | `apps/api/`            | Implemented: liveness and readiness, event validation, authenticated batch ingestion with per-device rate limits, read-only query API for operators, optional AI analysis on request, retention, device and operator management commands, problem details, configuration, logging, CORS. |
-| Event storage                 | `apps/api/` (`storage/`) | Implemented behind storage ports: a SQLite database on the API host by default (schema version 5, ADR-008, ADR-010, ADR-012, ADR-013, ADR-015), or a PostgreSQL database with the optional `postgresql` extra (schema version 4, ADR-011). |
-| Web dashboard                 | `apps/dashboard/`      | Implemented: shell, navigation, live API connection state, operator sign-in, devices, stored events, rules, findings with their evidence, incidents with hypotheses, trace context, capsule export, and optional AI analysis, empty states. |
+| API service (`debuglens-api`) | `apps/api/`            | Implemented: liveness and readiness, event validation, authenticated batch ingestion with per-device rate limits, read-only query API for operators with three roles, an append-only audit log, optional AI analysis on request, retention, device and operator management commands, problem details, configuration, logging, CORS. |
+| Event storage                 | `apps/api/` (`storage/`) | Implemented behind storage ports: a SQLite database on the API host by default (schema version 6, ADR-008, ADR-010, ADR-012, ADR-013, ADR-015, ADR-016), or a PostgreSQL database with the optional `postgresql` extra (schema version 5, ADR-011). |
+| Web dashboard                 | `apps/dashboard/`      | Implemented: shell, navigation, live API connection state, operator sign-in, devices, stored events, rules, findings with their evidence, incidents with hypotheses, trace context, capsule export, optional AI analysis, and the audit log, with controls that follow the operator's role, empty states. |
 | Event contract v1.0           | `schemas/`             | Implemented: stable JSON Schema, kept in sync with the SDK by contract tests. |
 | MQTT bridge (`debuglens-mqtt-bridge`) | `apps/mqtt-bridge/` | Implemented: forwards v1 events from an MQTT broker to the API with per-device tokens, at least once (ADR-009). |
 | Detection rules and findings  | `apps/api/` (`rules/`), `schemas/`, `examples/rules/` | Implemented: TOML rule files (rule format v1 with a JSON Schema), evaluated in the background against newly stored events; findings that reference their evidence; `debuglens-api rules check` (ADR-012). |
 | Correlation and hypotheses    | `apps/api/` (`correlation/`) | Implemented: findings grouped into incidents by device and time, and across devices by W3C trace context and parent events; deterministic root-cause hypotheses (declared relations, trace order, time order) that cite their evidence (ADR-013). |
 | Incident Capsule              | `apps/api/` (`capsule/`), `schemas/` | Implemented: one incident as a ZIP file for sharing and offline review: JSON documents (capsule format v1 with a JSON Schema), events as stored, a static offline report, and SHA-256 checksums, exported over the API and from the dashboard (ADR-014). |
+| Operator roles and audit log  | `apps/api/` (`access.py`, `audit.py`) | Implemented: viewer, responder, and admin roles checked by the API; an append-only audit log of administration, deletions, capsule exports, AI analysis requests, and refusals, written with each change; `debuglens-api audit list` and `GET /api/v1/audit-log` (ADR-016). |
 | Optional AI analysis          | `apps/api/` (`ai/`)    | Implemented, off by default: an AI provider port with a local Ollama adapter (standard library) and a remote Claude adapter (Anthropic's SDK, optional `anthropic` extra); a redacted brief that operators review and approve by digest; background analyses that summarize an incident and rank its hypotheses, with checked citations (ADR-005, ADR-015). |
 
 ## Architectural principles
@@ -81,6 +82,7 @@ flowchart LR
         capsule["Incident Capsule<br/>(ZIP export)"]
         ai["AI analysis<br/>(optional, on request)"]
         ollama["Ollama server<br/>(operator's, local model)"]
+        audit[("Audit log<br/>(append-only)")]
         ingest --> store --> rules --> findings --> correlate
         correlate --> capsule
         correlate -. "redacted brief" .-> ai
@@ -89,6 +91,7 @@ flowchart LR
         api --- findings
         api --- correlate
         api --- capsule
+        api -- "administration, exports,<br/>AI requests, refusals" --> audit
     end
 
     dashboard["Web dashboard<br/>(React, TypeScript)"]

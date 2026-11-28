@@ -62,10 +62,13 @@ Then set `DEBUGLENS_TOKEN` to the printed token and run
 [examples/README.md](../examples/README.md) for both shells).
 
 To see the stored devices and events in the dashboard, create an operator token
-and paste it on the dashboard's sign-in page (top bar, **Sign in**):
+and paste it on the dashboard's sign-in page (top bar, **Sign in**). New
+operators are viewers; an admin may also export capsules, request AI analyses,
+and read the audit log (ADR-016):
 
 ```bash
-uv run debuglens-api operators add alice    # prints the operator token once
+uv run debuglens-api operators add alice --role admin    # prints the operator token once
+uv run debuglens-api audit list                          # what has been recorded so far
 ```
 
 To try detection rules, check the example rule files and start the API with
@@ -129,10 +132,13 @@ Useful API URLs in development:
   `.../api/v1/rules`, `.../api/v1/findings`, and `.../api/v1/incidents`:
   stored data, rules, findings, and incidents (needs an operator token)
 - `GET http://127.0.0.1:8000/api/v1/incidents/{incident_id}/capsule`: an
-  incident as an Incident Capsule (ZIP; needs an operator token)
+  incident as an Incident Capsule (ZIP; needs a responder or admin token)
 - `GET http://127.0.0.1:8000/api/v1/ai/provider` and
   `.../api/v1/incidents/{incident_id}/analysis-request`: whether AI analysis is
-  on, and exactly what an analysis would send (needs an operator token)
+  on (any operator token), and exactly what an analysis would send (needs a
+  responder or admin token)
+- `GET http://127.0.0.1:8000/api/v1/audit-log`: the audit log (needs an admin
+  token)
 - `POST http://127.0.0.1:8000/api/v1/events`: ingest a batch of events (needs
   a device token)
 - `POST http://127.0.0.1:8000/api/v1/events/validate`: validate an event
@@ -346,6 +352,12 @@ repository root (or set the same `DEBUGLENS_API_DATA_DIR`).
 `dlo_` (device tokens do not work there). `uv run debuglens-api operators list`
 shows whether the operator was revoked; `operators rotate <name>` issues a new
 token.
+
+**The dashboard has no "Export capsule" button, or says a role does not permit
+something.** The operator's role does not permit it: `operators list` shows the
+role, and `operators set-role <name> responder` (or `admin`) changes it. Sign
+in again afterwards: the dashboard reads the role at sign-in. Refused requests
+are in `uv run debuglens-api audit list --outcome denied`.
 
 **PowerShell blocks `pnpm` (`running scripts is disabled on this system`).**
 Allow signed scripts for your user once with

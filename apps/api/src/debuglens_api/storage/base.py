@@ -1,11 +1,12 @@
 """Storage ports: what the service needs from any storage backend."""
 
-from collections.abc import Sequence
+import json
+from collections.abc import Mapping, Sequence
 from contextlib import AbstractContextManager
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
-from typing import Final, Protocol
+from typing import Final, Protocol, Self, TypeAlias
 
 from debuglens import Event, EventKind, Severity
 
@@ -82,6 +83,26 @@ class DeviceSummary:
 
 
 @dataclass(frozen=True, slots=True)
+class DeviceDeletion:
+    """What deleting a device deleted with it."""
+
+    events: int
+    findings: int
+    incidents: int
+
+
+class Role(StrEnum):
+    """What an operator may do (ADR-016); each role can do what the one before it can."""
+
+    VIEWER = "viewer"
+    """Reads stored data."""
+    RESPONDER = "responder"
+    """Also exports Incident Capsules and requests AI analyses."""
+    ADMIN = "admin"
+    """Also reads the audit log."""
+
+
+@dataclass(frozen=True, slots=True)
 class Operator:
     """A registered operator. Its token is never stored, only a hash of it."""
 
@@ -89,11 +110,143 @@ class Operator:
     created_at: datetime
     token_rotated_at: datetime | None
     revoked_at: datetime | None
+    role: Role = Role.VIEWER
 
     @property
     def active(self) -> bool:
         """Whether the operator may sign in."""
         return self.revoked_at is None
+
+
+class ActorKind(StrEnum):
+    """Who did what an audit entry records."""
+
+    OPERATOR = "operator"
+    """An operator signed in with their token."""
+    HOST = "host"
+    """A ``debuglens-api`` command on the API host, named by its operating system account."""
+    SYSTEM = "system"
+    """DebugLens itself, such as retention."""
+
+
+@dataclass(frozen=True, slots=True)
+class Actor:
+    """The operator, host account, or part of DebugLens that acted."""
+
+    kind: ActorKind
+    name: str
+
+
+class AuditAction(StrEnum):
+    """What an audit entry records (ADR-016)."""
+
+    DEVICE_REGISTER = "device.register"
+    DEVICE_ROTATE_TOKEN = "device.rotate_token"  # noqa: S105 (an action, not a token)
+    DEVICE_REVOKE = "device.revoke"
+    DEVICE_DELETE = "device.delete"
+    OPERATOR_REGISTER = "operator.register"
+    OPERATOR_ROTATE_TOKEN = "operator.rotate_token"  # noqa: S105 (an action, not a token)
+    OPERATOR_REVOKE = "operator.revoke"
+    OPERATOR_SET_ROLE = "operator.set_role"
+    CAPSULE_EXPORT = "capsule.export"
+    AI_ANALYSIS_REVIEW = "ai_analysis.review"
+    """Recorded only when refused: reviewing is not an outflow."""
+    AI_ANALYSIS_REQUEST = "ai_analysis.request"
+    AUDIT_LOG_READ = "audit_log.read"
+    """Recorded only when refused: reads are not recorded."""
+    RETENTION_DELETE_EVENTS = "retention.delete_events"
+    RETENTION_DELETE_AUDIT_ENTRIES = "retention.delete_audit_entries"
+
+
+class AuditOutcome(StrEnum):
+    """How the recorded action ended."""
+
+    SUCCEEDED = "succeeded"
+    DENIED = "denied"
+    """Refused because the operator's role lacks the permission."""
+
+
+class TargetKind(StrEnum):
+    """What an audit entry's target is."""
+
+    DEVICE = "device"
+    OPERATOR = "operator"
+    INCIDENT = "incident"
+    EVENTS = "events"
+    AUDIT_LOG = "audit_log"
+
+
+AuditValue: TypeAlias = str | int | bool
+"""A value in an audit entry's details."""
+
+
+@dataclass(frozen=True, slots=True)
+class NewAuditEntry:
+    """An audit entry to record. Its details never hold tokens or event content."""
+
+    occurred_at: datetime
+    actor: Actor
+    action: AuditAction
+    outcome: AuditOutcome = AuditOutcome.SUCCEEDED
+    target_kind: TargetKind | None = None
+    target: str | None = None
+    details: Mapping[str, AuditValue] = field(default_factory=dict)
+
+    def with_details(self, **details: AuditValue) -> Self:
+        """This entry with more details (the storage adapters add counts)."""
+        return replace(self, details={**self.details, **details})
+
+
+@dataclass(frozen=True, slots=True)
+class AuditEntry:
+    """A recorded audit entry; ``sequence`` grows and is never reused."""
+
+    sequence: int
+    occurred_at: datetime
+    actor_kind: str
+    actor: str
+    action: str
+    outcome: str
+    target_kind: str | None
+    target: str | None
+    details: dict[str, AuditValue]
+
+
+@dataclass(frozen=True, slots=True)
+class AuditQuery:
+    """Which audit entries to list, newest first. Filters compare exactly."""
+
+    limit: int
+    before: int | None = None
+    """Only entries with a smaller sequence number (the paging cursor)."""
+    action: AuditAction | None = None
+    actor: str | None = None
+    target: str | None = None
+    outcome: AuditOutcome | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class AuditPage:
+    """One page of audit entries, newest first."""
+
+    entries: list[AuditEntry]
+    has_more: bool
+
+
+def audit_details_json(details: Mapping[str, AuditValue]) -> str:
+    """The stored form of an audit entry's details: compact JSON with sorted keys."""
+    return json.dumps(dict(details), sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def parse_audit_details(text: str) -> dict[str, AuditValue]:
+    """The details of a stored audit entry; members that are not scalars are left out."""
+    try:
+        value: object = json.loads(text)
+    except ValueError:
+        return {}
+    if not isinstance(value, dict):
+        return {}
+    return {str(key): item for key, item in value.items() if isinstance(item, str | int | bool)}
 
 
 @dataclass(frozen=True, slots=True)
@@ -525,27 +678,40 @@ class AnalysisOutcome:
 
 
 class DeviceStore(Protocol):
-    """Registered devices and the hashes of their tokens."""
+    """Registered devices and the hashes of their tokens.
 
-    def add_device(self, device_id: str, token_hash: str, now: datetime) -> None:
+    The methods that change a device take an optional audit entry, which is
+    recorded in the same transaction as the change (ADR-016).
+    """
+
+    def add_device(
+        self, device_id: str, token_hash: str, now: datetime, *, audit: NewAuditEntry | None = None
+    ) -> None:
         """Register a device. Raises :class:`DeviceExistsError`."""
         ...
 
-    def replace_token(self, device_id: str, token_hash: str, now: datetime) -> None:
+    def replace_token(
+        self, device_id: str, token_hash: str, now: datetime, *, audit: NewAuditEntry | None = None
+    ) -> None:
         """Store a new token hash and re-enable the device. Raises :class:`UnknownDeviceError`."""
         ...
 
-    def revoke_device(self, device_id: str, now: datetime) -> None:
+    def revoke_device(
+        self, device_id: str, now: datetime, *, audit: NewAuditEntry | None = None
+    ) -> None:
         """Disable a device's token. Raises :class:`UnknownDeviceError`."""
         ...
 
-    def delete_device(self, device_id: str) -> int:
-        """Delete a device, all its events, and its findings; return the number of events.
+    def delete_device(
+        self, device_id: str, *, audit: NewAuditEntry | None = None
+    ) -> DeviceDeletion:
+        """Delete a device, all its events, and its findings; say how many went with it.
 
         The incidents that its findings belong to are deleted as well; the
         other findings of those incidents are queued for correlation again.
         The AI analyses whose requests hold any of its events are deleted too.
-        Raises :class:`UnknownDeviceError`.
+        The audit entry is recorded with the counts of :class:`DeviceDeletion`
+        added to its details. Raises :class:`UnknownDeviceError`.
         """
         ...
 
@@ -563,21 +729,48 @@ class DeviceStore(Protocol):
 
 
 class OperatorStore(Protocol):
-    """Registered operators and the hashes of their tokens."""
+    """Registered operators, their roles, and the hashes of their tokens.
 
-    def add_operator(self, name: str, token_hash: str, now: datetime) -> None:
-        """Register an operator. Raises :class:`OperatorExistsError`."""
+    The methods that change an operator take an optional audit entry, which is
+    recorded in the same transaction as the change (ADR-016).
+    """
+
+    def add_operator(
+        self,
+        name: str,
+        token_hash: str,
+        now: datetime,
+        *,
+        role: Role = Role.VIEWER,
+        audit: NewAuditEntry | None = None,
+    ) -> None:
+        """Register an operator with a role. Raises :class:`OperatorExistsError`."""
         ...
 
-    def replace_operator_token(self, name: str, token_hash: str, now: datetime) -> None:
+    def replace_operator_token(
+        self, name: str, token_hash: str, now: datetime, *, audit: NewAuditEntry | None = None
+    ) -> None:
         """Store a new token hash and re-enable the operator.
 
         Raises :class:`UnknownOperatorError`.
         """
         ...
 
-    def revoke_operator(self, name: str, now: datetime) -> None:
+    def revoke_operator(
+        self, name: str, now: datetime, *, audit: NewAuditEntry | None = None
+    ) -> None:
         """Disable an operator's token. Raises :class:`UnknownOperatorError`."""
+        ...
+
+    def set_operator_role(
+        self, name: str, role: Role, *, audit: NewAuditEntry | None = None
+    ) -> Role:
+        """Give an operator another role; return the role they had.
+
+        If they already have ``role``, nothing is changed or recorded. The
+        audit entry is recorded with ``previous_role`` added to its details.
+        Raises :class:`UnknownOperatorError`.
+        """
         ...
 
     def list_operators(self) -> list[Operator]:
@@ -836,8 +1029,11 @@ class IncidentStore(Protocol):
 class AnalysisStore(Protocol):
     """AI analyses of incidents and the exact requests they were sent with (ADR-015)."""
 
-    def add_analysis(self, analysis: NewAnalysis) -> None:
+    def add_analysis(self, analysis: NewAnalysis, *, audit: NewAuditEntry | None = None) -> None:
         """Record a pending analysis, and keep the incident's :data:`MAX_KEPT_ANALYSES` newest.
+
+        The audit entry is recorded in the same transaction, only if the
+        analysis is recorded.
 
         Raises:
             AnalysisRefusedError: If the incident no longer exists, an event
@@ -879,6 +1075,29 @@ class AnalysisStore(Protocol):
         ...
 
 
+class AuditStore(Protocol):
+    """The audit log (ADR-016): entries are added and listed, never changed.
+
+    Only retention deletes entries, and it records that it did.
+    """
+
+    def record_audit(self, entry: NewAuditEntry) -> None:
+        """Append an entry to the audit log."""
+        ...
+
+    def audit_entries(self, query: AuditQuery) -> AuditPage:
+        """List audit entries, newest first (highest sequence number first)."""
+        ...
+
+    def delete_audit_entries_before(self, cutoff: datetime, *, audit: NewAuditEntry) -> int:
+        """Delete the entries that occurred before ``cutoff``; return how many.
+
+        If any were deleted, ``audit`` is recorded in the same transaction,
+        with ``entries`` (how many) added to its details.
+        """
+        ...
+
+
 class Store(
     DeviceStore,
     OperatorStore,
@@ -886,9 +1105,10 @@ class Store(
     FindingStore,
     IncidentStore,
     AnalysisStore,
+    AuditStore,
     Protocol,
 ):
-    """A storage backend for devices, operators, events, findings, incidents, and analyses."""
+    """A storage backend: devices, operators, events, findings, incidents, analyses, audit."""
 
     def check(self) -> None:
         """Verify that the store can be used. Raises :class:`StoreError`."""

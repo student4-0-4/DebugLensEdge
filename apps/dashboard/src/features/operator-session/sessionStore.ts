@@ -1,4 +1,4 @@
-import type { OperatorSession } from './types'
+import { OPERATOR_PERMISSIONS, type OperatorPermission, type OperatorSession } from './types'
 
 /** Session storage key of the signed-in operator; the token lives only as long as the tab. */
 export const SESSION_STORAGE_KEY = 'debuglens.operator-session'
@@ -16,6 +16,11 @@ export function isOperatorToken(value: string): boolean {
   return OPERATOR_TOKEN.test(value)
 }
 
+function isPermission(value: unknown): value is OperatorPermission {
+  return OPERATOR_PERMISSIONS.some((permission) => permission === value)
+}
+
+/** A stored session; sessions stored before roles existed have none and are dropped. */
 function isOperatorSession(value: unknown): value is OperatorSession {
   if (typeof value !== 'object' || value === null) {
     return false
@@ -25,7 +30,11 @@ function isOperatorSession(value: unknown): value is OperatorSession {
     typeof candidate.token === 'string' &&
     isOperatorToken(candidate.token) &&
     typeof candidate.operatorName === 'string' &&
-    candidate.operatorName.length > 0
+    candidate.operatorName.length > 0 &&
+    typeof candidate.role === 'string' &&
+    candidate.role.length > 0 &&
+    Array.isArray(candidate.permissions) &&
+    candidate.permissions.every(isPermission)
   )
 }
 
@@ -40,7 +49,12 @@ function readSession(storage: Storage | null): OperatorSession | null {
     }
     const value: unknown = JSON.parse(raw)
     if (isOperatorSession(value)) {
-      return { token: value.token, operatorName: value.operatorName }
+      return {
+        token: value.token,
+        operatorName: value.operatorName,
+        role: value.role,
+        permissions: [...value.permissions],
+      }
     }
     storage.removeItem(SESSION_STORAGE_KEY)
   } catch {

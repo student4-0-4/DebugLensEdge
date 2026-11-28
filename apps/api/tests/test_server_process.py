@@ -119,10 +119,10 @@ def _get(port: int, path: str) -> int:
         connection.close()
 
 
-def _register(device_id: str, kind: str = "devices") -> str:
+def _register(name: str, kind: str = "devices", *options: str) -> str:
     """Register a device (or operator) with the CLI, as an operator would; return the token."""
     completed = subprocess.run(
-        [sys.executable, "-m", "debuglens_api", kind, "add", device_id],
+        [sys.executable, "-m", "debuglens_api", kind, "add", name, *options],
         capture_output=True,
         text=True,
         check=False,
@@ -421,7 +421,7 @@ def test_a_server_correlates_the_example_story_into_an_incident(tmp_path: Path) 
     rules = tmp_path / "rules"
     shutil.copytree(EXAMPLE_RULES, rules)
     device_token = _register("gateway-01")
-    operator_token = _register("alice", "operators")
+    operator_token = _register("alice", "operators", "--role", "responder")
 
     with _server(DEBUGLENS_API_RULES_DIR=str(rules)) as server:
         sent = subprocess.run(
@@ -470,6 +470,25 @@ def test_a_server_correlates_the_example_story_into_an_incident(tmp_path: Path) 
     assert (exported["operator"], exported["events"], exported["complete"]) == ("alice", 12, True)
     assert device_token not in server.output
     assert operator_token not in server.output
+    audit = subprocess.run(
+        [sys.executable, "-m", "debuglens_api", "audit", "list", "--json"],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    assert audit.returncode == 0, audit.stderr
+    export, operator, device = (json.loads(line) for line in audit.stdout.splitlines())
+    assert (export["action"], export["actor"]) == (
+        "capsule.export",
+        {"kind": "operator", "name": "alice"},
+    )
+    assert export["target"] == {"kind": "incident", "id": incident["incident_id"]}
+    assert export["details"]["events"] == 12
+    assert (operator["action"], operator["details"]) == ("operator.register", {"role": "responder"})
+    assert (device["action"], device["actor"]["kind"]) == ("device.register", "host")
+    for secret in (device_token, operator_token):
+        assert secret not in audit.stdout
 
 
 def _post_json(
@@ -500,7 +519,7 @@ def test_a_server_analyzes_the_example_story_with_a_local_model(tmp_path: Path) 
     rules = tmp_path / "rules"
     shutil.copytree(EXAMPLE_RULES, rules)
     device_token = _register("gateway-01")
-    operator_token = _register("alice", "operators")
+    operator_token = _register("alice", "operators", "--role", "responder")
 
     with (
         FakeProviderServer(default=ollama_reply(STORY_ANSWER)) as ollama,

@@ -86,6 +86,12 @@ const capabilities: readonly Capability[] = [
     detail:
       'Off by default: a local Ollama model or Claude summarizes an incident and ranks its hypotheses, citing evidence, after an operator reviews what is sent.',
   },
+  {
+    name: 'Operator roles and audit log',
+    status: 'available',
+    detail:
+      'Viewers read; responders also export capsules and request AI analyses; admins also read the audit log of administration, deletions, and outflows.',
+  },
 ]
 
 const capabilityBadges: Record<
@@ -107,7 +113,7 @@ export function OverviewPage() {
         <ApiHealthPanel className="xl:col-span-3" />
         <Panel
           title="Release capabilities"
-          description="What this release (Phase 8: optional AI analysis) provides."
+          description="What this release (Phase 9: operator roles and audit log) provides."
           className="xl:col-span-2"
         >
           <ul className="divide-y divide-line">

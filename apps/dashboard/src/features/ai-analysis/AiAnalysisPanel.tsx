@@ -9,7 +9,7 @@ import { formatBytes } from '../../lib/download'
 import { formatDateTime } from '../../lib/format'
 import { describeHypothesis } from '../incidents/describeHypothesis'
 import { countOf } from '../incidents/describeIncident'
-import { useOperatorSession } from '../operator-session/operatorSessionContext'
+import { mayDo, useOperatorSession } from '../operator-session/operatorSessionContext'
 import {
   AI_PROVIDER_PATH,
   analysisPath,
@@ -60,8 +60,10 @@ interface AiAnalysisPanelProps {
  * sent, request an analysis, and read the analyses, labeled as AI-generated.
  */
 export function AiAnalysisPanel({ incident, findings }: AiAnalysisPanelProps) {
+  const { session } = useOperatorSession()
   const provider = useOperatorRequest(AI_PROVIDER_PATH, parseAiProvider)
   const { analyses, failure, reload } = useAnalyses(incident.incidentId)
+  const mayRequest = mayDo(session, 'request_ai_analyses')
 
   return (
     <Panel
@@ -79,12 +81,20 @@ export function AiAnalysisPanel({ incident, findings }: AiAnalysisPanelProps) {
           </p>
         ) : null}
         {provider.status === 'ready' && !provider.data.enabled ? <AnalysisOff /> : null}
-        {provider.status === 'ready' && provider.data.enabled ? (
+        {provider.status === 'ready' && provider.data.enabled && mayRequest ? (
           <RequestAnalysis
             incidentId={incident.incidentId}
             provider={provider.data}
             onRequested={reload}
           />
+        ) : null}
+        {provider.status === 'ready' && provider.data.enabled && !mayRequest ? (
+          <p className="text-sm text-fg-muted">
+            Your role, {session?.role}, can read the analyses of this incident but not request new
+            ones, because a request sends a brief of the incident to the AI provider. Operators with
+            the responder or admin role can request them. An administrator changes roles on the API
+            host with <code className="font-mono">debuglens-api operators set-role</code>.
+          </p>
         ) : null}
         <AnalysisList
           analyses={analyses}
@@ -190,7 +200,7 @@ interface RequestAnalysisProps {
 }
 
 function RequestAnalysis({ incidentId, provider, onRequested }: RequestAnalysisProps) {
-  const { session, fetchFn, expire } = useOperatorSession()
+  const { session, fetchFn, expire, refresh } = useOperatorSession()
   const [review, setReview] = useState<Review>({ status: 'idle' })
   const [notice, setNotice] = useState<string | null>(null)
   const name = providerName(provider.provider ?? '')
@@ -211,6 +221,9 @@ function RequestAnalysis({ incidentId, provider, onRequested }: RequestAnalysisP
       expire()
     } else if (result.kind === 'failed') {
       setReview({ status: 'failed', reason: `The request could not be prepared. ${result.reason}` })
+      if (result.forbidden === true) {
+        void refresh() // the role changed since sign-in
+      }
     } else {
       setReview({ status: 'idle' })
     }
@@ -249,6 +262,9 @@ function RequestAnalysis({ incidentId, provider, onRequested }: RequestAnalysisP
         status: 'failed',
         reason: `The analysis could not be requested. ${result.reason}`,
       })
+      if (result.forbidden === true) {
+        void refresh() // the role changed since sign-in
+      }
     } else {
       setReview({ status: 'idle' })
     }

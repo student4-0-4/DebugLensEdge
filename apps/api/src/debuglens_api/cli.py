@@ -2,8 +2,10 @@
 
 Without a command, ``debuglens-api`` runs the API server. ``debuglens-api
 devices ...`` manages the devices allowed to send events, ``debuglens-api
-operators ...`` the operators allowed to read stored data, and ``debuglens-api
-rules check`` validates detection rule files.
+operators ...`` the operators allowed to read stored data and their roles,
+``debuglens-api audit list`` shows the audit log, and ``debuglens-api rules
+check`` validates detection rule files. Every change to devices and operators
+is recorded in the audit log with the account that ran the command (ADR-016).
 """
 
 import argparse
@@ -18,9 +20,12 @@ import uvicorn
 from pydantic import ValidationError
 
 from debuglens_api import __version__
+from debuglens_api.access import ROLES
 from debuglens_api.ai.factory import ProviderConfigurationError, open_provider
+from debuglens_api.audit import clean_name, details_text, entry_json
 from debuglens_api.config import Settings, format_validation_error, get_settings
 from debuglens_api.devices import (
+    delete_device,
     register_device,
     revoke_device,
     rotate_device_token,
@@ -31,12 +36,18 @@ from debuglens_api.operators import (
     register_operator,
     revoke_operator,
     rotate_operator_token,
+    set_operator_role,
     validate_operator_name,
 )
 from debuglens_api.rules.loader import RuleError, load_rules
 from debuglens_api.storage.base import (
+    AuditAction,
+    AuditEntry,
+    AuditOutcome,
+    AuditQuery,
     DeviceExistsError,
     OperatorExistsError,
+    Role,
     Store,
     StoreError,
     UnknownDeviceError,
@@ -50,6 +61,9 @@ APP_FACTORY: Final = "debuglens_api.app:create_app"
 _PACKAGE_DIR: Final = Path(__file__).resolve().parent
 _PORT_RANGE: Final = range(1, 65536)
 _TIME_FORMAT: Final = "%Y-%m-%dT%H:%M:%SZ"
+_ROLE_NAMES: Final = [role.value for role in ROLES]
+_MAX_AUDIT_ENTRIES: Final = 100_000
+_DEFAULT_AUDIT_ENTRIES: Final = 50
 
 logger = logging.getLogger(__name__)
 
@@ -68,6 +82,26 @@ def _operator_name(value: str) -> str:
     except ValueError as error:
         raise argparse.ArgumentTypeError(str(error)) from None
     return value
+
+
+def _entry_count(value: str) -> int:
+    try:
+        count = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a number: {value!r}") from None
+    if not 1 <= count <= _MAX_AUDIT_ENTRIES:
+        raise argparse.ArgumentTypeError(f"must be between 1 and {_MAX_AUDIT_ENTRIES}")
+    return count
+
+
+def _sequence(value: str) -> int:
+    try:
+        sequence = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a sequence number: {value!r}") from None
+    if sequence < 1:
+        raise argparse.ArgumentTypeError("must be at least 1")
+    return sequence
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -96,6 +130,7 @@ def build_parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", title="commands", metavar="COMMAND")
     _add_device_commands(commands)
     _add_operator_commands(commands)
+    _add_audit_commands(commands)
     _add_rule_commands(commands)
     return parser
 
@@ -107,8 +142,9 @@ def _add_device_commands(commands: "argparse._SubParsersAction[argparse.Argument
         description=(
             "Manage the devices allowed to send events, in the database the server "
             "uses (SQLite under DEBUGLENS_API_DATA_DIR, or DEBUGLENS_API_POSTGRESQL_URL). "
-            "Changes apply immediately, also to a running server. Tokens are printed "
-            "to standard output, everything else to standard error."
+            "Changes apply immediately, also to a running server, and are recorded in "
+            "the audit log. Tokens are printed to standard output, everything else to "
+            "standard error."
         ),
     )
     actions = devices.add_subparsers(dest="action", required=True, metavar="ACTION")
@@ -158,11 +194,13 @@ def _add_operator_commands(
 ) -> None:
     operators = commands.add_parser(
         "operators",
-        help="manage the operators allowed to read stored data",
+        help="manage the operators allowed to read stored data, and their roles",
         description=(
-            "Manage the operators who may read devices and events through the query "
-            "API and the dashboard. Changes apply immediately, also to a running "
-            "server. Tokens are printed to standard output, everything else to "
+            "Manage the operators who may read stored data through the query API and "
+            "the dashboard, and their roles: viewers read; responders also export "
+            "Incident Capsules and request AI analyses; admins also read the audit log. "
+            "Changes apply immediately, also to a running server, and are recorded in "
+            "the audit log. Tokens are printed to standard output, everything else to "
             "standard error."
         ),
     )
@@ -173,7 +211,23 @@ def _add_operator_commands(
         description="Register an operator and print their token. The token is shown only once.",
     )
     add.add_argument("name", type=_operator_name, help="the operator's name")
-    actions.add_parser("list", help="list registered operators")
+    add.add_argument(
+        "--role",
+        choices=_ROLE_NAMES,
+        default=Role.VIEWER.value,
+        help="what the operator may do (default: viewer)",
+    )
+    actions.add_parser("list", help="list registered operators and their roles")
+    set_role = actions.add_parser(
+        "set-role",
+        help="give an operator another role",
+        description=(
+            "Give an operator another role. It applies to their next request; their "
+            "token stays valid. The dashboard shows the new role after they sign in again."
+        ),
+    )
+    set_role.add_argument("name", type=_operator_name, help="a registered operator")
+    set_role.add_argument("role", choices=_ROLE_NAMES, help="the new role")
     rotate = actions.add_parser(
         "rotate",
         help="issue a new token for an operator (re-enables a revoked operator)",
@@ -185,6 +239,49 @@ def _add_operator_commands(
     rotate.add_argument("name", type=_operator_name, help="a registered operator")
     revoke = actions.add_parser("revoke", help="stop accepting an operator's token")
     revoke.add_argument("name", type=_operator_name, help="a registered operator")
+
+
+def _add_audit_commands(commands: "argparse._SubParsersAction[argparse.ArgumentParser]") -> None:
+    audit = commands.add_parser(
+        "audit",
+        help="show the audit log",
+        description=(
+            "Show the audit log of the database the server uses (ADR-016): changes to "
+            "devices and operators, deletions, capsule exports, AI analysis requests, and "
+            "requests refused for an operator's role. The log can only be read here."
+        ),
+    )
+    actions = audit.add_subparsers(dest="action", required=True, metavar="ACTION")
+    show = actions.add_parser(
+        "list",
+        help="list audit entries, newest first",
+        description=(
+            "List audit entries, newest first, on standard output: as a table, or with "
+            "--json as one JSON object per line (the shape of GET /api/v1/audit-log), for "
+            "example to keep a copy away from the API host."
+        ),
+    )
+    show.add_argument(
+        "--limit",
+        type=_entry_count,
+        default=_DEFAULT_AUDIT_ENTRIES,
+        help=f"most entries to show, 1 to {_MAX_AUDIT_ENTRIES} (default: {_DEFAULT_AUDIT_ENTRIES})",
+    )
+    show.add_argument(
+        "--before", type=_sequence, help="only entries before this sequence number (to page back)"
+    )
+    show.add_argument(
+        "--action",
+        dest="action_filter",
+        choices=[action.value for action in AuditAction],
+        help="only this action",
+    )
+    show.add_argument("--actor", help="only entries of this operator, host account, or system part")
+    show.add_argument("--target", help="only entries about this device, operator, or incident")
+    show.add_argument(
+        "--outcome", choices=[outcome.value for outcome in AuditOutcome], help="only this outcome"
+    )
+    show.add_argument("--json", action="store_true", help="print JSON lines instead of a table")
 
 
 def _add_rule_commands(commands: "argparse._SubParsersAction[argparse.ArgumentParser]") -> None:
@@ -291,7 +388,9 @@ def _run_store_command(args: argparse.Namespace, settings: Settings) -> int:
     try:
         if args.command == "devices":
             return _device_command(store, args)
-        return _operator_command(store, args)
+        if args.command == "operators":
+            return _operator_command(store, args)
+        return _audit_command(store, args)
     except StoreError as error:
         sys.stderr.write(f"error: {error}\n")
         return 1
@@ -342,18 +441,18 @@ def _delete_device(store: Store, device_id: str, *, confirmed: bool) -> int:
     summary = summaries.get(device_id)
     if summary is None:
         raise UnknownDeviceError(device_id)
-    findings = _quantity(store.count_findings(device_id), "finding")
     if not confirmed:
+        findings = _quantity(store.count_findings(device_id), "finding")
         sys.stderr.write(
             f"This permanently deletes device {device_id!r}, its token, its "
             f"{_quantity(summary.event_count, 'stored event')}, and its {findings}. It cannot "
             "be undone. Run the command again with --yes to confirm.\n"
         )
         return 1
-    deleted = store.delete_device(device_id)
+    deleted = delete_device(store, device_id)
     sys.stderr.write(
-        f"Deleted device {device_id!r}, its {_quantity(deleted, 'stored event')}, "
-        f"and its {findings}.\n"
+        f"Deleted device {device_id!r}, its {_quantity(deleted.events, 'stored event')}, "
+        f"and its {_quantity(deleted.findings, 'finding')}.\n"
     )
     return 0
 
@@ -442,7 +541,14 @@ def _operator_command(store: Store, args: argparse.Namespace) -> int:
     purpose = "use it to sign in to the dashboard"
     try:
         if args.action == "add":
-            _print_token(f"Registered operator {name!r}.", register_operator(store, name), purpose)
+            role = Role(args.role)
+            _print_token(
+                f"Registered operator {name!r} with the role {role.value}.",
+                register_operator(store, name, role=role),
+                purpose,
+            )
+        elif args.action == "set-role":
+            _set_role(store, name, Role(args.role))
         elif args.action == "rotate":
             _print_token(
                 f"Issued a new token for operator {name!r}; their previous token no longer works.",
@@ -462,6 +568,72 @@ def _operator_command(store: Store, args: argparse.Namespace) -> int:
         sys.stderr.write(f"error: no operator {name!r} is registered\n")
         return 1
     return 0
+
+
+def _set_role(store: Store, name: str, role: Role) -> None:
+    previous = set_operator_role(store, name, role)
+    if previous is role:
+        sys.stderr.write(f"Operator {name!r} already has the role {role.value}; nothing changed.\n")
+        return
+    sys.stderr.write(
+        f"Changed the role of operator {name!r} from {previous.value} to {role.value}. It "
+        "applies to their next request; the dashboard shows it after they sign in again.\n"
+    )
+
+
+def _audit_command(store: Store, args: argparse.Namespace) -> int:
+    query = AuditQuery(
+        limit=args.limit,
+        before=args.before,
+        action=None if args.action_filter is None else AuditAction(args.action_filter),
+        actor=args.actor,
+        target=args.target,
+        outcome=None if args.outcome is None else AuditOutcome(args.outcome),
+    )
+    page = store.audit_entries(query)
+    if not page.entries:
+        filtered = (query.action, query.actor, query.target, query.outcome, query.before)
+        if any(value is not None for value in filtered):
+            sys.stderr.write("No audit entries match.\n")
+        else:
+            sys.stderr.write("The audit log is empty.\n")
+        return 0
+    if args.json:
+        for entry in page.entries:
+            sys.stdout.write(entry_json(entry) + "\n")
+    else:
+        _print_audit_table(page.entries)
+    if page.has_more:
+        sys.stderr.write(
+            f"Showing the newest {len(page.entries)} matching entries; older ones follow with "
+            f"--before {page.entries[-1].sequence}.\n"
+        )
+    return 0
+
+
+def _print_audit_table(entries: Sequence[AuditEntry]) -> None:
+    rows = [("SEQUENCE", "TIME", "ACTOR", "ACTION", "OUTCOME", "TARGET", "DETAILS")]
+    rows.extend(
+        (
+            str(entry.sequence),
+            _format_time(entry.occurred_at),
+            f"{entry.actor_kind}:{clean_name(entry.actor)}",
+            entry.action,
+            entry.outcome,
+            _target_text(entry),
+            details_text(entry.details),
+        )
+        for entry in entries
+    )
+    _print_table(rows)
+
+
+def _target_text(entry: AuditEntry) -> str:
+    if entry.target_kind is None:
+        return "-"
+    if entry.target is None:
+        return entry.target_kind
+    return f"{entry.target_kind}:{clean_name(entry.target)}"
 
 
 def _print_token(message: str, token: str, purpose: str) -> None:
@@ -513,10 +685,11 @@ def _list_operators(store: Store) -> None:
             "No operators are registered. Register one with: debuglens-api operators add <name>\n"
         )
         return
-    rows = [("NAME", "STATUS", "REGISTERED", "TOKEN ISSUED")]
+    rows = [("NAME", "ROLE", "STATUS", "REGISTERED", "TOKEN ISSUED")]
     rows.extend(
         (
             operator.name,
+            operator.role.value,
             "active" if operator.active else "revoked",
             _format_time(operator.created_at),
             _format_time(operator.token_rotated_at or operator.created_at),

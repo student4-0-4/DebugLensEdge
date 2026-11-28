@@ -8,7 +8,7 @@ logs, and security-relevant events into **evidence-backed incident
 hypotheses**. It runs entirely on infrastructure you control. AI assistance is
 optional and never required.
 
-> **Project status: Phase 8, optional AI analysis.**
+> **Project status: Phase 9, operator roles and audit log.**
 > DebugLens Edge collects events from registered devices, over HTTP or through
 > an MQTT broker, stores them in SQLite or PostgreSQL on infrastructure you
 > control, turns them into findings with detection rules that you write, groups
@@ -22,7 +22,10 @@ optional and never required.
 > expired events when configured, an MQTT bridge, and a dashboard. Optionally,
 > and only when an operator asks after reviewing what is sent, a local Ollama
 > model or Claude summarizes an incident and ranks its hypotheses, citing the
-> evidence; AI analysis is off unless configured.
+> evidence; AI analysis is off unless configured. Operators have roles: viewers
+> read, responders also export capsules and request AI analyses, and admins also
+> read the audit log, which records administration, deletions, what left the
+> installation, and requests refused for a role.
 > See [Current status](#current-status) and the [roadmap](ROADMAP.md).
 
 ## The problem
@@ -118,12 +121,12 @@ Read more in the [architecture overview](docs/architecture/overview.md), the
 | Correlation: incidents by device, time, and trace context, with deterministic root-cause hypotheses (declared relations, trace order, time order) | Implemented |
 | Incident Capsule: one incident as a ZIP file (JSON documents, events as stored, offline report, SHA-256 checksums), exported from the dashboard or the API | Implemented |
 | Optional AI analysis: a summary and a ranking of an incident's hypotheses by a local Ollama model or Claude, citing evidence, after an operator reviews the redacted request (`DEBUGLENS_API_AI_PROVIDER`, off by default) | Implemented |
-| Operator roles and an audit log              | Planned. **Every operator can read all data, and the API has no built-in TLS: do not expose it beyond trusted networks without a TLS-terminating reverse proxy.** |
+| Operator roles (viewer, responder, admin) and an append-only audit log of administration, deletions, capsule exports, AI analysis requests, and refusals (`debuglens-api audit list`, `GET /api/v1/audit-log`, the dashboard's Audit log page) | Implemented. **Every role reads all stored data, and the API has no built-in TLS: do not expose it beyond trusted networks without a TLS-terminating reverse proxy.** |
 
 The Devices, Events, Findings, Incidents, and Rules pages show stored data to
 signed-in operators only, and say what an empty list does and does not mean (no
-incidents is not an all-clear). The dashboard never displays sample or
-fabricated data.
+incidents is not an all-clear). The Audit log page is for admins. The dashboard
+never displays sample or fabricated data.
 
 ## Installation
 
@@ -189,7 +192,9 @@ Devices that publish to an MQTT broker reach the API through the bridge
 (`uv run debuglens-mqtt-bridge`, see the [bridge README](apps/mqtt-bridge/README.md)).
 To see stored devices and events in the dashboard, create an operator token
 with `uv run debuglens-api operators add <name>` and paste it on the dashboard's
-sign-in page. The API keeps its data in a SQLite file under `data/`; to use a
+sign-in page. New operators are viewers; add `--role responder` to let them
+export capsules and request AI analyses, or `--role admin` to also let them read
+the audit log (`debuglens-api operators set-role` changes it later). The API keeps its data in a SQLite file under `data/`; to use a
 PostgreSQL database instead, set `DEBUGLENS_API_POSTGRESQL_URL` (see the
 [API README](apps/api/README.md)). To get findings and incidents, copy rule
 files from [`examples/rules/`](examples/rules/) into a directory, check them
