@@ -53,6 +53,7 @@ from debuglens_api.storage.base import (
     EventQuery,
     EventSnapshot,
     Finding,
+    FindingKind,
     FindingPage,
     FindingQuery,
     FindingSpan,
@@ -311,6 +312,26 @@ _MIGRATIONS: Final[tuple[tuple[str, ...], ...]] = (
         FOR EACH ROW EXECUTE FUNCTION debuglens_refuse_audit_update()
         """,
     ),
+    (
+        # Anomaly detection (ADR-019): each detector's readings per device form
+        # its baselines, and findings say what produced them.
+        """
+        CREATE TABLE metric_samples (
+            detector_id    TEXT NOT NULL,
+            event_id       TEXT NOT NULL REFERENCES events (event_id) ON DELETE CASCADE,
+            device_id      TEXT NOT NULL,
+            occurred_at_us BIGINT NOT NULL,
+            value          DOUBLE PRECISION NOT NULL,
+            assessment     TEXT,
+            PRIMARY KEY (detector_id, event_id)
+        )
+        """,
+        "CREATE INDEX metric_samples_by_device_and_time "
+        "ON metric_samples (detector_id, device_id, occurred_at_us, event_id)",
+        "CREATE INDEX metric_samples_by_event ON metric_samples (event_id)",
+        "ALTER TABLE findings ADD COLUMN kind TEXT NOT NULL DEFAULT 'rule' "
+        "CHECK (kind IN ('rule', 'anomaly'))",
+    ),
 )
 
 SCHEMA_VERSION: Final = len(_MIGRATIONS)
@@ -344,7 +365,7 @@ _QUERY_FINDINGS: Final = """
     SELECT f.finding_id, f.rule_id, f.title, f.severity, f.device_id, f.first_seen_us,
            f.last_seen_us,
            (SELECT COUNT(*) FROM rule_matches AS m WHERE m.finding_id = f.finding_id),
-           f.created_at, f.updated_at
+           f.created_at, f.updated_at, f.kind
     FROM findings AS f
     WHERE (%(rule_id)s::text IS NULL OR f.rule_id = %(rule_id)s::text)
       AND (%(device_id)s::text IS NULL OR f.device_id = %(device_id)s::text)
@@ -357,7 +378,7 @@ _GET_FINDING: Final = """
     SELECT f.finding_id, f.rule_id, f.title, f.severity, f.device_id, f.first_seen_us,
            f.last_seen_us,
            (SELECT COUNT(*) FROM rule_matches AS m WHERE m.finding_id = f.finding_id),
-           f.created_at, f.updated_at
+           f.created_at, f.updated_at, f.kind
     FROM findings AS f
     WHERE f.finding_id = %s
 """
@@ -365,7 +386,7 @@ _INCIDENT_FINDINGS: Final = """
     SELECT f.finding_id, f.rule_id, f.title, f.severity, f.device_id, f.first_seen_us,
            f.last_seen_us,
            (SELECT COUNT(*) FROM rule_matches AS m WHERE m.finding_id = f.finding_id),
-           f.created_at, f.updated_at
+           f.created_at, f.updated_at, f.kind
     FROM findings AS f
     WHERE f.incident_id = %s
     ORDER BY f.first_seen_us, f.finding_id
@@ -1073,6 +1094,26 @@ class PostgresqlStore:
             for rule_id, count, last in rows
         }
 
+    def finding_assessments(self, finding_id: str) -> dict[str, str]:
+        """The stored assessments of an anomaly finding's evidence, by event id."""
+        with self._connection() as db:
+            rows = db.execute(
+                "SELECT m.event_id, s.assessment FROM rule_matches AS m "
+                "JOIN metric_samples AS s "
+                "ON s.detector_id = m.rule_id AND s.event_id = m.event_id "
+                "WHERE m.finding_id = %s AND s.assessment IS NOT NULL",
+                (finding_id,),
+            ).fetchall()
+        return dict(rows)
+
+    def sample_counts(self) -> dict[str, int]:
+        """Readings recorded per anomaly detector id."""
+        with self._connection() as db:
+            rows = db.execute(
+                "SELECT detector_id, COUNT(*) FROM metric_samples GROUP BY detector_id"
+            ).fetchall()
+        return dict(rows)
+
     def count_findings(self, device_id: str | None = None) -> int:
         """Number of findings, optionally for one device."""
         with self._connection() as db:
@@ -1452,8 +1493,8 @@ class _PostgresqlRuleWork:
     def create_finding(self, finding: NewFinding, event_ids: Sequence[str]) -> None:
         self._db.execute(
             "INSERT INTO findings (finding_id, rule_id, title, severity, device_id, "
-            "first_seen_us, last_seen_us, created_at, updated_at) "
-            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            "first_seen_us, last_seen_us, created_at, updated_at, kind) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
             (
                 finding.finding_id,
                 finding.rule_id,
@@ -1464,6 +1505,7 @@ class _PostgresqlRuleWork:
                 finding.last_seen_us,
                 finding.created_at,
                 finding.created_at,
+                finding.kind.value,
             ),
         )
         self._assign(finding.finding_id, finding.rule_id, event_ids)
@@ -1489,6 +1531,37 @@ class _PostgresqlRuleWork:
                 "DELETE FROM rule_queue WHERE event_id = %s",
                 [(event_id,) for event_id in event_ids],
             )
+
+    def baseline_values(
+        self, detector_id: str, event: PendingEvent, limit: int, since_us: int | None
+    ) -> list[float]:
+        rows = self._db.execute(
+            "SELECT value FROM metric_samples "
+            "WHERE detector_id = %s AND device_id = %s "
+            "AND (occurred_at_us, event_id) < (%s, %s) "
+            "AND (%s::bigint IS NULL OR occurred_at_us >= %s::bigint) "
+            "ORDER BY occurred_at_us DESC, event_id DESC LIMIT %s",
+            (
+                detector_id,
+                event.device_id,
+                event.occurred_at_us,
+                event.event_id,
+                since_us,
+                since_us,
+                limit,
+            ),
+        ).fetchall()
+        return [float(value) for (value,) in reversed(rows)]
+
+    def record_sample(
+        self, detector_id: str, event: PendingEvent, value: float, assessment: str | None
+    ) -> None:
+        self._db.execute(
+            "INSERT INTO metric_samples "
+            "(detector_id, event_id, device_id, occurred_at_us, value, assessment) "
+            "VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (detector_id, event_id) DO NOTHING",
+            (detector_id, event.event_id, event.device_id, event.occurred_at_us, value, assessment),
+        )
 
     def _assign(self, finding_id: str, rule_id: str, event_ids: Sequence[str]) -> None:
         with self._db.cursor() as cursor:
@@ -1768,6 +1841,7 @@ def _finding(row: TupleRow) -> Finding:
         event_count,
         created_at,
         updated_at,
+        kind,
     ) = row
     return Finding(
         finding_id=finding_id,
@@ -1780,6 +1854,7 @@ def _finding(row: TupleRow) -> Finding:
         event_count=event_count,
         created_at=_utc(created_at),
         updated_at=_utc(updated_at),
+        kind=FindingKind(kind),
     )
 
 

@@ -14,7 +14,8 @@ AI analysis in [ADR-015](decisions/ADR-015-ai-incident-analysis.md); and
 operator roles and the audit log in
 [ADR-016](decisions/ADR-016-operator-roles-and-audit-log.md); OpenTelemetry
 log ingestion in
-[ADR-018](decisions/ADR-018-opentelemetry-log-ingestion.md).
+[ADR-018](decisions/ADR-018-opentelemetry-log-ingestion.md); and anomaly
+detection in [ADR-019](decisions/ADR-019-statistical-anomaly-detection.md).
 
 ## OpenTelemetry log ingestion (implemented, Phase 11)
 
@@ -193,6 +194,13 @@ sequenceDiagram
     A-->>O: findings, and a finding's evidence events
 ```
 
+
+Each evaluation step also assesses telemetry readings with the enabled anomaly
+detectors ([ADR-019](decisions/ADR-019-statistical-anomaly-detection.md)): a
+reading of a watched metric is compared with the device's baseline (its latest
+earlier readings of that metric), recorded with its assessment, and, when it
+deviates beyond the detector's threshold, grouped into a finding of kind
+`anomaly`, in the same transaction as the rule matches.
 ## Operators reading stored data (implemented, Phase 4)
 
 ```mermaid

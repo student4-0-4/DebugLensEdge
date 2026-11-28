@@ -40,6 +40,7 @@ from debuglens_api.operators import (
     validate_operator_name,
 )
 from debuglens_api.rules.loader import RuleError, load_rules
+from debuglens_api.rules.model import RuleSet
 from debuglens_api.storage.base import (
     AuditAction,
     AuditEntry,
@@ -481,52 +482,97 @@ def _check_rules(directory: Path | None) -> int:
             "with these rule files.\n"
         )
         return 1
-    if not rule_set.rules:
+    if not rule_set.files:
         sys.stderr.write("The directory holds no rule files (*.toml): no rules are evaluated.\n")
         return 0
-    rows = [("RULE ID", "SEVERITY", "THRESHOLD", "WINDOW", "ENABLED", "FILE")]
-    rows.extend(
-        (
-            rule.rule_id,
-            rule.severity.value,
-            str(rule.threshold),
-            f"{rule.window_seconds} s",
-            "yes" if rule.enabled else "no",
-            rule.source,
+    tables: list[list[tuple[str, ...]]] = []
+    if rule_set.rules:
+        tables.append(
+            [
+                ("RULE ID", "SEVERITY", "THRESHOLD", "WINDOW", "ENABLED", "FILE"),
+                *(
+                    (
+                        rule.rule_id,
+                        rule.severity.value,
+                        str(rule.threshold),
+                        f"{rule.window_seconds} s",
+                        "yes" if rule.enabled else "no",
+                        rule.source,
+                    )
+                    for rule in rule_set.rules
+                ),
+            ]
         )
-        for rule in rule_set.rules
-    )
-    _print_table(rows)
+    if rule_set.hypotheses:
+        tables.append(
+            [
+                ("HYPOTHESIS ID", "CAUSE", "EFFECT", "MAX DELAY", "SAME DEVICE", "FILE"),
+                *(
+                    (
+                        relation.rule_id,
+                        relation.cause,
+                        relation.effect,
+                        f"{relation.max_delay_seconds} s",
+                        "yes" if relation.same_device else "no",
+                        relation.source,
+                    )
+                    for relation in rule_set.hypotheses
+                ),
+            ]
+        )
+    if rule_set.anomalies:
+        tables.append(
+            [
+                ("DETECTOR ID", "METRIC", "METHOD", "BASELINE", "THRESHOLD", "ENABLED", "FILE"),
+                *(
+                    (
+                        detector.rule_id,
+                        detector.metric,
+                        detector.method.value,
+                        f"{detector.min_samples}-{detector.baseline_samples} readings",
+                        f"{detector.threshold:g}",
+                        "yes" if detector.enabled else "no",
+                        detector.source,
+                    )
+                    for detector in rule_set.anomalies
+                ),
+            ]
+        )
+    for index, rows in enumerate(tables):
+        if index:
+            sys.stdout.write("\n")
+        _print_table(rows)
+    sys.stderr.write(_rules_summary(rule_set))
+    return 0
+
+
+def _rules_summary(rule_set: RuleSet) -> str:
+    """The closing line of ``rules check``: what is valid and what is enabled."""
     files = _quantity(len(rule_set.files), "file")
     enabled = len(rule_set.active)
-    if not rule_set.hypotheses:
-        rules = _quantity(len(rule_set.rules), "rule")
-        sys.stderr.write(
-            f"{rules} in {files} {_be(len(rule_set.rules))} valid; "
-            f"{enabled} {_be(enabled)} enabled.\n"
-        )
-        return 0
-    relations = [("HYPOTHESIS ID", "CAUSE", "EFFECT", "MAX DELAY", "SAME DEVICE", "FILE")]
-    relations.extend(
-        (
-            relation.rule_id,
-            relation.cause,
-            relation.effect,
-            f"{relation.max_delay_seconds} s",
-            "yes" if relation.same_device else "no",
-            relation.source,
-        )
-        for relation in rule_set.hypotheses
-    )
-    sys.stdout.write("\n")
-    _print_table(relations)
     rules = _quantity(len(rule_set.rules), "rule")
-    hypotheses = _quantity(len(rule_set.hypotheses), "hypothesis", "hypotheses")
-    sys.stderr.write(
-        f"{rules} and {hypotheses} in {files} are valid; "
-        f"{_quantity(enabled, 'rule')} {_be(enabled)} enabled.\n"
+    if not rule_set.anomalies:
+        if not rule_set.hypotheses:
+            return (
+                f"{rules} in {files} {_be(len(rule_set.rules))} valid; "
+                f"{enabled} {_be(enabled)} enabled.\n"
+            )
+        hypotheses = _quantity(len(rule_set.hypotheses), "hypothesis", "hypotheses")
+        return (
+            f"{rules} and {hypotheses} in {files} are valid; "
+            f"{_quantity(enabled, 'rule')} {_be(enabled)} enabled.\n"
+        )
+    parts = [rules]
+    if rule_set.hypotheses:
+        parts.append(_quantity(len(rule_set.hypotheses), "hypothesis", "hypotheses"))
+    parts.append(_quantity(len(rule_set.anomalies), "anomaly detector"))
+    *head, last = parts
+    listed = f"{', '.join(head)}, and {last}" if len(head) > 1 else " and ".join(parts)
+    detectors = len(rule_set.active_anomalies)
+    return (
+        f"{listed} in {files} are valid; {_quantity(enabled, 'rule')} and "
+        f"{_quantity(detectors, 'anomaly detector')} {_be(enabled + detectors)} enabled.\n"
     )
-    return 0
 
 
 def _be(count: int) -> str:

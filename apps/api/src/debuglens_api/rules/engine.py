@@ -12,6 +12,10 @@ event matches. A finding groups one rule's matches on one device:
 Matches are counted by the events' ``occurred_at``, so events that arrive late
 or out of order are grouped as if they had arrived in time. Matches that do
 not reach a threshold stay recorded until their events are deleted.
+
+The same step assesses telemetry readings with the enabled anomaly detectors
+(ADR-019, :mod:`debuglens_api.anomalies.engine`); each anomalous reading makes
+or joins a finding of kind ``anomaly`` in the same way, with a threshold of one.
 """
 
 import asyncio
@@ -21,13 +25,16 @@ from collections.abc import Callable, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from functools import partial
 from typing import Final, Protocol
 
 from fastapi.concurrency import run_in_threadpool
 
-from debuglens import Event, EventValidationError, new_event_id
+from debuglens import Event, EventValidationError, Severity, new_event_id
+from debuglens_api.anomalies.engine import assess_readings
+from debuglens_api.anomalies.model import AnomalyDetector
 from debuglens_api.rules.model import Rule
-from debuglens_api.storage.base import NewFinding, PendingEvent, RuleWork
+from debuglens_api.storage.base import FindingKind, NewFinding, PendingEvent, RuleWork
 
 logger = logging.getLogger(__name__)
 
@@ -62,6 +69,7 @@ class NewFindingNote:
     rule_id: str
     device_id: str
     event_count: int
+    kind: FindingKind = FindingKind.RULE
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,6 +79,41 @@ class EvaluationReport:
     evaluated: int = 0
     matches: int = 0
     created: list[NewFindingNote] = field(default_factory=list)
+    anomalies: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class _Detection:
+    """What turns matches into findings: a rule, or an anomaly detector."""
+
+    rule_id: str
+    title: str
+    severity: Severity
+    threshold: int
+    window_seconds: int
+    kind: FindingKind
+
+    @classmethod
+    def of_rule(cls, rule: Rule) -> "_Detection":
+        return cls(
+            rule.rule_id,
+            rule.title,
+            rule.severity,
+            rule.threshold,
+            rule.window_seconds,
+            FindingKind.RULE,
+        )
+
+    @classmethod
+    def of_detector(cls, detector: AnomalyDetector) -> "_Detection":
+        return cls(
+            detector.rule_id,
+            detector.title,
+            detector.severity,
+            1,
+            detector.window_seconds,
+            FindingKind.ANOMALY,
+        )
 
 
 def evaluate_pending_events(
@@ -78,15 +121,19 @@ def evaluate_pending_events(
     rules: Sequence[Rule],
     now: datetime,
     *,
+    anomalies: Sequence[AnomalyDetector] = (),
     batch_size: int = BATCH_SIZE,
 ) -> EvaluationReport:
-    """Evaluate one batch of queued events against the enabled rules.
+    """Evaluate one batch of queued events against the enabled rules and detectors.
 
     The batch is committed as a whole: if anything fails, nothing is recorded
     and the events stay queued.
     """
-    active = [rule for rule in rules if rule.enabled]
+    active = [_Detection.of_rule(rule) for rule in rules if rule.enabled]
+    matching = [rule for rule in rules if rule.enabled]
+    detectors = [detector for detector in anomalies if detector.enabled]
     matches = 0
+    anomalous = 0
     created: list[NewFindingNote] = []
     with store.rule_work() as work:
         pending = work.pending_events(batch_size)
@@ -94,12 +141,17 @@ def evaluate_pending_events(
             event = _parse(item)
             if event is None:
                 continue
-            for rule in active:
+            for rule, detection in zip(matching, active, strict=True):
                 if rule.matches(event):
                     matches += 1
-                    note = _apply(work, rule, item, now)
+                    note = _apply(work, detection, item, now)
                     if note is not None:
                         created.append(note)
+            for detector, _ in assess_readings(work, detectors, item, event):
+                anomalous += 1
+                note = _apply(work, _Detection.of_detector(detector), item, now)
+                if note is not None:
+                    created.append(note)
         work.mark_evaluated([item.event_id for item in pending])
     for note in created:  # logged once committed
         logger.info(
@@ -109,9 +161,12 @@ def evaluate_pending_events(
                 "rule_id": note.rule_id,
                 "device_id": note.device_id,
                 "event_count": note.event_count,
+                "kind": note.kind.value,
             },
         )
-    return EvaluationReport(evaluated=len(pending), matches=matches, created=created)
+    return EvaluationReport(
+        evaluated=len(pending), matches=matches, created=created, anomalies=anomalous
+    )
 
 
 def _parse(item: PendingEvent) -> Event | None:
@@ -127,7 +182,9 @@ def _parse(item: PendingEvent) -> Event | None:
         return None
 
 
-def _apply(work: RuleWork, rule: Rule, item: PendingEvent, now: datetime) -> NewFindingNote | None:
+def _apply(
+    work: RuleWork, rule: _Detection, item: PendingEvent, now: datetime
+) -> NewFindingNote | None:
     window = rule.window_seconds * _MICROSECONDS
     moment = item.occurred_at_us
     work.record_match(rule.rule_id, item)
@@ -157,9 +214,12 @@ def _apply(work: RuleWork, rule: Rule, item: PendingEvent, now: datetime) -> New
         first_seen_us=evidence[0][0],
         last_seen_us=evidence[-1][0],
         created_at=now,
+        kind=rule.kind,
     )
     work.create_finding(finding, [event_id for _, event_id in evidence])
-    return NewFindingNote(finding.finding_id, rule.rule_id, item.device_id, len(evidence))
+    return NewFindingNote(
+        finding.finding_id, rule.rule_id, item.device_id, len(evidence), rule.kind
+    )
 
 
 def burst_containing(
@@ -194,6 +254,7 @@ async def run_rule_evaluation(
     store: RuleWorkSource,
     rules: Sequence[Rule],
     *,
+    anomalies: Sequence[AnomalyDetector] = (),
     interval: float = EVALUATION_INTERVAL_SECONDS,
     backoff: float = FAILURE_BACKOFF_SECONDS,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
@@ -206,7 +267,9 @@ async def run_rule_evaluation(
     """
     while True:
         try:
-            report = await run_in_threadpool(evaluate_pending_events, store, rules, clock())
+            report = await run_in_threadpool(
+                partial(evaluate_pending_events, anomalies=anomalies), store, rules, clock()
+            )
         except Exception:
             logger.exception("rule evaluation failed; retrying later")
             await asyncio.sleep(backoff)

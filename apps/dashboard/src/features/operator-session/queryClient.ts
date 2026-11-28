@@ -10,6 +10,10 @@ import {
   type AiLocation,
   type AiProviderInfo,
   type AnalysisDetail,
+  type AnomalyAssessment,
+  type AnomalyDetectorInfo,
+  type AnomalyDirection,
+  type AnomalyMethod,
   type AnalysisRecord,
   type AnalysisRejection,
   type AnalysisRequestPreview,
@@ -28,8 +32,10 @@ import {
   type EventPage,
   type EventRecord,
   type EventSnapshot,
+  type EvidenceRecord,
   type FindingDetail,
   type FindingFilters,
+  type FindingKind,
   type FindingPage,
   type FindingRecord,
   type HypothesisBasis,
@@ -494,6 +500,80 @@ function parseHypothesisRule(value: unknown): HypothesisRuleInfo | null {
   }
 }
 
+const ANOMALY_METHODS: readonly AnomalyMethod[] = ['mad', 'ewma']
+const ANOMALY_DIRECTIONS: readonly AnomalyDirection[] = ['above', 'below', 'both']
+const FINDING_KINDS: readonly FindingKind[] = ['rule', 'anomaly']
+
+function isAnomalyMethod(value: unknown): value is AnomalyMethod {
+  return ANOMALY_METHODS.some((method) => method === value)
+}
+
+function isAnomalyDirection(value: unknown): value is AnomalyDirection {
+  return ANOMALY_DIRECTIONS.some((direction) => direction === value)
+}
+
+function isNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value)
+}
+
+function isOptionalNumber(value: unknown): value is number | null {
+  return value === null || isNumber(value)
+}
+
+function parseAnomalyDetector(value: unknown): AnomalyDetectorInfo | null {
+  if (
+    !isRecord(value) ||
+    !isNonEmptyString(value.rule_id) ||
+    !isNonEmptyString(value.title) ||
+    !isOptionalString(value.description) ||
+    !isSeverity(value.severity) ||
+    typeof value.enabled !== 'boolean' ||
+    !isNonEmptyString(value.metric) ||
+    !isOptionalString(value.unit) ||
+    !isOptionalString(value.name) ||
+    !isOptionalString(value.component) ||
+    !isAnomalyMethod(value.method) ||
+    !isCount(value.baseline_samples) ||
+    !isCount(value.min_samples) ||
+    !isNumber(value.threshold) ||
+    !isAnomalyDirection(value.direction) ||
+    !isNumber(value.min_deviation) ||
+    !isOptionalNumber(value.alpha) ||
+    !(value.max_age_seconds === null || isCount(value.max_age_seconds)) ||
+    !isCount(value.window_seconds) ||
+    !isNonEmptyString(value.source) ||
+    !isCount(value.readings) ||
+    !isCount(value.finding_count) ||
+    !isOptionalString(value.last_finding_at)
+  ) {
+    return null
+  }
+  return {
+    ruleId: value.rule_id,
+    title: value.title,
+    description: value.description,
+    severity: value.severity,
+    enabled: value.enabled,
+    metric: value.metric,
+    unit: value.unit,
+    name: value.name,
+    component: value.component,
+    method: value.method,
+    baselineSamples: value.baseline_samples,
+    minSamples: value.min_samples,
+    threshold: value.threshold,
+    direction: value.direction,
+    minDeviation: value.min_deviation,
+    alpha: value.alpha,
+    maxAgeSeconds: value.max_age_seconds,
+    windowSeconds: value.window_seconds,
+    source: value.source,
+    readings: value.readings,
+    findingCount: value.finding_count,
+    lastFindingAt: value.last_finding_at,
+  }
+}
+
 /** Payload of `GET /api/v1/rules`. */
 export function parseRules(value: unknown): RuleList | null {
   if (!isRecord(value) || typeof value.rules_configured !== 'boolean') {
@@ -502,16 +582,36 @@ export function parseRules(value: unknown): RuleList | null {
   if (!Array.isArray(value.rules) || !Array.isArray(value.hypothesis_rules)) {
     return null
   }
-  const rules = value.rules.map(parseRule)
-  const hypothesisRules = value.hypothesis_rules.map(parseHypothesisRule)
-  if (!rules.every((rule) => rule !== null) || !hypothesisRules.every((rule) => rule !== null)) {
+  // An API from before anomaly detection (ADR-019) lists no detectors.
+  const detectorItems: unknown = value.anomaly_detectors ?? []
+  if (!Array.isArray(detectorItems)) {
     return null
   }
-  return { configured: value.rules_configured, rules, hypothesisRules }
+  const rules = value.rules.map(parseRule)
+  const hypothesisRules = value.hypothesis_rules.map(parseHypothesisRule)
+  const anomalyDetectors = detectorItems.map(parseAnomalyDetector)
+  if (
+    !rules.every((rule) => rule !== null) ||
+    !hypothesisRules.every((rule) => rule !== null) ||
+    !anomalyDetectors.every((detector) => detector !== null)
+  ) {
+    return null
+  }
+  return { configured: value.rules_configured, rules, hypothesisRules, anomalyDetectors }
+}
+
+function parseFindingKind(value: unknown): FindingKind | null {
+  // An API from before anomaly detection (ADR-019) has rule findings only.
+  if (value === undefined) {
+    return 'rule'
+  }
+  return FINDING_KINDS.find((kind) => kind === value) ?? null
 }
 
 function parseFinding(value: unknown): FindingRecord | null {
+  const kind = isRecord(value) ? parseFindingKind(value.kind) : null
   if (
+    kind === null ||
     !isRecord(value) ||
     !isNonEmptyString(value.finding_id) ||
     !isNonEmptyString(value.rule_id) ||
@@ -528,6 +628,7 @@ function parseFinding(value: unknown): FindingRecord | null {
   }
   return {
     findingId: value.finding_id,
+    kind,
     ruleId: value.rule_id,
     title: value.title,
     severity: value.severity,
@@ -551,13 +652,59 @@ export function parseFindingPage(value: unknown): FindingPage | null {
     : null
 }
 
+function parseAssessment(value: unknown): AnomalyAssessment | null {
+  if (
+    !isRecord(value) ||
+    !isAnomalyMethod(value.method) ||
+    !isNumber(value.value) ||
+    !isOptionalString(value.unit) ||
+    !isNumber(value.center) ||
+    !isNumber(value.scale) ||
+    !isNumber(value.deviation) ||
+    !isOptionalNumber(value.score) ||
+    !isNumber(value.threshold) ||
+    !isCount(value.samples) ||
+    !isAnomalyDirection(value.direction) ||
+    !isNumber(value.min_deviation) ||
+    !isNonEmptyString(value.explanation)
+  ) {
+    return null
+  }
+  return {
+    method: value.method,
+    value: value.value,
+    unit: value.unit,
+    center: value.center,
+    scale: value.scale,
+    deviation: value.deviation,
+    score: value.score,
+    threshold: value.threshold,
+    samples: value.samples,
+    direction: value.direction,
+    minDeviation: value.min_deviation,
+    explanation: value.explanation,
+  }
+}
+
+function parseEvidence(value: unknown): EvidenceRecord | null {
+  const event = parseStoredEvent(value)
+  if (event === null || !isRecord(value)) {
+    return null
+  }
+  if (value.anomaly === undefined || value.anomaly === null) {
+    return { ...event, anomaly: null }
+  }
+  const anomaly = parseAssessment(value.anomaly)
+  return anomaly === null ? null : { ...event, anomaly }
+}
+
 /** Payload of `GET /api/v1/findings/{finding_id}`. */
 export function parseFindingDetail(value: unknown): FindingDetail | null {
   const finding = parseFinding(value)
   if (finding === null || !isRecord(value) || !Array.isArray(value.evidence)) {
     return null
   }
-  const evidence = value.evidence.map(parseStoredEvent)
+  const evidence = value.evidence.map(parseEvidence)
   return evidence.every((event) => event !== null) ? { ...finding, evidence } : null
 }
 

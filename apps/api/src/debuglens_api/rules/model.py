@@ -24,6 +24,7 @@ from debuglens import (
     Severity,
     TelemetryPayload,
 )
+from debuglens_api.anomalies.model import AnomalyDetector
 
 Scalar = str | int | float | bool
 """A value that conditions compare: event fields and attribute values are scalars."""
@@ -334,10 +335,11 @@ class HypothesisRule:
 
 @dataclass(frozen=True, slots=True)
 class RuleFile:
-    """The content of one rule file: detection rules and hypothesis rules."""
+    """The content of one rule file: detection rules, hypothesis rules, and anomaly detectors."""
 
     rules: tuple[Rule, ...] = ()
     hypotheses: tuple[HypothesisRule, ...] = ()
+    anomalies: tuple[AnomalyDetector, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -347,12 +349,14 @@ class RuleSet:
     Attributes:
         rules: Every detection rule, ordered by file and position in the file.
         hypotheses: Every hypothesis rule, ordered the same way.
+        anomalies: Every anomaly detector (ADR-019), ordered the same way.
         directory: The rules directory; None when none is configured.
         files: Names of the rule files that were read.
     """
 
     rules: tuple[Rule, ...] = ()
     hypotheses: tuple[HypothesisRule, ...] = ()
+    anomalies: tuple[AnomalyDetector, ...] = ()
     directory: Path | None = None
     files: tuple[str, ...] = ()
 
@@ -360,3 +364,8 @@ class RuleSet:
     def active(self) -> tuple[Rule, ...]:
         """The enabled rules, which are evaluated."""
         return tuple(rule for rule in self.rules if rule.enabled)
+
+    @property
+    def active_anomalies(self) -> tuple[AnomalyDetector, ...]:
+        """The enabled anomaly detectors, which are evaluated."""
+        return tuple(detector for detector in self.anomalies if detector.enabled)

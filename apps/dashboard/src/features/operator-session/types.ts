@@ -137,16 +137,54 @@ export interface HypothesisRuleInfo {
   readonly source: string
 }
 
+/** How an anomaly detector compares a reading with its baseline (ADR-019). */
+export type AnomalyMethod = 'mad' | 'ewma'
+
+/** Which deviations an anomaly detector watches. */
+export type AnomalyDirection = 'above' | 'below' | 'both'
+
+/** A statistical anomaly detector (ADR-019), as listed by `GET /api/v1/rules`. */
+export interface AnomalyDetectorInfo {
+  readonly ruleId: string
+  readonly title: string
+  readonly description: string | null
+  readonly severity: Severity
+  readonly enabled: boolean
+  readonly metric: string
+  readonly unit: string | null
+  readonly name: string | null
+  readonly component: string | null
+  readonly method: AnomalyMethod
+  readonly baselineSamples: number
+  readonly minSamples: number
+  readonly threshold: number
+  readonly direction: AnomalyDirection
+  readonly minDeviation: number
+  readonly alpha: number | null
+  readonly maxAgeSeconds: number | null
+  readonly windowSeconds: number
+  readonly source: string
+  /** Readings recorded for its baselines that are still stored. */
+  readonly readings: number
+  readonly findingCount: number
+  readonly lastFindingAt: string | null
+}
+
 export interface RuleList {
   /** Whether the API host has a rules directory configured. */
   readonly configured: boolean
   readonly rules: readonly RuleInfo[]
   readonly hypothesisRules: readonly HypothesisRuleInfo[]
+  readonly anomalyDetectors: readonly AnomalyDetectorInfo[]
 }
 
-/** What a rule detected on one device, from `GET /api/v1/findings`. */
+/** What produced a finding: a detection rule, or an anomaly detector (ADR-019). */
+export type FindingKind = 'rule' | 'anomaly'
+
+/** What a rule or anomaly detector detected on one device, from `GET /api/v1/findings`. */
 export interface FindingRecord {
   readonly findingId: string
+  readonly kind: FindingKind
   readonly ruleId: string
   readonly title: string
   readonly severity: Severity
@@ -163,9 +201,34 @@ export interface FindingPage {
   readonly nextCursor: string | null
 }
 
+/** How an anomalous reading compared with its device's baseline (ADR-019). */
+export interface AnomalyAssessment {
+  readonly method: AnomalyMethod
+  readonly value: number
+  readonly unit: string | null
+  /** The baseline's median (`mad`) or weighted mean (`ewma`). */
+  readonly center: number
+  /** The baseline's spread, an estimate of its standard deviation. */
+  readonly scale: number
+  readonly deviation: number
+  /** The deviation in units of the scale; null for a constant baseline. Never a probability. */
+  readonly score: number | null
+  readonly threshold: number
+  readonly samples: number
+  readonly direction: AnomalyDirection
+  readonly minDeviation: number
+  /** The verdict in words, as the API states it. */
+  readonly explanation: string
+}
+
+/** An evidence event of a finding; for anomaly findings, with its assessment. */
+export interface EvidenceRecord extends EventRecord {
+  readonly anomaly: AnomalyAssessment | null
+}
+
 /** A finding with its evidence, from `GET /api/v1/findings/{finding_id}`. */
 export interface FindingDetail extends FindingRecord {
-  readonly evidence: readonly EventRecord[]
+  readonly evidence: readonly EvidenceRecord[]
 }
 
 export interface FindingFilters {

@@ -1,0 +1,54 @@
+#:schema ../../schemas/rules-v1.schema.json
+# Example DebugLens Edge anomaly detectors (rule format version 1, ADR-019).
+#
+# These detectors are not active: copy this file into the directory named by
+# DEBUGLENS_API_RULES_DIR on the API host, then check it with
+# `debuglens-api rules check` and restart the API.
+#
+# Each detector keeps a baseline per device: that device's latest readings of
+# one metric. Until a device has min_samples readings, its readings only build
+# the baseline (the cold start). A reading is anomalous when it deviates from
+# the baseline by more than the threshold, in units of the baseline's scale,
+# and by more than min_deviation.
+
+format_version = 1
+
+[[anomalies]]
+id = "health.temperature-anomaly"
+title = "Unusual temperature"
+description = """
+A temperature reading far from the device's own recent readings: more than \
+3.5 robust deviations from the median of its last 60 readings, and more than \
+2 °C away from it."""
+severity = "notice"
+method = "mad"
+baseline_samples = 60
+min_samples = 20
+threshold = 3.5
+min_deviation = 2.0
+window_seconds = 900
+
+[anomalies.match]
+metric = "temperature"
+unit = "Cel"
+
+[[anomalies]]
+id = "health.cpu-load-anomaly"
+title = "Unusual CPU load"
+description = """
+CPU usage well above the device's recent average: more than four weighted \
+standard deviations above its exponentially weighted moving average, and more \
+than 15 percentage points."""
+severity = "notice"
+method = "ewma"
+alpha = 0.2
+baseline_samples = 120
+min_samples = 30
+threshold = 4.0
+direction = "above"
+min_deviation = 15.0
+max_age_seconds = 86400
+
+[anomalies.match]
+metric = "cpu.usage"
+unit = "%"

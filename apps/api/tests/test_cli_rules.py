@@ -32,7 +32,8 @@ def test_the_example_rules_are_valid(capsys: pytest.CaptureFixture[str]) -> None
         "yes",
         "authentication.toml",
     ]
-    assert len(lines) == 9 + 1 + 4  # the rules, a blank line, and the hypothesis rules
+    # The rules, a blank line, the hypothesis rules, a blank line, and the detectors.
+    assert len(lines) == 9 + 1 + 4 + 1 + 3
     assert lines[9] == ""
     assert lines[10].split() == [
         "HYPOTHESIS",
@@ -54,8 +55,32 @@ def test_the_example_rules_are_valid(capsys: pytest.CaptureFixture[str]) -> None
         "yes",
         "hypotheses.toml",
     ]
+    assert lines[14] == ""
+    assert lines[15].split() == [
+        "DETECTOR",
+        "ID",
+        "METRIC",
+        "METHOD",
+        "BASELINE",
+        "THRESHOLD",
+        "ENABLED",
+        "FILE",
+    ]
+    assert lines[16].split() == [
+        "health.temperature-anomaly",
+        "temperature",
+        "mad",
+        "20-60",
+        "readings",
+        "3.5",
+        "yes",
+        "anomalies.toml",
+    ]
     assert f"Rules directory: {EXAMPLE_RULES}" in err
-    assert "8 rules and 3 hypotheses in 4 files are valid; 7 rules are enabled." in err
+    assert (
+        "8 rules, 3 hypotheses, and 2 anomaly detectors in 5 files are valid; 7 rules and "
+        "2 anomaly detectors are enabled."
+    ) in err
 
 
 def test_without_hypothesis_rules_only_rules_are_listed(
@@ -132,4 +157,7 @@ def test_the_server_refuses_to_start_with_invalid_rules(
 
     assert code == 2
     assert "Invalid detection rules (DEBUGLENS_API_RULES_DIR):" in err
-    assert "bad.toml: rules: must hold at least one [[rules]] or [[hypotheses]] table" in err
+    assert (
+        "bad.toml: rules: must hold at least one [[rules]], [[hypotheses]], or [[anomalies]] table"
+        in err
+    )

@@ -10,10 +10,12 @@ written exactly as stored.
 import hashlib
 import json
 import zipfile
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import IO, Final
 
+from debuglens_api.anomalies.model import Method
 from debuglens_api.capsule.builder import (
     MAX_EVENT_BYTES,
     MAX_EVENTS,
@@ -23,7 +25,7 @@ from debuglens_api.capsule.builder import (
 )
 from debuglens_api.capsule.report import NOTICE, render_report
 from debuglens_api.correlation.hypotheses import Hypothesis
-from debuglens_api.storage.base import EventSnapshot, Finding
+from debuglens_api.storage.base import EventSnapshot, Finding, FindingKind
 
 FORMAT: Final = "debuglens-incident-capsule"
 FORMAT_VERSION: Final = 1
@@ -66,9 +68,10 @@ def _json(document: object) -> bytes:
     return (json.dumps(document, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
 
 
-def _finding(finding: Finding) -> dict[str, object]:
-    return {
+def _finding(finding: Finding, assessments: Mapping[str, str]) -> dict[str, object]:
+    document: dict[str, object] = {
         "finding_id": finding.finding_id,
+        "kind": finding.kind.value,
         "rule_id": finding.rule_id,
         "title": finding.title,
         "severity": finding.severity.value,
@@ -79,6 +82,12 @@ def _finding(finding: Finding) -> dict[str, object]:
         "created_at": _timestamp(finding.created_at),
         "updated_at": _timestamp(finding.updated_at),
     }
+    if finding.kind is FindingKind.ANOMALY:
+        document["assessments"] = [
+            {"event_id": event_id, **json.loads(stored)}
+            for event_id, stored in sorted(assessments.items())
+        ]
+    return document
 
 
 def _snapshot(event: EventSnapshot | None) -> dict[str, object] | None:
@@ -131,7 +140,10 @@ def incident_document(content: CapsuleContent) -> dict[str, object]:
             "created_at": _timestamp(incident.created_at),
             "updated_at": _timestamp(incident.updated_at),
         },
-        "findings": [_finding(finding) for finding in content.findings],
+        "findings": [
+            _finding(finding, content.assessments.get(finding.finding_id, {}))
+            for finding in content.findings
+        ],
         "hypotheses": [
             _hypothesis(rank, hypothesis)
             for rank, hypothesis in enumerate(content.hypotheses, start=1)
@@ -180,6 +192,30 @@ def rules_document(content: CapsuleContent) -> dict[str, object]:
             for relation in content.hypothesis_rules
         ],
         "missing_rule_ids": list(content.missing_rule_ids),
+        "anomaly_detectors": [
+            {
+                "rule_id": detector.rule_id,
+                "title": detector.title,
+                "description": detector.description,
+                "severity": detector.severity.value,
+                "enabled": detector.enabled,
+                "metric": detector.metric,
+                "unit": detector.unit,
+                "name": detector.name,
+                "component": detector.component,
+                "method": detector.method.value,
+                "baseline_samples": detector.baseline_samples,
+                "min_samples": detector.min_samples,
+                "threshold": detector.threshold,
+                "direction": detector.direction.value,
+                "min_deviation": detector.min_deviation,
+                "alpha": detector.alpha if detector.method is Method.EWMA else None,
+                "max_age_seconds": detector.max_age_seconds,
+                "window_seconds": detector.window_seconds,
+                "source": detector.source,
+            }
+            for detector in content.anomaly_detectors
+        ],
     }
 
 

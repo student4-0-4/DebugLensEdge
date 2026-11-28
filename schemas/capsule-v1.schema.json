@@ -206,6 +206,10 @@
       ],
       "properties": {
         "finding_id": { "$ref": "#/$defs/uuid" },
+        "kind": {
+          "description": "What produced the finding: a detection rule, or an anomaly detector (ADR-019). Absent from capsules exported before anomaly detection, whose findings are all rule findings.",
+          "enum": ["rule", "anomaly"]
+        },
         "rule_id": { "type": "string", "minLength": 1 },
         "title": { "type": "string", "minLength": 1 },
         "severity": { "$ref": "#/$defs/severity" },
@@ -217,7 +221,45 @@
           "$ref": "#/$defs/count"
         },
         "created_at": { "$ref": "#/$defs/timestamp" },
-        "updated_at": { "$ref": "#/$defs/timestamp" }
+        "updated_at": { "$ref": "#/$defs/timestamp" },
+        "assessments": {
+          "description": "For anomaly findings: how each of its evidence readings in the capsule compared with its device's baseline when it was assessed, by event id.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/assessment" }
+        }
+      }
+    },
+    "assessment": {
+      "description": "One reading's assessment (ADR-019): the baseline's center and scale, the reading's deviation and score, and the verdict. A score is a deviation in units of the scale, never a probability.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "event_id",
+        "method",
+        "value",
+        "center",
+        "scale",
+        "deviation",
+        "score",
+        "threshold",
+        "samples",
+        "direction",
+        "min_deviation",
+        "anomalous"
+      ],
+      "properties": {
+        "event_id": { "$ref": "#/$defs/uuid" },
+        "method": { "enum": ["mad", "ewma"] },
+        "value": { "type": "number" },
+        "center": { "type": "number" },
+        "scale": { "type": "number", "minimum": 0 },
+        "deviation": { "type": "number" },
+        "score": { "type": ["number", "null"] },
+        "threshold": { "type": "number", "exclusiveMinimum": 0 },
+        "samples": { "type": "integer", "minimum": 1 },
+        "direction": { "enum": ["above", "below", "both"] },
+        "min_deviation": { "type": "number", "minimum": 0 },
+        "anomalous": { "type": "boolean" }
       }
     },
     "eventSnapshot": {
@@ -305,7 +347,7 @@
       }
     },
     "rules": {
-      "description": "rules.json: the rules and hypothesis rules that the capsule's findings and hypotheses refer to, as loaded when it was exported.",
+      "description": "rules.json: the rules, hypothesis rules, and anomaly detectors that the capsule's findings and hypotheses refer to, as loaded when it was exported.",
       "type": "object",
       "additionalProperties": false,
       "required": ["rules", "hypothesis_rules", "missing_rule_ids"],
@@ -367,9 +409,59 @@
           }
         },
         "missing_rule_ids": {
-          "description": "Ids of rules and hypothesis rules that the capsule refers to but that were no longer loaded.",
+          "description": "Ids of rules, hypothesis rules, and anomaly detectors that the capsule refers to but that were no longer loaded.",
           "type": "array",
           "items": { "type": "string", "minLength": 1 }
+        },
+        "anomaly_detectors": {
+          "description": "The anomaly detectors behind the capsule's anomaly findings (ADR-019). Absent from capsules exported before anomaly detection.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "rule_id",
+              "title",
+              "description",
+              "severity",
+              "enabled",
+              "metric",
+              "unit",
+              "name",
+              "component",
+              "method",
+              "baseline_samples",
+              "min_samples",
+              "threshold",
+              "direction",
+              "min_deviation",
+              "alpha",
+              "max_age_seconds",
+              "window_seconds",
+              "source"
+            ],
+            "properties": {
+              "rule_id": { "type": "string", "minLength": 1 },
+              "title": { "type": "string", "minLength": 1 },
+              "description": { "type": ["string", "null"] },
+              "severity": { "enum": ["info", "notice", "warning"] },
+              "enabled": { "type": "boolean" },
+              "metric": { "type": "string", "minLength": 1 },
+              "unit": { "type": ["string", "null"] },
+              "name": { "type": ["string", "null"] },
+              "component": { "type": ["string", "null"] },
+              "method": { "enum": ["mad", "ewma"] },
+              "baseline_samples": { "type": "integer", "minimum": 1 },
+              "min_samples": { "type": "integer", "minimum": 1 },
+              "threshold": { "type": "number", "exclusiveMinimum": 0 },
+              "direction": { "enum": ["above", "below", "both"] },
+              "min_deviation": { "type": "number", "minimum": 0 },
+              "alpha": { "type": ["number", "null"] },
+              "max_age_seconds": { "type": ["integer", "null"], "minimum": 1 },
+              "window_seconds": { "type": "integer", "minimum": 1 },
+              "source": { "type": "string" }
+            }
+          }
         }
       }
     },

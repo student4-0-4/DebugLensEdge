@@ -1,3 +1,5 @@
+import type { ReactNode } from 'react'
+
 import { StatusBadge } from '../../components/ui/StatusBadge'
 import { formatDateTime } from '../../lib/format'
 import { severityTone } from './eventSummary'
@@ -7,10 +9,12 @@ interface EventItemProps {
   readonly event: EventRecord
   /** A remark about the event's role, such as which finding it is evidence of. */
   readonly note?: string | undefined
+  /** More about the event in its context, such as an anomaly assessment. */
+  readonly children?: ReactNode
 }
 
 /** One stored event: summary, device, times, and its JSON (rendered as text, never as HTML). */
-export function EventItem({ event, note }: EventItemProps) {
+export function EventItem({ event, note, children }: EventItemProps) {
   return (
     <li className="rounded-lg border border-line bg-surface-raised/40 p-4">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
@@ -23,6 +27,7 @@ export function EventItem({ event, note }: EventItemProps) {
       </div>
       {note === undefined ? null : <p className="mt-1 text-xs text-accent">{note}</p>}
       <p className="mt-2 text-sm break-words text-fg-muted">{event.summary}</p>
+      {children}
       <p className="mt-1 text-xs text-fg-subtle">
         Device <span className="font-mono">{event.deviceId}</span>, received{' '}
         <time dateTime={event.receivedAt}>{formatDateTime(event.receivedAt)}</time>

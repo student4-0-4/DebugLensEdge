@@ -76,6 +76,12 @@ const capabilities: readonly Capability[] = [
     detail: 'Rule files on the API host turn stored events into findings, evaluated locally.',
   },
   {
+    name: 'Statistical anomaly detection',
+    status: 'available',
+    detail:
+      "Rule files can watch a telemetry metric against each device's own recent readings, and report deviations with their numbers.",
+  },
+  {
     name: 'Incident correlation',
     status: 'available',
     detail:

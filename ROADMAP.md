@@ -167,6 +167,11 @@ only when its acceptance criteria are met and documented.
   event of that device, so that applications already using OpenTelemetry need
   no DebugLens SDK. Decoded with the standard library, bounded, redacted, and
   idempotent; `examples/otel/send_logs.py` uses the official SDK.
+- Statistical anomaly detection (ADR-019), done: `[[anomalies]]` tables in rule
+  files watch one telemetry metric with a baseline per device (rolling median
+  and MAD, or EWMA), with a cold start, thresholds, and directions; anomalous
+  readings become findings of kind `anomaly` with their numbers and an
+  explanation, never more severe than warning.
 
 ## Cross-cutting work
 

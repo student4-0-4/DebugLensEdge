@@ -262,6 +262,31 @@ are always listed here). Nothing has been released yet.
   nesting depth 32), share the device's rate limit, and errors answer with a
   `google.rpc.Status`. Both encodings are read with the standard library;
   `DEBUGLENS_API_OTLP_ENABLED=false` switches the receiver off.
+- Phase 11: statistical anomaly detection (ADR-019). `[[anomalies]]` tables in
+  rule files declare detectors for one telemetry metric (optionally a unit,
+  event name, and component), each with a baseline per device: the device's
+  `baseline_samples` latest readings, within `max_age_seconds` when set. A
+  reading is compared with it by the rolling median and MAD (`mad`, default)
+  or the exponentially weighted mean and deviation (`ewma`, with `alpha`), and
+  is anomalous when its score (the deviation in units of the baseline's scale)
+  exceeds `threshold` on a watched `direction` and its deviation exceeds
+  `min_deviation`; no verdict before `min_samples` readings (the cold start).
+  Anomalous readings become findings of kind `anomaly` (severity `info`,
+  `notice`, or `warning` only), grouped by `window_seconds`, evaluated with
+  the rules in the same step, and correlated like rule findings; hypothesis
+  rules may name detectors. Every reading and its assessment is stored
+  (`metric_samples`; SQLite schema 7, PostgreSQL schema 6) and deleted with
+  its event.
+- Findings carry `kind` (`rule` or `anomaly`) over HTTP and in Incident
+  Capsules; `GET /api/v1/findings/{finding_id}` gives each anomalous reading's
+  assessment (method, value, center, scale, deviation, score, threshold,
+  baseline size, and an explanation in words, never a probability);
+  `GET /api/v1/rules` lists `anomaly_detectors` with their readings; capsules
+  hold the assessments and the detectors' definitions and explain each
+  anomalous reading in the report; `debuglens-api rules check` lists the
+  detectors. The dashboard labels anomaly findings, shows the numbers behind
+  each reading, and lists the detectors on the Rules page.
+  `examples/rules/anomalies.toml` holds two example detectors.
 - `examples/otel/send_logs.py` sends a short MQTT outage through the official
   OpenTelemetry SDK and OTLP/HTTP exporter, and
   `examples/otel/export-logs-request.json` is a sample OTLP/JSON request;
@@ -348,3 +373,13 @@ are always listed here). Nothing has been released yet.
   exporters on even though an exporter is installed.
 - `device_token`, `authenticated_device`, and `enforce_rate_limit` in
   `debuglens_api.api.v1.events` are public, for the OTLP receiver.
+- A rule file may hold `[[anomalies]]` tables only; a file with none of the
+  three kinds of tables is refused with "must hold at least one [[rules]],
+  [[hypotheses]], or [[anomalies]] table", and a hypothesis that names an
+  unknown id with "is not the id of a rule or anomaly detector in the rule
+  files". `debuglens-api rules check` no longer reports a directory of
+  detector-only files as holding no rule files.
+- `evaluate_pending_events` and `run_rule_evaluation` take the anomaly
+  detectors (`anomalies=`), and `EvaluationReport` counts `anomalies`; the
+  "finding created" log record names the finding's `kind`, and "detection
+  rules loaded" counts the anomaly detectors.

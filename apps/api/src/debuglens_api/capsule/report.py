@@ -12,6 +12,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Final
 
+from debuglens_api.anomalies.statistics import parse_assessment
 from debuglens_api.capsule.builder import (
     MAX_EVENT_BYTES,
     MAX_EVENTS,
@@ -20,7 +21,7 @@ from debuglens_api.capsule.builder import (
     CapsuleEvent,
 )
 from debuglens_api.correlation.hypotheses import Basis, Hypothesis
-from debuglens_api.storage.base import Finding
+from debuglens_api.storage.base import Finding, FindingKind
 
 MAX_REPORT_EVENTS: Final = 1_000
 """Events listed in the report's timeline at most; events.jsonl holds all of them."""
@@ -299,7 +300,7 @@ def _findings_table(content: CapsuleContent) -> str:
             in_capsule[finding_id] = in_capsule.get(finding_id, 0) + 1
     rows = "".join(
         "<tr>"
-        f"<td>{_text(finding.title)}</td>"
+        f"<td>{_text(finding.title)}{_kind_note(finding)}</td>"
         f'<td class="id">{_text(finding.rule_id)}</td>'
         f"<td>{_text(finding.severity.value)}</td>"
         f'<td class="id">{_text(finding.device_id)}</td>'
@@ -314,6 +315,47 @@ def _findings_table(content: CapsuleContent) -> str:
         "<th>First evidence</th><th>Latest evidence</th><th>Evidence in the capsule</th>"
         f"</tr></thead><tbody>{rows}</tbody></table>"
     )
+
+
+def _kind_note(finding: Finding) -> str:
+    if finding.kind is FindingKind.ANOMALY:
+        return ' <span class="muted">(statistical anomaly)</span>'
+    return ""
+
+
+def _anomaly_section(content: CapsuleContent) -> str:
+    """Why each anomaly finding's readings are anomalous, with their numbers."""
+    parts: list[str] = []
+    units = {event.stored.position.event_id: _unit(_document(event)) for event in content.events}
+    for finding in content.findings:
+        stored = content.assessments.get(finding.finding_id)
+        if finding.kind is not FindingKind.ANOMALY or not stored:
+            continue
+        items = []
+        for event_id, document in sorted(stored.items()):
+            assessment = parse_assessment(document)
+            if assessment is not None:
+                explanation = assessment.explanation(units.get(event_id))
+                items.append(
+                    f'<li><span class="id">{_text(event_id)}</span>: {_text(explanation)}</li>'
+                )
+        parts.append(
+            f"<h3>{_text(finding.title)} on {_text(finding.device_id)}</h3>"
+            f"<ul>{''.join(items)}</ul>"
+        )
+    if not parts:
+        return ""
+    return (
+        "<h2>Anomalous readings</h2>"
+        '<p class="muted">Statistical deviations from each device\'s own baseline: evidence to '
+        "examine, not a security detection on their own.</p>" + "".join(parts)
+    )
+
+
+def _unit(document: Mapping[str, object]) -> str | None:
+    payload = document.get("payload")
+    unit = payload.get("unit") if isinstance(payload, dict) else None
+    return unit if isinstance(unit, str) else None
 
 
 def _rules_section(content: CapsuleContent) -> str:
@@ -344,6 +386,16 @@ def _rules_section(content: CapsuleContent) -> str:
         f" seconds later{'' if relation.same_device else ', on any device'}; from "
         f"{_text(relation.source)}.</p>"
         for relation in content.hypothesis_rules
+    )
+    parts.extend(
+        f'<h3>{_text(detector.title)} <span class="id muted">{_text(detector.rule_id)}'
+        "</span></h3>"
+        f"<p>Anomaly detector, severity {_text(detector.severity.value)}: metric "
+        f"<code>{_text(detector.metric)}</code>, method {_text(detector.method.value)}, "
+        f"baseline of {_text(detector.baseline_samples)} readings per device (at least "
+        f"{_text(detector.min_samples)}), threshold {_text(f'{detector.threshold:g}')}; from "
+        f"{_text(detector.source)}{'' if detector.enabled else '; disabled'}.</p>"
+        for detector in content.anomaly_detectors
     )
     if content.missing_rule_ids:
         parts.append(
@@ -409,6 +461,7 @@ def render_report(content: CapsuleContent, *, producer_version: str) -> str:
         "first. Each one cites the events it rests on; none is a verdict.</p>"
         f"{_hypothesis_section(content, findings, titles)}"
         f"<h2>Findings</h2>{_findings_table(content)}"
+        f"{_anomaly_section(content)}"
         '<h2>Events</h2><p class="muted">Evidence events and the stored events of the '
         "incident's traces, as stored. The full events are in events.jsonl.</p>"
         f"{_events_table((_event_row(e, titles) for e in shown_events), timeline_caption)}"

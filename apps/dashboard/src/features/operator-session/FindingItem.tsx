@@ -4,16 +4,17 @@ import { Button } from '../../components/ui/Button'
 import { LoadingState } from '../../components/ui/LoadingState'
 import { StatusBadge } from '../../components/ui/StatusBadge'
 import { formatDateTime } from '../../lib/format'
+import { AnomalyAssessmentView } from '../anomalies/AnomalyAssessmentView'
 import { severityTone } from './eventSummary'
 import { EventItem } from './EventItem'
 import { useOperatorSession } from './operatorSessionContext'
 import { findingPath, getJson, parseFindingDetail } from './queryClient'
-import type { EventRecord, FindingRecord } from './types'
+import type { EvidenceRecord, FindingRecord } from './types'
 
 type EvidenceState =
   | { readonly status: 'idle' }
   | { readonly status: 'loading' }
-  | { readonly status: 'ready'; readonly events: readonly EventRecord[] }
+  | { readonly status: 'ready'; readonly events: readonly EvidenceRecord[] }
   | { readonly status: 'failed'; readonly reason: string }
 
 function evidenceCount(count: number): string {
@@ -23,7 +24,7 @@ function evidenceCount(count: number): string {
   return count === 1 ? 'one evidence event' : `${String(count)} evidence events`
 }
 
-/** One finding: rule, device, evidence span, and its evidence on request. */
+/** One finding: rule or anomaly detector, device, evidence span, and its evidence on request. */
 export function FindingItem({ finding }: { readonly finding: FindingRecord }) {
   const { session, fetchFn, expire } = useOperatorSession()
   const evidenceId = useId()
@@ -55,6 +56,9 @@ export function FindingItem({ finding }: { readonly finding: FindingRecord }) {
     <li className="rounded-lg border border-line bg-surface-raised/40 p-4">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
         <StatusBadge tone={severityTone[finding.severity]}>{finding.severity}</StatusBadge>
+        {finding.kind === 'anomaly' ? (
+          <StatusBadge tone="info">Statistical anomaly</StatusBadge>
+        ) : null}
         <h3 className="text-sm font-semibold text-fg">{finding.title}</h3>
         <span className="font-mono text-xs text-fg-subtle">{finding.ruleId}</span>
         <time dateTime={finding.createdAt} className="ml-auto text-xs text-fg-muted">
@@ -107,7 +111,11 @@ export function FindingItem({ finding }: { readonly finding: FindingRecord }) {
           {evidence.status === 'ready' && evidence.events.length > 0 ? (
             <ol className="space-y-3" aria-label={`Evidence of ${finding.title}`}>
               {evidence.events.map((event) => (
-                <EventItem key={event.eventId} event={event} />
+                <EventItem key={event.eventId} event={event}>
+                  {event.anomaly === null ? null : (
+                    <AnomalyAssessmentView assessment={event.anomaly} />
+                  )}
+                </EventItem>
               ))}
             </ol>
           ) : null}

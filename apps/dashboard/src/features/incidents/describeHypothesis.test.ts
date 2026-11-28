@@ -6,6 +6,7 @@ import { describeHypothesis, formatDelay, joinWords, shortTraceId } from './desc
 function finding(id: string, title: string, firstSeenAt: string, deviceId = 'gateway-01') {
   const record: FindingRecord = {
     findingId: id,
+    kind: 'rule',
     ruleId: title.toLowerCase().replaceAll(' ', '.'),
     title,
     severity: 'error',

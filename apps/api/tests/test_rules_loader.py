@@ -283,7 +283,7 @@ def test_a_file_may_hold_only_hypothesis_rules() -> None:
     [
         (
             lambda d: (d.pop("rules"), d.pop("hypotheses")),
-            "rules: must hold at least one [[rules]] or [[hypotheses]] table",
+            "rules: must hold at least one [[rules]], [[hypotheses]], or [[anomalies]] table",
         ),
         (lambda d: d.update(hypotheses=[]), "hypotheses: must hold at least one [[hypotheses]]"),
         (lambda d: d.update(hypotheses=["x"]), "hypotheses[0]: must be a table"),
@@ -423,7 +423,8 @@ def test_hypothesis_rules_must_name_loaded_rules(tmp_path: Path) -> None:
         load_rules(tmp_path)
 
     assert refused.value.problems == (
-        "c.toml: hypothesis 'c': effect 'gone' is not the id of a rule in the rule files",
+        "c.toml: hypothesis 'c': effect 'gone' is not the id of a rule or anomaly detector "
+        "in the rule files",
     )
 
 

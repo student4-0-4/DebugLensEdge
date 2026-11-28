@@ -261,6 +261,18 @@ changing a rule does not evaluate events that are already stored. The format,
 its fields and operators, and how findings form are specified in
 [docs/api/contracts.md](../../docs/api/contracts.md#detection-rule-format-v1).
 
+Rule files can also hold anomaly detectors (`[[anomalies]]` tables,
+[ADR-019](../../docs/architecture/decisions/ADR-019-statistical-anomaly-detection.md)):
+each watches one telemetry metric and compares every reading with that
+device's own latest readings, by the rolling median and median absolute
+deviation (`method = "mad"`) or an exponentially weighted moving average
+(`"ewma"`). Readings that deviate by more than the threshold become findings of
+kind `anomaly`, with the numbers behind each verdict; a device's first
+`min_samples` readings only build its baseline.
+[`examples/rules/anomalies.toml`](../../examples/rules/anomalies.toml) watches
+temperature and CPU load; the detectors' keys are listed in
+[docs/api/contracts.md](../../docs/api/contracts.md#anomaly-detectors).
+
 ## Incidents and hypotheses
 
 The API groups related findings into incidents in the background, a few

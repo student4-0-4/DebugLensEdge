@@ -75,6 +75,7 @@ describe('parseRules', () => {
       configured: false,
       rules: [],
       hypothesisRules: [],
+      anomalyDetectors: [],
     })
   })
 

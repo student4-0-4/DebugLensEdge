@@ -10,7 +10,13 @@ import { StatusBadge } from '../components/ui/StatusBadge'
 import { severityTone } from '../features/operator-session/eventSummary'
 import { parseRules, RULES_PATH } from '../features/operator-session/queryClient'
 import { RequireOperator } from '../features/operator-session/RequireOperator'
-import type { HypothesisRuleInfo, RuleInfo, RuleList } from '../features/operator-session/types'
+import { describeDetector } from '../features/anomalies/describeAnomaly'
+import type {
+  AnomalyDetectorInfo,
+  HypothesisRuleInfo,
+  RuleInfo,
+  RuleList,
+} from '../features/operator-session/types'
 import { useOperatorRequest } from '../features/operator-session/useOperatorRequest'
 import {
   describeCondition,
@@ -24,7 +30,7 @@ export function RulesPage() {
     <>
       <PageHeader
         title="Rules"
-        description="Detection rules that turn stored events into findings. They are loaded from rule files on the API host and evaluated locally."
+        description="Detection rules and anomaly detectors that turn stored events into findings. They are loaded from rule files on the API host and evaluated locally."
       />
       <RequireOperator what="rules">
         <RuleCatalog />
@@ -77,7 +83,7 @@ function RuleCards({ list }: { readonly list: RuleList }) {
       </div>
     )
   }
-  if (list.rules.length === 0) {
+  if (list.rules.length === 0 && list.anomalyDetectors.length === 0) {
     return (
       <p className="text-sm text-fg-muted">
         The rules directory holds no rule files, so no rules are evaluated.
@@ -85,18 +91,39 @@ function RuleCards({ list }: { readonly list: RuleList }) {
     )
   }
   const enabled = list.rules.filter((rule) => rule.enabled).length
-  const titles = new Map(list.rules.map((rule) => [rule.ruleId, rule.title]))
+  const titles = new Map(
+    [...list.rules, ...list.anomalyDetectors].map((rule) => [rule.ruleId, rule.title]),
+  )
   return (
     <div className="space-y-3">
-      <p className="text-xs text-fg-subtle">
-        {list.rules.length === 1 ? 'One rule' : `${String(list.rules.length)} rules`},{' '}
-        {enabled === list.rules.length ? 'all enabled' : `${String(enabled)} enabled`}.
-      </p>
-      <ul className="space-y-3" aria-label="Detection rules">
-        {list.rules.map((rule) => (
-          <RuleCard key={rule.ruleId} rule={rule} />
-        ))}
-      </ul>
+      {list.rules.length === 0 ? null : (
+        <>
+          <p className="text-xs text-fg-subtle">
+            {list.rules.length === 1 ? 'One rule' : `${String(list.rules.length)} rules`},{' '}
+            {enabled === list.rules.length ? 'all enabled' : `${String(enabled)} enabled`}.
+          </p>
+          <ul className="space-y-3" aria-label="Detection rules">
+            {list.rules.map((rule) => (
+              <RuleCard key={rule.ruleId} rule={rule} />
+            ))}
+          </ul>
+        </>
+      )}
+      {list.anomalyDetectors.length === 0 ? null : (
+        <>
+          <h3 className="pt-3 text-sm font-semibold text-fg">Anomaly detectors</h3>
+          <p className="text-sm text-fg-muted">
+            Statistical detectors: each compares a device&apos;s telemetry readings with that
+            device&apos;s own recent readings. Their findings are deviations to examine, never more
+            severe than warning, and never security detections on their own.
+          </p>
+          <ul className="space-y-3" aria-label="Anomaly detectors">
+            {list.anomalyDetectors.map((detector) => (
+              <DetectorCard key={detector.ruleId} detector={detector} />
+            ))}
+          </ul>
+        </>
+      )}
       {list.hypothesisRules.length === 0 ? null : (
         <>
           <h3 className="pt-3 text-sm font-semibold text-fg">Hypothesis rules</h3>
@@ -112,6 +139,47 @@ function RuleCards({ list }: { readonly list: RuleList }) {
         </>
       )}
     </div>
+  )
+}
+
+function DetectorCard({ detector }: { readonly detector: AnomalyDetectorInfo }) {
+  return (
+    <li className="rounded-lg border border-line bg-surface-raised/40 p-4">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+        <StatusBadge tone={severityTone[detector.severity]}>{detector.severity}</StatusBadge>
+        <h4 className="text-sm font-semibold text-fg">{detector.title}</h4>
+        <StatusBadge tone={detector.enabled ? 'success' : 'neutral'}>
+          {detector.enabled ? 'Enabled' : 'Disabled'}
+        </StatusBadge>
+        <span className="ml-auto font-mono text-xs text-fg-subtle">{detector.ruleId}</span>
+      </div>
+      {detector.description === null ? null : (
+        <p className="mt-2 text-sm whitespace-pre-line text-fg-muted">{detector.description}</p>
+      )}
+      <p className="mt-2 text-sm text-fg-muted">{describeDetector(detector)}</p>
+      <p className="mt-2 text-xs text-fg-subtle">
+        From <span className="font-mono">{detector.source}</span>.{' '}
+        {detector.readings === 1
+          ? 'One reading recorded'
+          : `${String(detector.readings)} readings recorded`}
+        .{' '}
+        {detector.findingCount === 0 ? (
+          'No findings yet.'
+        ) : (
+          <>
+            <Link
+              to={`/findings?rule_id=${encodeURIComponent(detector.ruleId)}`}
+              className="text-accent underline-offset-2 hover:underline"
+            >
+              {detector.findingCount === 1
+                ? 'One finding'
+                : `${String(detector.findingCount)} findings`}
+            </Link>
+            .
+          </>
+        )}
+      </p>
+    </li>
   )
 }
 

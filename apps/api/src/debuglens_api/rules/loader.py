@@ -1,7 +1,8 @@
 """Reading rule files: TOML documents in the rule format version 1 (ADR-012, ADR-013).
 
 Every ``*.toml`` file in the rules directory holds ``format_version = 1`` and
-one or more ``[[rules]]`` tables, ``[[hypotheses]]`` tables, or both.
+one or more ``[[rules]]``, ``[[hypotheses]]``, or ``[[anomalies]]`` tables
+(ADR-019).
 ``schemas/rules-v1.schema.json`` describes the same structure. Files are
 parsed with the standard library's ``tomllib``: they are data and are never
 executed. Problems are collected across all files and reported together, each
@@ -11,11 +12,23 @@ naming the file and the key it concerns.
 import math
 import re
 import tomllib
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import Final
+from typing import Final, TypeVar
 
 from debuglens import Severity
+from debuglens_api.anomalies.model import (
+    ALLOWED_SEVERITIES,
+    DEFAULT_ALPHA,
+    DEFAULT_BASELINE_SAMPLES,
+    DEFAULT_MIN_SAMPLES,
+    DEFAULT_SEVERITY,
+    DEFAULT_THRESHOLD,
+    AnomalyDetector,
+    Direction,
+    Method,
+)
+from debuglens_api.anomalies.model import DEFAULT_WINDOW_SECONDS as DEFAULT_ANOMALY_WINDOW
 from debuglens_api.rules.model import (
     ATTRIBUTE_PREFIX,
     DEFAULT_MAX_DELAY_SECONDS,
@@ -40,6 +53,13 @@ MAX_FILE_BYTES: Final = 256 * 1024
 MAX_FILES: Final = 200
 MAX_RULES: Final = 500
 MAX_HYPOTHESES: Final = 500
+MAX_ANOMALIES: Final = 200
+MIN_BASELINE_SAMPLES: Final = 5
+MAX_BASELINE_SAMPLES: Final = 1000
+MIN_MIN_SAMPLES: Final = 3
+MAX_ANOMALY_THRESHOLD: Final = 1000
+MIN_MAX_AGE_SECONDS: Final = 60
+MAX_MAX_AGE_SECONDS: Final = 2_592_000
 MAX_DELAY_SECONDS: Final = 86_400
 MAX_CONDITIONS: Final = 32
 MAX_LIST_ITEMS: Final = 256
@@ -52,7 +72,7 @@ MAX_ATTRIBUTE_NAME_LENGTH: Final = 128
 RULE_ID_PATTERN: Final = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
 ATTRIBUTE_NAME_PATTERN: Final = re.compile(r"[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*")
 
-DOCUMENT_KEYS: Final = ("format_version", "hypotheses", "rules")
+DOCUMENT_KEYS: Final = ("anomalies", "format_version", "hypotheses", "rules")
 RULE_KEYS: Final = (
     "description",
     "enabled",
@@ -72,11 +92,35 @@ HYPOTHESIS_KEYS: Final = (
     "same_device",
     "title",
 )
+ANOMALY_KEYS: Final = (
+    "alpha",
+    "baseline_samples",
+    "description",
+    "direction",
+    "enabled",
+    "id",
+    "match",
+    "max_age_seconds",
+    "method",
+    "min_deviation",
+    "min_samples",
+    "severity",
+    "threshold",
+    "title",
+    "window_seconds",
+)
+ANOMALY_MATCH_KEYS: Final = ("component", "metric", "name", "unit")
+_ANOMALY_SEVERITIES: Final = tuple(severity.value for severity in ALLOWED_SEVERITIES)
+_METHODS: Final = tuple(method.value for method in Method)
+_DIRECTIONS: Final = tuple(direction.value for direction in Direction)
 _ID_RULES: Final = (
     "1 to 64 lowercase letters, digits, '.', '_', or '-', starting with a letter or digit"
 )
 MATCH_KEYS: Final = (*sorted(FIELDS), "attributes")
 _SEVERITIES: Final = tuple(severity.value for severity in Severity)
+
+
+_Parsed = TypeVar("_Parsed", Rule, HypothesisRule, AnomalyDetector)
 
 
 class RuleError(Exception):
@@ -115,6 +159,7 @@ def load_rules(directory: Path | None) -> RuleSet:
     problems: list[str] = []
     rules: list[Rule] = []
     hypotheses: list[HypothesisRule] = []
+    anomalies: list[AnomalyDetector] = []
     for path in paths:
         try:
             content = parse_rule_document(_read(path), path.name)
@@ -123,8 +168,15 @@ def load_rules(directory: Path | None) -> RuleSet:
             continue
         rules.extend(content.rules)
         hypotheses.extend(content.hypotheses)
-    problems.extend(_duplicate_ids([*rules, *hypotheses]))
-    problems.extend(_unknown_references(hypotheses, {rule.rule_id for rule in rules}))
+        anomalies.extend(content.anomalies)
+    problems.extend(_duplicate_ids([*rules, *hypotheses, *anomalies]))
+    detecting = {rule.rule_id for rule in rules} | {detector.rule_id for detector in anomalies}
+    problems.extend(_unknown_references(hypotheses, detecting))
+    if len(anomalies) > MAX_ANOMALIES:
+        problems.append(
+            f"the rule files hold {len(anomalies)} anomaly detectors; at most {MAX_ANOMALIES} "
+            "are allowed"
+        )
     if len(rules) > MAX_RULES:
         problems.append(f"the rule files hold {len(rules)} rules; at most {MAX_RULES} are allowed")
     if len(hypotheses) > MAX_HYPOTHESES:
@@ -137,6 +189,7 @@ def load_rules(directory: Path | None) -> RuleSet:
     return RuleSet(
         rules=tuple(rules),
         hypotheses=tuple(hypotheses),
+        anomalies=tuple(anomalies),
         directory=directory,
         files=tuple(p.name for p in paths),
     )
@@ -157,7 +210,7 @@ def _read(path: Path) -> dict[str, object]:
         raise RuleError([f"{path.name}: is not valid TOML: {error}"]) from None
 
 
-def _duplicate_ids(rules: Sequence[Rule | HypothesisRule]) -> list[str]:
+def _duplicate_ids(rules: Sequence[Rule | HypothesisRule | AnomalyDetector]) -> list[str]:
     first_source: dict[str, str] = {}
     problems: list[str] = []
     for rule in rules:
@@ -178,13 +231,13 @@ def _unknown_references(hypotheses: Sequence[HypothesisRule], rule_ids: set[str]
             if rule_id not in rule_ids:
                 problems.append(
                     f"{hypothesis.source}: hypothesis {hypothesis.rule_id!r}: {role} "
-                    f"{rule_id!r} is not the id of a rule in the rule files"
+                    f"{rule_id!r} is not the id of a rule or anomaly detector in the rule files"
                 )
     return problems
 
 
 def parse_rule_document(document: Mapping[str, object], source: str) -> RuleFile:
-    """The detection rules and hypothesis rules of one parsed rule file.
+    """The detection rules, hypothesis rules, and anomaly detectors of one rule file.
 
     References between files (the rules that hypothesis rules name) are
     checked by :func:`load_rules`, which sees every file.
@@ -206,23 +259,36 @@ def parse_rule_document(document: Mapping[str, object], source: str) -> RuleFile
         problems.add("format_version", f"must be {FORMAT_VERSION}, the supported rule format")
     rule_tables = document.get("rules")
     hypothesis_tables = document.get("hypotheses")
-    if rule_tables is None and hypothesis_tables is None:
-        problems.add("rules", "must hold at least one [[rules]] or [[hypotheses]] table")
-    rules: list[Rule] = []
-    if rule_tables is not None:
-        for path, table in _tables(problems, "rules", rule_tables, MAX_RULES):
-            rule = _parse_rule(problems, path, table, source)
-            if rule is not None:
-                rules.append(rule)
-    hypotheses: list[HypothesisRule] = []
-    if hypothesis_tables is not None:
-        for path, table in _tables(problems, "hypotheses", hypothesis_tables, MAX_HYPOTHESES):
-            hypothesis = _parse_hypothesis(problems, path, table, source)
-            if hypothesis is not None:
-                hypotheses.append(hypothesis)
+    anomaly_tables = document.get("anomalies")
+    if rule_tables is None and hypothesis_tables is None and anomaly_tables is None:
+        problems.add(
+            "rules", "must hold at least one [[rules]], [[hypotheses]], or [[anomalies]] table"
+        )
+    rules = _parsed(problems, "rules", rule_tables, MAX_RULES, _parse_rule)
+    hypotheses = _parsed(
+        problems, "hypotheses", hypothesis_tables, MAX_HYPOTHESES, _parse_hypothesis
+    )
+    anomalies = _parsed(problems, "anomalies", anomaly_tables, MAX_ANOMALIES, _parse_anomaly)
     if problems.items:
         raise RuleError(problems.items)
-    return RuleFile(rules=tuple(rules), hypotheses=tuple(hypotheses))
+    return RuleFile(rules=tuple(rules), hypotheses=tuple(hypotheses), anomalies=tuple(anomalies))
+
+
+def _parsed(
+    problems: _Problems,
+    key: str,
+    value: object,
+    most: int,
+    parse: Callable[[_Problems, str, object, str], _Parsed | None],
+) -> list[_Parsed]:
+    """The valid items of an optional array of tables; problems for the others."""
+    if value is None:
+        return []
+    parsed = (
+        parse(problems, path, table, problems.source)
+        for path, table in _tables(problems, key, value, most)
+    )
+    return [item for item in parsed if item is not None]
 
 
 def _tables(problems: _Problems, key: str, value: object, most: int) -> list[tuple[str, object]]:
@@ -350,8 +416,176 @@ def _parse_hypothesis(
 def _rule_reference(problems: _Problems, path: str, value: object) -> str | None:
     if isinstance(value, str) and RULE_ID_PATTERN.fullmatch(value):
         return value
-    problems.add(path, "is required: the id of a rule in the rule files")
+    problems.add(path, "is required: the id of a rule or anomaly detector in the rule files")
     return None
+
+
+def _parse_anomaly(  # noqa: PLR0912 - one check per key of the table
+    problems: _Problems, path: str, table: object, source: str
+) -> AnomalyDetector | None:
+    if not isinstance(table, dict):
+        problems.add(path, "must be a table")
+        return None
+    found_before = len(problems.items)
+    rule_id = table.get("id")
+    if isinstance(rule_id, str) and RULE_ID_PATTERN.fullmatch(rule_id):
+        path = f"{path} ({rule_id})"
+    else:
+        problems.add(f"{path}.id", f"is required: {_ID_RULES}")
+    _check_keys(problems, path, table, ANOMALY_KEYS)
+    title = _text(problems, f"{path}.title", table.get("title"), MAX_TITLE_LENGTH, required=True)
+    description = _text(
+        problems, f"{path}.description", table.get("description"), MAX_DESCRIPTION_LENGTH
+    )
+    severity = table.get("severity", DEFAULT_SEVERITY.value)
+    if severity not in _ANOMALY_SEVERITIES:
+        problems.add(
+            f"{path}.severity",
+            f"must be one of {', '.join(_ANOMALY_SEVERITIES)}: a statistical deviation alone "
+            "is never an error",
+        )
+    enabled = table.get("enabled", True)
+    if not isinstance(enabled, bool):
+        problems.add(f"{path}.enabled", "must be true or false")
+    method = table.get("method", Method.MAD.value)
+    if method not in _METHODS:
+        problems.add(f"{path}.method", f"must be one of {', '.join(_METHODS)}")
+    direction = table.get("direction", Direction.BOTH.value)
+    if direction not in _DIRECTIONS:
+        problems.add(f"{path}.direction", f"must be one of {', '.join(_DIRECTIONS)}")
+    baseline = _integer_between(
+        problems,
+        f"{path}.baseline_samples",
+        table.get("baseline_samples", DEFAULT_BASELINE_SAMPLES),
+        MIN_BASELINE_SAMPLES,
+        MAX_BASELINE_SAMPLES,
+    )
+    min_samples = _integer_between(
+        problems,
+        f"{path}.min_samples",
+        table.get("min_samples", min(DEFAULT_MIN_SAMPLES, baseline)),
+        MIN_MIN_SAMPLES,
+        MAX_BASELINE_SAMPLES,
+    )
+    if min_samples > baseline:
+        problems.add(f"{path}.min_samples", "must be at most baseline_samples")
+    threshold = _positive_number(
+        problems,
+        f"{path}.threshold",
+        table.get("threshold", DEFAULT_THRESHOLD),
+        MAX_ANOMALY_THRESHOLD,
+    )
+    min_deviation = _number_at_least_zero(
+        problems, f"{path}.min_deviation", table.get("min_deviation", 0.0)
+    )
+    alpha_value = table.get("alpha")
+    alpha = DEFAULT_ALPHA
+    if alpha_value is not None:
+        if method != Method.EWMA.value:
+            problems.add(f"{path}.alpha", 'applies only to method = "ewma"')
+        elif (
+            isinstance(alpha_value, bool)
+            or not isinstance(alpha_value, int | float)
+            or not 0 < alpha_value < 1
+        ):
+            problems.add(f"{path}.alpha", "must be a number between 0 and 1 (exclusive)")
+        else:
+            alpha = float(alpha_value)
+    max_age_value = table.get("max_age_seconds")
+    max_age = (
+        None
+        if max_age_value is None
+        else _integer_between(
+            problems,
+            f"{path}.max_age_seconds",
+            max_age_value,
+            MIN_MAX_AGE_SECONDS,
+            MAX_MAX_AGE_SECONDS,
+        )
+    )
+    window = _bounded_integer(
+        problems,
+        f"{path}.window_seconds",
+        table.get("window_seconds", DEFAULT_ANOMALY_WINDOW),
+        MAX_WINDOW_SECONDS,
+    )
+    selection = _parse_anomaly_match(problems, f"{path}.match", table.get("match"))
+    if (
+        len(problems.items) > found_before
+        or not isinstance(rule_id, str)
+        or title is None
+        or not isinstance(enabled, bool)
+        or selection is None
+    ):
+        return None
+    return AnomalyDetector(
+        rule_id=rule_id,
+        title=title,
+        metric=selection["metric"],
+        severity=Severity(str(severity)),
+        method=Method(str(method)),
+        baseline_samples=baseline,
+        min_samples=min_samples,
+        threshold=threshold,
+        direction=Direction(str(direction)),
+        min_deviation=min_deviation,
+        alpha=alpha,
+        max_age_seconds=max_age,
+        window_seconds=window,
+        unit=selection.get("unit"),
+        name=selection.get("name"),
+        component=selection.get("component"),
+        description=description,
+        enabled=enabled,
+        source=source,
+    )
+
+
+def _parse_anomaly_match(problems: _Problems, path: str, table: object) -> dict[str, str] | None:
+    if not isinstance(table, dict) or "metric" not in table:
+        problems.add(path, 'is required: a table with at least metric = "<metric>"')
+        return None
+    _check_keys(problems, path, table, ANOMALY_MATCH_KEYS)
+    selection: dict[str, str] = {}
+    for key in ANOMALY_MATCH_KEYS:
+        if key in table:
+            value = _text(problems, f"{path}.{key}", table[key], MAX_TEXT_LENGTH)
+            if value is not None:
+                selection[key] = value
+    return selection if "metric" in selection else None
+
+
+def _integer_between(
+    problems: _Problems, path: str, value: object, lowest: int, highest: int
+) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or not lowest <= value <= highest:
+        problems.add(path, f"must be a whole number from {lowest} to {highest}")
+        return lowest
+    return value
+
+
+def _positive_number(problems: _Problems, path: str, value: object, highest: float) -> float:
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, int | float)
+        or not math.isfinite(value)
+        or not 0 < value <= highest
+    ):
+        problems.add(path, f"must be a number above 0 and at most {highest}")
+        return 1.0
+    return float(value)
+
+
+def _number_at_least_zero(problems: _Problems, path: str, value: object) -> float:
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, int | float)
+        or not math.isfinite(value)
+        or value < 0
+    ):
+        problems.add(path, "must be a finite number of at least 0")
+        return 0.0
+    return float(value)
 
 
 def _text(

@@ -87,7 +87,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
             _log_rules(rules)
             # Both always run, also without rules, so that their queues drain.
-            tasks.append(asyncio.create_task(run_rule_evaluation(store, rules.active)))
+            tasks.append(
+                asyncio.create_task(
+                    run_rule_evaluation(store, rules.active, anomalies=rules.active_anomalies)
+                )
+            )
             tasks.append(
                 asyncio.create_task(
                     run_correlation(
@@ -223,5 +227,7 @@ def _log_rules(rules: RuleSet) -> None:
             "rules": len(rules.rules),
             "enabled": len(rules.active),
             "hypothesis_rules": len(rules.hypotheses),
+            "anomaly_detectors": len(rules.anomalies),
+            "anomaly_detectors_enabled": len(rules.active_anomalies),
         },
     )

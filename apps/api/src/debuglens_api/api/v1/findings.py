@@ -1,8 +1,9 @@
-"""Findings of the detection rules, for signed-in operators; read-only (ADR-012).
+"""Findings of the detection rules and anomaly detectors, for signed-in operators; read-only.
 
 ``GET /api/v1/findings`` lists findings, newest first;
-``GET /api/v1/findings/{finding_id}`` returns one finding with its evidence.
-Findings cannot be changed over HTTP.
+``GET /api/v1/findings/{finding_id}`` returns one finding with its evidence,
+and for anomaly findings (ADR-019) how each reading compares with its
+device's baseline. Findings cannot be changed over HTTP (ADR-012).
 """
 
 import base64
@@ -17,6 +18,8 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field
 
 from debuglens import Severity
+from debuglens_api.anomalies.model import Direction, Method
+from debuglens_api.anomalies.statistics import parse_assessment
 from debuglens_api.api.v1.dependencies import (
     OPERATOR_RESPONSES,
     SignedInOperator,
@@ -25,7 +28,7 @@ from debuglens_api.api.v1.dependencies import (
 )
 from debuglens_api.api.v1.events import StoredEventModel
 from debuglens_api.problems import Problem, ProblemError, ValidationProblem
-from debuglens_api.storage.base import Finding, FindingQuery, StoreError
+from debuglens_api.storage.base import Finding, FindingKind, FindingQuery, StoreError
 
 logger = logging.getLogger(__name__)
 
@@ -74,7 +77,14 @@ class FindingModel(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     finding_id: str = Field(description="The finding's id (a UUID that grows with time).")
-    rule_id: str = Field(description="The rule that produced the finding.")
+    kind: FindingKind = Field(
+        description=(
+            "rule: a detection rule's conditions held for the evidence. anomaly: the evidence "
+            "deviates statistically from the device's baseline (ADR-019); a deviation alone is "
+            "never a security detection and never more severe than warning."
+        )
+    )
+    rule_id: str = Field(description="The rule or anomaly detector that produced the finding.")
     title: str = Field(description="The rule's title when the finding was created.")
     severity: Severity = Field(description="The rule's severity when the finding was created.")
     device_id: str = Field(description="The device whose events are the evidence.")
@@ -96,10 +106,53 @@ class FindingList(BaseModel):
     )
 
 
+class AnomalyAssessmentModel(BaseModel):
+    """How an anomalous reading compares with its device's baseline (ADR-019)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    method: Method = Field(
+        description=(
+            "mad: the baseline's median and 1.4826 times its median absolute deviation. "
+            "ewma: its exponentially weighted mean and standard deviation."
+        )
+    )
+    value: float = Field(description="The reading.")
+    unit: str | None = Field(description="The reading's unit, if the event names one.")
+    center: float = Field(description="The baseline's median (mad) or weighted mean (ewma).")
+    scale: float = Field(
+        description=(
+            "The baseline's spread, an estimate of its standard deviation; 0 when every "
+            "baseline reading is equal."
+        )
+    )
+    deviation: float = Field(description="value minus center.")
+    score: float | None = Field(
+        description="deviation divided by scale; null when the scale is 0. Never a probability."
+    )
+    threshold: float = Field(description="The detector's threshold for the score.")
+    samples: int = Field(description="Baseline readings the reading was compared with.")
+    direction: Direction = Field(description="Which deviations the detector watches.")
+    min_deviation: float = Field(description="The smallest deviation that can be anomalous.")
+    explanation: str = Field(description="The verdict in words, with its numbers.")
+
+
+class EvidenceEventModel(StoredEventModel):
+    """An evidence event of a finding."""
+
+    anomaly: AnomalyAssessmentModel | None = Field(
+        default=None,
+        description=(
+            "For findings of kind anomaly: how this reading compared with the device's baseline "
+            "when it was assessed; null otherwise."
+        ),
+    )
+
+
 class FindingDetail(FindingModel):
     """A finding with its evidence."""
 
-    evidence: list[StoredEventModel] = Field(
+    evidence: list[EvidenceEventModel] = Field(
         description=f"Up to {MAX_EVIDENCE} evidence events that are still stored, oldest first."
     )
 
@@ -112,6 +165,7 @@ def finding_fields(finding: Finding) -> dict[str, object]:
     """The fields of :class:`FindingModel` for ``finding``."""
     return {
         "finding_id": finding.finding_id,
+        "kind": finding.kind,
         "rule_id": finding.rule_id,
         "title": finding.title,
         "severity": finding.severity,
@@ -229,17 +283,48 @@ async def get_finding(
             if finding is None
             else await run_in_threadpool(store.finding_evidence, finding_id, MAX_EVIDENCE)
         )
+        assessments = (
+            await run_in_threadpool(store.finding_assessments, finding_id)
+            if finding is not None and finding.kind is FindingKind.ANOMALY
+            else {}
+        )
     except StoreError as error:
         raise store_unavailable(error) from error
     if finding is None:
         raise HTTPException(_NOT_FOUND, "There is no finding with this id.")
     logger.info("finding read", extra={"operator": operator.name, "finding_id": finding_id})
-    return FindingDetail.model_validate(
-        {
-            **finding_fields(finding),
-            "evidence": [
-                StoredEventModel(received_at=stored.received_at, event=json.loads(stored.document))
-                for stored in evidence
-            ],
-        }
+    items = []
+    for stored in evidence:
+        document = json.loads(stored.document)
+        items.append(
+            EvidenceEventModel(
+                received_at=stored.received_at,
+                event=document,
+                anomaly=_assessment(assessments.get(stored.position.event_id), document),
+            )
+        )
+    return FindingDetail.model_validate({**finding_fields(finding), "evidence": items})
+
+
+def _assessment(stored: str | None, event: dict[str, object]) -> AnomalyAssessmentModel | None:
+    """A stored assessment for the response, with the reading's unit from its event."""
+    assessment = None if stored is None else parse_assessment(stored)
+    if assessment is None:
+        return None
+    payload = event.get("payload")
+    unit = payload.get("unit") if isinstance(payload, dict) else None
+    unit_text = unit if isinstance(unit, str) else None
+    return AnomalyAssessmentModel(
+        method=assessment.method,
+        value=assessment.value,
+        unit=unit_text,
+        center=assessment.center,
+        scale=assessment.scale,
+        deviation=assessment.deviation,
+        score=assessment.score,
+        threshold=assessment.threshold,
+        samples=assessment.samples,
+        direction=assessment.direction,
+        min_deviation=assessment.min_deviation,
+        explanation=assessment.explanation(unit_text),
     )

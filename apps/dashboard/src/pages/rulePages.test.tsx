@@ -326,3 +326,121 @@ describe('findings', () => {
     expect(window.sessionStorage.getItem(SESSION_STORAGE_KEY)).toBeNull()
   })
 })
+
+const TEMPERATURE_DETECTOR = {
+  rule_id: 'health.temperature-anomaly',
+  title: 'Unusual temperature',
+  description: 'Readings far from the device’s own.',
+  severity: 'notice',
+  enabled: true,
+  metric: 'temperature',
+  unit: 'Cel',
+  name: null,
+  component: null,
+  method: 'mad',
+  baseline_samples: 60,
+  min_samples: 20,
+  threshold: 3.5,
+  direction: 'both',
+  min_deviation: 2,
+  alpha: null,
+  max_age_seconds: null,
+  window_seconds: 900,
+  source: 'anomalies.toml',
+  readings: 21,
+  finding_count: 1,
+  last_finding_at: '2026-11-25T13:00:00Z',
+}
+
+const ANOMALY_EXPLANATION =
+  'The reading 29.5 Cel is 38.22 robust deviations above the median of the last 20 readings (21 Cel; one robust deviation is 0.2224 Cel).'
+
+function anomalyApi() {
+  const anomaly = finding(7, {
+    kind: 'anomaly',
+    rule_id: 'health.temperature-anomaly',
+    title: 'Unusual temperature',
+    severity: 'notice',
+    event_count: 1,
+  })
+  return routeFetch({
+    '/api/v1/rules': () =>
+      jsonResponse({
+        rules_configured: true,
+        rules: [],
+        hypothesis_rules: [],
+        anomaly_detectors: [TEMPERATURE_DETECTOR],
+      }),
+    '/api/v1/devices': () => jsonResponse(DEVICES),
+    '/api/v1/findings': () => jsonResponse({ findings: [anomaly], next_cursor: null }),
+    [`/api/v1/findings/${findingId(7)}`]: () =>
+      jsonResponse({
+        ...anomaly,
+        evidence: [
+          {
+            ...storedEvent({ payload: { metric: 'temperature', value: 29.5, unit: 'Cel' } }),
+            anomaly: {
+              method: 'mad',
+              value: 29.5,
+              unit: 'Cel',
+              center: 21,
+              scale: 0.22239,
+              deviation: 8.5,
+              score: 38.22,
+              threshold: 3.5,
+              samples: 20,
+              direction: 'both',
+              min_deviation: 2,
+              explanation: ANOMALY_EXPLANATION,
+            },
+          },
+        ],
+      }),
+  })
+}
+
+describe('anomaly detection', () => {
+  it('lists the anomaly detectors in words', async () => {
+    renderApp({ path: '/rules', apiFetch: anomalyApi(), session: TEST_SESSION })
+
+    const list = await screen.findByRole('list', { name: 'Anomaly detectors' })
+    const [card] = within(list).getAllByRole('listitem')
+    if (card === undefined) {
+      throw new Error('one detector expected')
+    }
+    expect(card).toHaveTextContent('Unusual temperature')
+    expect(card).toHaveTextContent('Enabled')
+    expect(card).toHaveTextContent(
+      "Compares each temperature reading (Cel) with the median and robust deviation of the device's last 60 readings.",
+    )
+    expect(card).toHaveTextContent('21 readings recorded.')
+    expect(within(card).getByRole('link', { name: 'One finding' })).toHaveAttribute(
+      'href',
+      '/findings?rule_id=health.temperature-anomaly',
+    )
+    expect(screen.queryByRole('list', { name: 'Detection rules' })).toBeNull()
+    expect(screen.queryByText(/holds no rule files/)).toBeNull()
+  })
+
+  it('marks anomaly findings and shows the numbers behind each reading', async () => {
+    const { user } = renderApp({ path: '/findings', apiFetch: anomalyApi(), session: TEST_SESSION })
+
+    const list = await screen.findByRole('list', { name: 'Findings' })
+    const [item] = within(list).getAllByRole('listitem')
+    if (item === undefined) {
+      throw new Error('one finding expected')
+    }
+    expect(item).toHaveTextContent('Statistical anomaly')
+    await user.click(within(item).getByRole('button', { name: 'Show evidence' }))
+
+    const evidence = await within(item).findByRole('list', {
+      name: 'Evidence of Unusual temperature',
+    })
+    expect(evidence).toHaveTextContent(ANOMALY_EXPLANATION)
+    expect(evidence).toHaveTextContent('Baseline median')
+    expect(evidence).toHaveTextContent('21 Cel')
+    expect(evidence).toHaveTextContent('38.22 robust deviations')
+    expect(evidence).toHaveTextContent('not a security detection on its own')
+    expect(evidence).not.toHaveTextContent('%')
+  })
+})

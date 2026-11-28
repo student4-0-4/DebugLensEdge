@@ -317,6 +317,16 @@ class FindingSpan:
     last_seen_us: int
 
 
+class FindingKind(StrEnum):
+    """What produced a finding."""
+
+    RULE = "rule"
+    """A detection rule: its conditions held for the evidence (ADR-012)."""
+
+    ANOMALY = "anomaly"
+    """An anomaly detector: the evidence deviates from the device's baseline (ADR-019)."""
+
+
 @dataclass(frozen=True, slots=True)
 class NewFinding:
     """A finding to record; its evidence is assigned when it is created."""
@@ -329,6 +339,7 @@ class NewFinding:
     first_seen_us: int
     last_seen_us: int
     created_at: datetime
+    kind: FindingKind = FindingKind.RULE
 
 
 @dataclass(frozen=True, slots=True)
@@ -349,6 +360,7 @@ class Finding:
     event_count: int
     created_at: datetime
     updated_at: datetime
+    kind: FindingKind = FindingKind.RULE
 
 
 @dataclass(frozen=True, slots=True)
@@ -867,6 +879,26 @@ class RuleWork(Protocol):
         """Remove these events from the evaluation queue."""
         ...
 
+    def baseline_values(
+        self, detector_id: str, event: PendingEvent, limit: int, since_us: int | None
+    ) -> list[float]:
+        """The device's latest readings of the anomaly detector before ``event``, oldest first.
+
+        Readings come before ``event`` by ``occurred_at`` (ties by event id);
+        at most ``limit``, and none that occurred before ``since_us`` when set.
+        """
+        ...
+
+    def record_sample(
+        self, detector_id: str, event: PendingEvent, value: float, assessment: str | None
+    ) -> None:
+        """Record the detector's reading in ``event`` and its assessment (once per event).
+
+        ``assessment`` is the JSON document of the reading's assessment, or
+        None while the baseline was too short for a verdict.
+        """
+        ...
+
 
 class FindingStore(Protocol):
     """Rule evaluation and the findings it records."""
@@ -893,6 +925,14 @@ class FindingStore(Protocol):
 
     def rule_activity(self) -> dict[str, RuleActivity]:
         """Finding counts and latest activity per rule id."""
+        ...
+
+    def finding_assessments(self, finding_id: str) -> dict[str, str]:
+        """The stored assessments of an anomaly finding's evidence, by event id."""
+        ...
+
+    def sample_counts(self) -> dict[str, int]:
+        """Readings recorded per anomaly detector id."""
         ...
 
     def count_findings(self, device_id: str | None = None) -> int:

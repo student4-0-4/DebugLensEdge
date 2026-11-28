@@ -12,6 +12,7 @@ import pytest
 from jsonschema import Draft202012Validator
 
 from debuglens import EventKind, SecurityCategory, SecurityOutcome, Severity
+from debuglens_api.anomalies.model import ALLOWED_SEVERITIES, Direction, Method
 from debuglens_api.rules import loader
 from debuglens_api.rules.loader import RuleError, parse_rule_document
 from debuglens_api.rules.model import FIELDS, OPERATORS_BY_KIND, ValueKind
@@ -45,6 +46,7 @@ def test_the_schema_is_a_valid_draft_2020_12_schema() -> None:
 
 def test_there_are_example_rule_files() -> None:
     assert [path.name for path in EXAMPLES] == [
+        "anomalies.toml",
         "authentication.toml",
         "device-health.toml",
         "hypotheses.toml",
@@ -58,7 +60,7 @@ def test_example_rule_files_conform_to_the_schema_and_load(path: Path) -> None:
 
     assert list(VALIDATOR.iter_errors(document)) == []
     content = parse_rule_document(document, path.name)
-    assert content.rules or content.hypotheses
+    assert content.rules or content.hypotheses or content.anomalies
 
 
 # -- the vocabulary is the same -------------------------------------------------
@@ -84,6 +86,42 @@ def test_the_rule_keys_are_the_same() -> None:
 
 def test_the_hypothesis_keys_are_the_same() -> None:
     assert set(DEFS["hypothesis"]["properties"]) == set(loader.HYPOTHESIS_KEYS)
+
+
+def test_the_anomaly_keys_are_the_same() -> None:
+    assert set(DEFS["anomaly"]["properties"]) == set(loader.ANOMALY_KEYS)
+    assert set(DEFS["anomalyMatch"]["properties"]) == set(loader.ANOMALY_MATCH_KEYS)
+
+
+def test_the_anomaly_choices_are_the_same() -> None:
+    properties = DEFS["anomaly"]["properties"]
+
+    assert properties["severity"]["enum"] == [s.value for s in ALLOWED_SEVERITIES]
+    assert properties["method"]["enum"] == [method.value for method in Method]
+    assert properties["direction"]["enum"] == [direction.value for direction in Direction]
+
+
+def test_the_anomaly_limits_are_the_same() -> None:
+    properties = DEFS["anomaly"]["properties"]
+
+    assert SCHEMA["properties"]["anomalies"]["maxItems"] == loader.MAX_ANOMALIES
+    assert (
+        properties["baseline_samples"]["minimum"],
+        properties["baseline_samples"]["maximum"],
+    ) == (loader.MIN_BASELINE_SAMPLES, loader.MAX_BASELINE_SAMPLES)
+    assert (properties["min_samples"]["minimum"], properties["min_samples"]["maximum"]) == (
+        loader.MIN_MIN_SAMPLES,
+        loader.MAX_BASELINE_SAMPLES,
+    )
+    assert properties["threshold"]["maximum"] == loader.MAX_ANOMALY_THRESHOLD
+    assert (
+        properties["max_age_seconds"]["minimum"],
+        properties["max_age_seconds"]["maximum"],
+    ) == (loader.MIN_MAX_AGE_SECONDS, loader.MAX_MAX_AGE_SECONDS)
+    assert properties["window_seconds"]["maximum"] == loader.MAX_WINDOW_SECONDS
+    assert properties["title"]["maxLength"] == loader.MAX_TITLE_LENGTH
+    assert properties["description"]["maxLength"] == loader.MAX_DESCRIPTION_LENGTH
+    assert DEFS["nonEmptyText"]["maxLength"] == loader.MAX_TEXT_LENGTH
 
 
 def test_the_match_fields_are_the_same() -> None:
@@ -234,6 +272,26 @@ def only_hypotheses(document: Document, *tables: dict[str, Any]) -> None:
     document["hypotheses"] = list(tables)
 
 
+def detector(**changes: object) -> dict[str, Any]:
+    """An anomaly table, with ``changes`` applied (a None value removes the key)."""
+    table: dict[str, Any] = {
+        "id": "contract.detector",
+        "title": "Contract detector",
+        "match": {"metric": "temperature"},
+    }
+    for key, value in changes.items():
+        if value is None:
+            table.pop(key, None)
+        else:
+            table[key] = value
+    return table
+
+
+def only_anomalies(document: Document, *tables: dict[str, Any]) -> None:
+    del document["rules"]
+    document["anomalies"] = list(tables)
+
+
 @pytest.mark.parametrize(
     "change",
     [
@@ -263,6 +321,30 @@ def only_hypotheses(document: Document, *tables: dict[str, Any]) -> None:
             ]
         ),
         lambda d: d.update(hypotheses=[relation(max_delay_seconds=1)]),
+        lambda d: d.update(anomalies=[detector()]),
+        lambda d: only_anomalies(d, detector(), detector(id="contract.second")),
+        lambda d: only_anomalies(
+            d,
+            detector(
+                description="Readings far from the device's own.",
+                severity="warning",
+                enabled=False,
+                method="ewma",
+                alpha=0.05,
+                baseline_samples=1000,
+                min_samples=1000,
+                threshold=1000,
+                direction="below",
+                min_deviation=0.5,
+                max_age_seconds=2_592_000,
+                window_seconds=86_400,
+                match={"metric": "wifi.rssi", "unit": "dBm", "name": "radio", "component": "fw"},
+            ),
+        ),
+        lambda d: only_anomalies(
+            d, detector(baseline_samples=5, min_samples=3, threshold=0.1, max_age_seconds=60)
+        ),
+        lambda d: only_anomalies(d, detector(severity="info", min_deviation=0, threshold=2)),
     ],
 )
 def test_both_accept_valid_documents(change: Callable[[Document], object]) -> None:
@@ -298,6 +380,31 @@ def test_both_accept_valid_documents(change: Callable[[Document], object]) -> No
         lambda d: match(d).update(name="a\x00b"),
         lambda d: match(d).update(name={}),
         lambda d: match(d).update(attributes=[{"name": "a"}]),
+        lambda d: d.update(anomalies=[]),
+        lambda d: only_anomalies(d, detector(id="Upper")),
+        lambda d: only_anomalies(d, detector(title=None)),
+        lambda d: only_anomalies(d, detector(match=None)),
+        lambda d: only_anomalies(d, detector(match={})),
+        lambda d: only_anomalies(d, detector(match={"unit": "Cel"})),
+        lambda d: only_anomalies(d, detector(match={"metric": ""})),
+        lambda d: only_anomalies(d, detector(match={"metric": "t", "colour": "red"})),
+        lambda d: only_anomalies(d, detector(severity="error")),
+        lambda d: only_anomalies(d, detector(severity="critical")),
+        lambda d: only_anomalies(d, detector(method="zscore")),
+        lambda d: only_anomalies(d, detector(direction="up")),
+        lambda d: only_anomalies(d, detector(baseline_samples=4)),
+        lambda d: only_anomalies(d, detector(baseline_samples=1001)),
+        lambda d: only_anomalies(d, detector(min_samples=2)),
+        lambda d: only_anomalies(d, detector(threshold=0)),
+        lambda d: only_anomalies(d, detector(threshold=1001)),
+        lambda d: only_anomalies(d, detector(threshold="high")),
+        lambda d: only_anomalies(d, detector(min_deviation=-1)),
+        lambda d: only_anomalies(d, detector(method="ewma", alpha=0)),
+        lambda d: only_anomalies(d, detector(method="ewma", alpha=1)),
+        lambda d: only_anomalies(d, detector(max_age_seconds=59)),
+        lambda d: only_anomalies(d, detector(window_seconds=0)),
+        lambda d: only_anomalies(d, detector(enabled="yes")),
+        lambda d: only_anomalies(d, detector(extra=1)),
         lambda d: match(d).update(attributes=[{"name": "A", "equals": 1}]),
         lambda d: match(d).update(attributes=[{"name": "a", "contains": 1}]),
         lambda d: match(d).update(attributes=[{"name": "a", "below": "1"}]),
@@ -335,6 +442,11 @@ def test_both_refuse_invalid_documents(change: Callable[[Document], object]) -> 
             attributes=[{"name": f"a{index}", "equals": index} for index in range(32)]
         ),
         lambda d: d.update(hypotheses=[relation(effect="contract.rule")]),
+        lambda d: only_anomalies(d, detector(baseline_samples=10, min_samples=11)),
+        lambda d: only_anomalies(d, detector(alpha=0.5)),
+        lambda d: only_anomalies(d, detector(method="mad", alpha=0.5)),
+        lambda d: only_anomalies(d, detector(threshold=float("nan"))),
+        lambda d: only_anomalies(d, detector(min_deviation=float("inf"))),
     ],
 )
 def test_the_loader_enforces_rules_beyond_the_schema(change: Callable[[Document], object]) -> None:

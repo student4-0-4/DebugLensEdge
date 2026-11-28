@@ -119,6 +119,12 @@ structural changes.
   capsule leaves without its entry. Entries never hold tokens, token hashes,
   event content, briefs, or AI answers. Devices and operators stay managed on
   the API host only.
+- Anomaly detection (ADR-019) lives in `debuglens_api/anomalies/`: detectors
+  are data (`[[anomalies]]` tables, part of the rule format, so the rule-format
+  rule above applies), the statistics are pure functions
+  (`anomalies/statistics.py`), and readings are assessed in each step of rule
+  evaluation, through the `RuleWork` port. Verdicts are deterministic, cite
+  their numbers, never state probabilities, and never exceed `warning`.
 - The OpenTelemetry receiver (ADR-018) lives in `debuglens_api/otlp/` and
   `api/v1/otlp.py`. It reads OTLP with the standard library: Ruff bans
   `opentelemetry` and `google.protobuf` imports in the API's source, and those

@@ -15,7 +15,7 @@ incident (see the [roadmap](../ROADMAP.md) for what is planned).
 | [`sdk/send_overheating_incident.py`](sdk/send_overheating_incident.py) | Sending a stalled fan, overheating, and application errors in one trace, to try correlation. |
 | [`otel/send_logs.py`](otel/send_logs.py)                 | Sending log records with the official OpenTelemetry SDK and OTLP/HTTP exporter (ADR-018). |
 | [`otel/export-logs-request.json`](otel/export-logs-request.json) | A sample OTLP/JSON log export request, to send without any OpenTelemetry library. |
-| [`rules/`](rules/)                                       | Example detection rules (rule format v1): authentication, security, device health, and hypothesis rules. |
+| [`rules/`](rules/)                                       | Example detection rules (rule format v1): authentication, security, device health, hypothesis rules, and anomaly detectors for temperature and CPU load. |
 | [`mqtt/publish_events.py`](mqtt/publish_events.py)       | Publishing events as a device to an MQTT broker, for the MQTT bridge.          |
 | [`sdk/check_installation.py`](sdk/check_installation.py) | Verifies that the `debuglens` SDK is installed and importable.                 |
 | [`events/v1/`](events/v1/)                               | Sample events for each kind (telemetry, log, security) in contract v1.0.       |

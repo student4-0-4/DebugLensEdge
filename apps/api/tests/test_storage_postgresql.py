@@ -158,6 +158,7 @@ def test_opening_creates_the_current_schema(postgresql: PostgresqlDatabase) -> N
         "hypotheses",
         "incident_aliases",
         "incidents",
+        "metric_samples",
         "operators",
         "rule_matches",
         "rule_queue",
@@ -177,6 +178,8 @@ def test_opening_creates_the_current_schema(postgresql: PostgresqlDatabase) -> N
         "analyses_by_status",
         "analysis_events_by_event",
         "audit_log_by_time",
+        "metric_samples_by_device_and_time",
+        "metric_samples_by_event",
     } <= {name for (name,) in indexes}
 
 
@@ -236,7 +239,7 @@ def test_a_version_1_database_is_migrated_and_keeps_its_data(
     with postgresql.connect() as connection:
         version = connection.execute("SELECT version FROM debuglens_schema").fetchall()
     assert version == [(SCHEMA_VERSION,)]
-    assert SCHEMA_VERSION == 5
+    assert SCHEMA_VERSION == 6
 
 
 def test_a_version_2_database_is_migrated_and_its_findings_are_correlated(

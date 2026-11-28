@@ -12,7 +12,7 @@ change.
 | HTTP API        | URL prefix `/api/v1`                   | New endpoints; new optional request fields; new response fields | Removing or renaming fields or endpoints; changing types or semantics: new `/api/v2` |
 | Event format    | `schema_version` and schema file name  | New optional members (minor version, e.g. `1.1`)         | Anything else: new `event-v2.schema.json`          |
 | MQTT topics     | Topic prefix `debuglens/v1`            | New topics beside `events`                               | Another layout or payload: new prefix `debuglens/v2` |
-| Rule format     | `format_version` and schema file name  | New optional keys, fields, and operators                 | Anything else: `format_version = 2` and `rules-v2.schema.json` |
+| Rule format     | `format_version` and schema file name  | New optional keys, fields, operators, and tables (such as `[[anomalies]]`) | Anything else: `format_version = 2` and `rules-v2.schema.json` |
 | Incident Capsule | `format_version` in `capsule.json` and schema file name | New optional members and new files       | Anything else: `format_version` 2 and `capsule-v2.schema.json` |
 | SDK Python API  | Package version (PEP 440)              | Additions                                                | Removals or signature changes (allowed in 0.x with a CHANGELOG entry) |
 
@@ -528,12 +528,41 @@ each rule's findings:
       "same_device": true,
       "source": "hypotheses.toml"
     }
+  ],
+  "anomaly_detectors": [
+    {
+      "rule_id": "health.temperature-anomaly",
+      "title": "Unusual temperature",
+      "description": "A temperature reading far from the device's own recent readings ...",
+      "severity": "notice",
+      "enabled": true,
+      "metric": "temperature",
+      "unit": "Cel",
+      "name": null,
+      "component": null,
+      "method": "mad",
+      "baseline_samples": 60,
+      "min_samples": 20,
+      "threshold": 3.5,
+      "direction": "both",
+      "min_deviation": 2.0,
+      "alpha": null,
+      "max_age_seconds": null,
+      "window_seconds": 900,
+      "source": "anomalies.toml",
+      "readings": 1440,
+      "finding_count": 1,
+      "last_finding_at": "2026-11-25T12:40:00.318211Z"
+    }
   ]
 }
 ```
 
 `rules_configured` is `false` when no rules directory is set
-(`DEBUGLENS_API_RULES_DIR`); `rules` and `hypothesis_rules` are then empty.
+(`DEBUGLENS_API_RULES_DIR`); `rules`, `hypothesis_rules`, and
+`anomaly_detectors` are then empty. `anomaly_detectors` lists the
+[anomaly detectors](#anomaly-detectors) with `readings`, the readings recorded
+for their baselines that are still stored; `alpha` is `null` for `mad`.
 Attribute conditions name their field `attributes.<name>`; `one_of` and
 `none_of` values are lists. `hypothesis_rules` lists the declared relations
 between rules ([hypothesis rules](#hypothesis-rules)). Rules cannot be changed
@@ -548,6 +577,7 @@ over HTTP.
   "findings": [
     {
       "finding_id": "019cb3a4-5b6c-7d8e-9f00-112233445566",
+      "kind": "rule",
       "rule_id": "auth.repeated-failures",
       "title": "Repeated authentication failures",
       "severity": "warning",
@@ -563,8 +593,12 @@ over HTTP.
 }
 ```
 
-A finding groups one rule's matching events on one device. `title` and
-`severity` are the rule's when the finding was created. `first_seen_at` and
+A finding groups one rule's matching events on one device. `kind` says what
+produced it: `rule`, a detection rule, or `anomaly`, an
+[anomaly detector](#anomaly-detectors) (its `rule_id` is the detector's id).
+Anomaly findings are statistical deviations from the device's own baseline,
+never more severe than `warning`, and never security detections on their
+own. `title` and `severity` are the rule's when the finding was created. `first_seen_at` and
 `last_seen_at` are the `occurred_at` of the earliest and latest evidence
 events; `event_count` counts the evidence events that are still stored (events
 deleted by retention or with their device leave the finding). `updated_at`
@@ -586,8 +620,32 @@ Unknown parameters and cursors that this API did not issue are answered with
 
 `200 OK` with the finding, as listed, plus `evidence`: up to 100 of its
 evidence events that are still stored, oldest `occurred_at` first, each as in
-`GET /api/v1/events` (`received_at` and `event`). An unknown or malformed
-finding id gets `404`.
+`GET /api/v1/events` (`received_at` and `event`) and with `anomaly`. For
+findings of kind `anomaly`, `anomaly` holds how the reading compared with its
+device's baseline when it was assessed; it is `null` otherwise:
+
+```json
+{
+  "method": "mad",
+  "value": 29.5,
+  "unit": "Cel",
+  "center": 21.0,
+  "scale": 0.2224,
+  "deviation": 8.5,
+  "score": 38.22,
+  "threshold": 3.5,
+  "samples": 20,
+  "direction": "both",
+  "min_deviation": 2.0,
+  "explanation": "The reading 29.5 Cel is 38.22 robust deviations above the median of the last 20 readings (21 Cel; one robust deviation is 0.2224 Cel). Readings more than 3.5 robust deviations above or below it are anomalous when they also differ by more than 2 Cel."
+}
+```
+
+`center` is the baseline's median (`mad`) or weighted mean (`ewma`), `scale`
+its spread (an estimate of its standard deviation; `0` when every baseline
+reading was equal, and `score` is then `null`), and `score` the deviation in
+units of the scale: never a probability. An unknown or malformed finding id
+gets `404`.
 
 #### `GET /api/v1/incidents`
 
@@ -953,7 +1011,8 @@ the format (TOML in its JSON form), and
 [`examples/rules/`](../../examples/rules/) holds examples. Rules are data: they
 are parsed, never executed, and no condition uses regular expressions. A file
 holds `format_version = 1` and one or more `[[rules]]` tables,
-[`[[hypotheses]]`](#hypothesis-rules) tables, or both.
+[`[[hypotheses]]`](#hypothesis-rules) tables, or
+[`[[anomalies]]`](#anomaly-detectors) tables.
 
 ```toml
 format_version = 1
@@ -1061,12 +1120,66 @@ finding started no later than the effect finding, and the effect finding
 started at most `max_delay_seconds` after the cause finding was last seen. Each
 effect finding is attributed to its closest preceding cause finding.
 
+### Anomaly detectors
+
+An `[[anomalies]]` table declares a statistical anomaly detector
+([ADR-019](../architecture/decisions/ADR-019-statistical-anomaly-detection.md)).
+It keeps a baseline per device, the device's latest readings of one telemetry
+metric, and turns a reading that deviates from it by more than the threshold
+into a finding of kind `anomaly`:
+
+```toml
+[[anomalies]]
+id = "health.temperature-anomaly"
+title = "Unusual temperature"
+severity = "notice"
+method = "mad"
+baseline_samples = 60
+min_samples = 20
+threshold = 3.5
+min_deviation = 2.0
+
+[anomalies.match]
+metric = "temperature"
+unit = "Cel"
+```
+
+| Key                | Required | Meaning                                                                 |
+| ------------------ | -------- | ----------------------------------------------------------------------- |
+| `id`               | yes      | Unique across all rules, hypothesis rules, and detectors.               |
+| `title`            | yes      | Up to 200 characters; findings carry it.                                |
+| `description`      | no       | Up to 2000 characters.                                                  |
+| `severity`         | no       | `info`, `notice` (default), or `warning`: a deviation alone is never an error. |
+| `enabled`          | no       | `false` lists the detector without evaluating it. Default `true`.      |
+| `method`           | no       | `mad` (default): the baseline's median and 1.4826 times its median absolute deviation (1.2533 times the mean absolute deviation when the MAD is 0). `ewma`: its exponentially weighted moving average and standard deviation. |
+| `baseline_samples` | no       | The device's latest readings that form the baseline, 5 to 1000. Default 60. |
+| `min_samples`      | no       | Baseline readings needed before any verdict (the cold start), 3 to `baseline_samples`. Default 20, or `baseline_samples` if smaller. |
+| `threshold`        | no       | Score above which a reading is anomalous: its deviation from the center in units of the scale, above 0 and at most 1000. Default 3.5. |
+| `direction`        | no       | `above`, `below`, or `both` (default): which deviations count.          |
+| `min_deviation`    | no       | Smallest absolute deviation that can be anomalous, in the metric's unit. Default 0. |
+| `alpha`            | no       | Smoothing factor of `ewma` only, between 0 and 1: the weight of each newer reading. Default 0.1. |
+| `max_age_seconds`  | no       | Baseline readings older than this, before the new reading, are left out, 60 to 2,592,000. Default: none. |
+| `window_seconds`   | no       | Anomalous readings of one device closer than this form one finding, 1 to 86,400. Default 900. |
+| `match.metric`     | yes      | The telemetry metric (`payload.metric`) to watch.                       |
+| `match.unit`, `match.name`, `match.component` | no | Only readings in this unit, of this event name, or from this source component. |
+
+A reading is anomalous when its score exceeds `threshold` on a watched side and
+its deviation exceeds `min_deviation`; when every baseline reading is equal, any
+deviation beyond `min_deviation` is. Readings are compared with the readings
+that occurred before them (by `occurred_at`), and anomalous readings stay in
+the baseline, so a lasting change becomes the new normal. Each anomalous
+reading makes or joins a finding (a threshold of one), and its assessment is
+stored with it (see `GET /api/v1/findings/{finding_id}`).
+
 ### Constraints beyond the JSON Schema
 
-- Rule ids are unique across all files of the directory, rules and hypothesis
-  rules together.
-- A hypothesis rule's `cause` and `effect` name two different rules of the
-  rule files.
+- Rule ids are unique across all files of the directory, rules, hypothesis
+  rules, and anomaly detectors together.
+- A hypothesis rule's `cause` and `effect` name two different rules or anomaly
+  detectors of the rule files.
+- An anomaly detector's `min_samples` is at most its `baseline_samples`, and
+  `alpha` is given only with `method = "ewma"`; the directory holds at most
+  200 anomaly detectors.
 - A rule has at most 32 conditions (fields and attributes together). The
   directory holds at most 500 rules and 500 hypothesis rules, in at most 200
   files of at most 256 KiB.
@@ -1083,10 +1196,10 @@ folder, `debuglens-capsule-<incident-id>/`, with:
 | File           | Content                                                                    |
 | -------------- | -------------------------------------------------------------------------- |
 | `capsule.json` | The manifest (the schema's root): `format` (`debuglens-incident-capsule`), `format_version` (1), `incident_id`, `exported_at`, `exported_by` (the operator), `producer`, `complete`, `contents` (counts), `omitted` (what the limits left out), `limits`, `files` (path, SHA-256, size, and media type of every other file), and `notice`. |
-| `incident.json` | `incident`, `findings`, `hypotheses`, and `trace_ids`, in the shapes of `GET /api/v1/incidents/{incident_id}` (schema `$defs/incident`). |
+| `incident.json` | `incident`, `findings`, `hypotheses`, and `trace_ids`, in the shapes of `GET /api/v1/incidents/{incident_id}` (schema `$defs/incident`). Anomaly findings also hold `assessments`: the assessment of each of their evidence readings in the capsule, with its `event_id` (schema `$defs/assessment`). |
 | `events.jsonl` | One JSON object per line, oldest `occurred_at` first: `received_at`, `event` (the stored document of the event contract v1.0, byte for byte as stored), and `finding_ids` (the capsule's findings it is evidence of; empty for trace context). Schema `$defs/eventLine`. |
-| `rules.json`   | `rules` and `hypothesis_rules`: the definitions that the findings and declared hypotheses refer to, as loaded when the capsule was exported, in the shapes of `GET /api/v1/rules` without their finding counts; and `missing_rule_ids`, those no longer loaded. Schema `$defs/rules`. |
-| `report.html`  | A readable report: summary, hypotheses in words with their cited events, findings, a timeline of up to 1,000 events, and the rule definitions. No scripts, no external resources, all content escaped, and a Content Security Policy that allows only its inline styles. Times are in UTC. |
+| `rules.json`   | `rules`, `hypothesis_rules`, and `anomaly_detectors`: the definitions that the findings and declared hypotheses refer to, as loaded when the capsule was exported, in the shapes of `GET /api/v1/rules` without their finding and reading counts; and `missing_rule_ids`, those no longer loaded. Schema `$defs/rules`. |
+| `report.html`  | A readable report: summary, hypotheses in words with their cited events, findings (anomaly findings labeled, with each anomalous reading explained), a timeline of up to 1,000 events, and the rule definitions. No scripts, no external resources, all content escaped, and a Content Security Policy that allows only its inline styles. Times are in UTC. |
 | `SHA256SUMS`   | `<sha256>  <file>` for every other file, as written by `sha256sum`; check with `sha256sum -c SHA256SUMS` in the folder. |
 
 - A capsule holds every stored evidence event of the incident's findings and

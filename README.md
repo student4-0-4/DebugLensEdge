@@ -12,7 +12,8 @@ optional and never required.
 > DebugLens Edge collects events from registered devices, over HTTP or through
 > an MQTT broker, and log records from applications that use OpenTelemetry
 > (OTLP/HTTP), stores them in SQLite or PostgreSQL on infrastructure you
-> control, turns them into findings with detection rules that you write, groups
+> control, turns them into findings with detection rules that you write and with
+> statistical anomaly detectors that learn each device's normal readings, groups
 > related findings into incidents with deterministic root-cause hypotheses that
 > cite their evidence, shows devices, events, rules, findings, and incidents to
 > signed-in operators, and exports an incident as an Incident Capsule: a ZIP
@@ -124,6 +125,7 @@ Read more in the [architecture overview](docs/architecture/overview.md), the
 | Retention per event kind (off unless configured), `debuglens-api devices delete` | Implemented |
 | PostgreSQL storage instead of SQLite (`DEBUGLENS_API_POSTGRESQL_URL`, optional extra `debuglens-api[postgresql]`) | Implemented |
 | Detection rules: TOML rule files, findings with evidence, `debuglens-api rules check` | Implemented |
+| Statistical anomaly detection: per-device baselines of a telemetry metric (rolling median and MAD, or EWMA), anomaly findings with their numbers and an explanation, never more severe than warning | Implemented |
 | Correlation: incidents by device, time, and trace context, with deterministic root-cause hypotheses (declared relations, trace order, time order) | Implemented |
 | Incident Capsule: one incident as a ZIP file (JSON documents, events as stored, offline report, SHA-256 checksums), exported from the dashboard or the API | Implemented |
 | Optional AI analysis: a summary and a ranking of an incident's hypotheses by a local Ollama model or Claude, citing evidence, after an operator reviews the redacted request (`DEBUGLENS_API_AI_PROVIDER`, off by default) | Implemented |
@@ -241,7 +243,8 @@ covers every command, the configuration variables (all optional, documented in
    (done), 7. **Incident Capsule** (done), 8. **Optional AI analysis** (done),
    9. **Operator roles and audit log** (done), 10. **Restart-safe SDK buffer**
    (done).
-11. **Release readiness** (in progress): OpenTelemetry log ingestion (done).
+11. **Release readiness** (in progress): OpenTelemetry log ingestion (done),
+    statistical anomaly detection (done).
 
 Details and non-goals are in [ROADMAP.md](ROADMAP.md).
 

@@ -7,14 +7,21 @@ API host; what they leave out is counted, so the capsule can say so.
 """
 
 import logging
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Final, Protocol
 
+from debuglens_api.anomalies.model import AnomalyDetector
 from debuglens_api.correlation.hypotheses import Hypothesis
 from debuglens_api.rules.model import HypothesisRule, Rule, RuleSet
-from debuglens_api.storage.base import Finding, Incident, StoredEvent, TraceEvent
+from debuglens_api.storage.base import (
+    Finding,
+    FindingKind,
+    Incident,
+    StoredEvent,
+    TraceEvent,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +59,10 @@ class CapsuleSource(Protocol):
         """The finding's evidence events that are still stored, oldest first."""
         ...
 
+    def finding_assessments(self, finding_id: str) -> dict[str, str]:
+        """The stored assessments of an anomaly finding's evidence, by event id."""
+        ...
+
     def trace_context(
         self, incident_id: str, start_us: int, end_us: int, trace_limit: int, event_limit: int
     ) -> tuple[list[str], list[TraceEvent]]:
@@ -82,6 +93,10 @@ class CapsuleContent:
             hypotheses.
         missing_rule_ids: Rules and hypothesis rules referred to but no longer
             loaded.
+        anomaly_detectors: Definitions of the anomaly detectors that produced
+            findings (ADR-019).
+        assessments: For anomaly findings, the stored assessment documents of
+            their evidence in the capsule, by finding id and event id.
         omitted_findings: Findings of the incident left out by the limits.
         omitted_evidence: Stored evidence events of the capsule's findings left
             out by the limits.
@@ -104,6 +119,8 @@ class CapsuleContent:
     trace_events_cut: bool
     exported_at: datetime
     exported_by: str
+    anomaly_detectors: tuple[AnomalyDetector, ...] = ()
+    assessments: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
 
     @property
     def complete(self) -> bool:
@@ -195,6 +212,19 @@ def assemble_capsule(
             break
     hypotheses = _hypotheses(store.hypotheses_of_incident(found), found)
     rules, relations, missing = _definitions(rule_set, findings, hypotheses)
+    detector_ids = {f.rule_id for f in findings if f.kind is FindingKind.ANOMALY}
+    detectors = tuple(d for d in rule_set.anomalies if d.rule_id in detector_ids)
+    missing = tuple(m for m in missing if m not in {d.rule_id for d in detectors})
+    in_capsule = {event.stored.position.event_id for event in collected.ordered()}
+    assessments = {
+        finding.finding_id: {
+            event_id: document
+            for event_id, document in store.finding_assessments(finding.finding_id).items()
+            if event_id in in_capsule
+        }
+        for finding in findings
+        if finding.kind is FindingKind.ANOMALY
+    }
     return CapsuleContent(
         incident=incident,
         findings=tuple(findings),
@@ -209,6 +239,8 @@ def assemble_capsule(
         trace_events_cut=trace_events_cut,
         exported_at=now,
         exported_by=exported_by,
+        anomaly_detectors=detectors,
+        assessments=assessments,
     )
 
 

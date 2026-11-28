@@ -237,7 +237,12 @@ def test_without_a_rules_directory_no_rules_are_listed(
     with TestClient(create_app(Settings())) as client:
         body = get(client, "/api/v1/rules", token).json()
 
-    assert body == {"rules_configured": False, "rules": [], "hypothesis_rules": []}
+    assert body == {
+        "rules_configured": False,
+        "rules": [],
+        "hypothesis_rules": [],
+        "anomaly_detectors": [],
+    }
 
 
 def test_invalid_rule_files_stop_the_application(tmp_path: Path) -> None:
