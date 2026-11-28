@@ -65,7 +65,8 @@ def _tracked_files() -> list[str]:
 
 def test_no_environment_or_key_files_are_tracked() -> None:
     forbidden = re.compile(
-        r"(^|/)\.env($|\.(?!example$))|\.(pem|key|p12|pfx)$|(^|/)mqtt-bridge-tokens\.toml$"
+        r"(^|/)\.env($|\.(?!(docker\.)?example$))|\.(pem|key|p12|pfx)$"
+        r"|(^|/)mqtt-bridge-tokens\.toml$"
     )
 
     offending = [name for name in _tracked_files() if forbidden.search(name)]

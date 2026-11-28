@@ -1,0 +1,10 @@
+# Mosquitto ACL of the "mqtt" profile of docker-compose.yml.
+#
+# The bridge reads every device's events. Each device user, named like its
+# DebugLens device id, may publish only to its own topic, so that no device
+# can send events in another device's name (docs/security/baseline.md).
+
+user debuglens-bridge
+topic read debuglens/v1/+/events
+
+pattern write debuglens/v1/%u/events

@@ -1,0 +1,141 @@
+# DebugLens Edge with Docker Compose: the API on PostgreSQL and the dashboard.
+#
+#   cp .env.docker.example .env        # then set POSTGRES_PASSWORD
+#   docker compose up --build --detach
+#   docker compose exec api debuglens-api operators add alice --role admin
+#
+# The dashboard is then at http://127.0.0.1:8080 and the API at
+# http://127.0.0.1:8000, on this machine only. The optional MQTT broker and
+# bridge start with `--profile mqtt`. docs/docker.md explains every step,
+# backups, upgrades, and putting a TLS-terminating reverse proxy in front.
+
+name: debuglens
+
+services:
+  postgres:
+    image: postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: debuglens
+      POSTGRES_USER: debuglens
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env (see .env.docker.example)}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    networks: [backend]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready --username=debuglens --dbname=debuglens"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    image: debuglens-api:local
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      # PostgreSQL in the container next to it. The connection stays on the
+      # private "backend" network of this file, so it is not encrypted; a
+      # PostgreSQL server on another machine needs a verified TLS connection
+      # instead (docs/docker.md).
+      DEBUGLENS_API_POSTGRESQL_URL: postgresql://debuglens@postgres:5432/debuglens?sslmode=disable
+      DEBUGLENS_API_POSTGRESQL_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env (see .env.docker.example)}
+      DEBUGLENS_API_POSTGRESQL_ALLOW_INSECURE: "true"
+      DEBUGLENS_API_RULES_DIR: /etc/debuglens/rules
+      DEBUGLENS_API_LOG_FORMAT: json
+      DEBUGLENS_API_INGEST_RATE_LIMIT_PER_MINUTE: ${DEBUGLENS_API_INGEST_RATE_LIMIT_PER_MINUTE:-120}
+      DEBUGLENS_API_OTLP_ENABLED: ${DEBUGLENS_API_OTLP_ENABLED:-true}
+      # More settings (retention, AI analysis, ...) go into a
+      # docker-compose.override.yml; see docs/docker.md.
+    volumes:
+      - ${DEBUGLENS_RULES_DIR:-./examples/rules}:/etc/debuglens/rules:ro
+    networks: [backend, frontend]
+    ports:
+      # Devices and tools on this machine reach the API here. Publish it on
+      # other interfaces only behind a TLS-terminating reverse proxy.
+      - "127.0.0.1:${DEBUGLENS_API_PORT:-8000}:8000"
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+
+  dashboard:
+    build:
+      context: .
+      dockerfile: apps/dashboard/Dockerfile
+    image: debuglens-dashboard:local
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    networks: [frontend]
+    ports:
+      - "127.0.0.1:${DEBUGLENS_DASHBOARD_PORT:-8080}:8080"
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+
+  # -- optional: an MQTT broker and the bridge (docker compose --profile mqtt) --
+  mosquitto:
+    profiles: [mqtt]
+    image: eclipse-mosquitto:2.0@sha256:6a332cc7a8dbe011cbc076180cbb76b37c6f0f55809682ea08e7980ef0112ad9
+    restart: unless-stopped
+    volumes:
+      - ./deploy/mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - ./deploy/mosquitto/acl:/mosquitto/config/acl:ro
+      - ${DEBUGLENS_MQTT_PASSWORD_FILE:-./deploy/mosquitto/passwd}:/mosquitto/config/passwd:ro
+      - mosquitto-data:/mosquitto/data
+    networks: [mqtt]
+    ports:
+      - "127.0.0.1:${DEBUGLENS_MQTT_PORT:-1883}:1883"
+
+  mqtt-bridge:
+    profiles: [mqtt]
+    build:
+      context: .
+      dockerfile: apps/mqtt-bridge/Dockerfile
+    image: debuglens-mqtt-bridge:local
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+      mosquitto:
+        condition: service_started
+    environment:
+      DEBUGLENS_BRIDGE_TOKENS_FILE: /run/debuglens/mqtt-bridge-tokens.toml
+      # The API and the broker run next to the bridge, on private networks of
+      # this file, so these connections are not encrypted (docs/docker.md).
+      DEBUGLENS_BRIDGE_API_URL: http://api:8000
+      DEBUGLENS_BRIDGE_API_ALLOW_INSECURE_HTTP: "true"
+      DEBUGLENS_BRIDGE_MQTT_HOST: mosquitto
+      DEBUGLENS_BRIDGE_MQTT_PORT: "1883"
+      DEBUGLENS_BRIDGE_MQTT_TLS: "false"
+      DEBUGLENS_BRIDGE_MQTT_USERNAME: ${DEBUGLENS_BRIDGE_MQTT_USERNAME:-debuglens-bridge}
+      DEBUGLENS_BRIDGE_MQTT_PASSWORD: ${DEBUGLENS_BRIDGE_MQTT_PASSWORD:-}
+      DEBUGLENS_BRIDGE_LOG_FORMAT: json
+    volumes:
+      - ${DEBUGLENS_BRIDGE_TOKENS_FILE:-./mqtt-bridge-tokens.toml}:/run/debuglens/mqtt-bridge-tokens.toml:ro
+    networks: [backend, mqtt]
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+
+networks:
+  backend:
+  frontend:
+  mqtt:
+
+volumes:
+  postgres-data:
+  mosquitto-data:

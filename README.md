@@ -187,6 +187,22 @@ See the [SDK guide](packages/python-sdk/README.md),
 [`examples/sdk/create_events.py`](examples/sdk/create_events.py), and
 [`examples/sdk/send_events.py`](examples/sdk/send_events.py).
 
+### With Docker Compose
+
+`docker-compose.yml` runs the API on PostgreSQL with the dashboard in front
+(and optionally an MQTT broker with the bridge), on this machine's loopback
+interface:
+
+```bash
+cp .env.docker.example .env     # then set POSTGRES_PASSWORD in .env
+docker compose up --build --detach
+docker compose exec api debuglens-api operators add alice --role admin
+```
+
+The [Docker guide](docs/docker.md) covers settings, the MQTT profile, TLS,
+backups, and upgrades. Building the images and running the Compose file have
+not been verified with Docker for this release yet (see the guide).
+
 ## Development
 
 Run the API and the dashboard in two terminals:
@@ -244,7 +260,8 @@ covers every command, the configuration variables (all optional, documented in
    9. **Operator roles and audit log** (done), 10. **Restart-safe SDK buffer**
    (done).
 11. **Release readiness** (in progress): OpenTelemetry log ingestion (done),
-    statistical anomaly detection (done).
+    statistical anomaly detection (done), container images and Docker Compose
+    (written; not yet verified with Docker).
 
 Details and non-goals are in [ROADMAP.md](ROADMAP.md).
 

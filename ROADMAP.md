@@ -172,13 +172,18 @@ only when its acceptance criteria are met and documented.
   and MAD, or EWMA), with a cold start, thresholds, and directions; anomalous
   readings become findings of kind `anomaly` with their numbers and an
   explanation, never more severe than warning.
+- Container images and Docker Compose, written: images for the API, the
+  dashboard (nginx, forwarding `/api/`), and the MQTT bridge, as unprivileged
+  users with read-only file systems; `docker-compose.yml` with PostgreSQL,
+  volumes, health checks, loopback-only ports, and an optional `mqtt` profile;
+  `docs/docker.md`. Building and running them with Docker is not yet verified.
 
 ## Cross-cutting work
 
 - Limiting operators to devices, and administering devices and operators over
   HTTP.
-- Packaging for deployment (container images, gateway-friendly builds, TLS
-  configuration).
+- Packaging for deployment: gateway-friendly builds and TLS configuration
+  (container images and Docker Compose are part of Phase 11).
 - Release process: versioning, signed artifacts, SBOM, PyPI publication of the
   SDK.
 

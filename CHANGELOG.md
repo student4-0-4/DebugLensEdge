@@ -287,6 +287,16 @@ are always listed here). Nothing has been released yet.
   detectors. The dashboard labels anomaly findings, shows the numbers behind
   each reading, and lists the detectors on the Rules page.
   `examples/rules/anomalies.toml` holds two example detectors.
+- Container images (`apps/api/Dockerfile`, `apps/dashboard/Dockerfile` with
+  `nginx.conf`, `apps/mqtt-bridge/Dockerfile`) and `docker-compose.yml`: the
+  API on PostgreSQL 17 with the dashboard in front, volumes, health checks,
+  ports on the host's loopback interface only, unprivileged users, read-only
+  root file systems, no capabilities, and an optional `mqtt` profile with
+  Mosquitto (users and a per-device ACL, `deploy/mosquitto/`) and the bridge.
+  The images install the exact versions and hashes of `uv.lock` and pin their
+  base images by digest; `.env.docker.example` and `docs/docker.md` describe
+  the setup, TLS through a reverse proxy, backups, and upgrades. Building and
+  running them with Docker has not been verified for this release.
 - `examples/otel/send_logs.py` sends a short MQTT outage through the official
   OpenTelemetry SDK and OTLP/HTTP exporter, and
   `examples/otel/export-logs-request.json` is a sample OTLP/JSON request;
@@ -373,6 +383,9 @@ are always listed here). Nothing has been released yet.
   exporters on even though an exporter is installed.
 - `device_token`, `authenticated_device`, and `enforce_rate_limit` in
   `debuglens_api.api.v1.events` are public, for the OTLP receiver.
+- The repository's hygiene test allows `.env.docker.example`, the Compose
+  settings template, besides `.env.example`; Dependabot also proposes updates
+  of the images' base images and of the Compose file's images.
 - A rule file may hold `[[anomalies]]` tables only; a file with none of the
   three kinds of tables is refused with "must hold at least one [[rules]],
   [[hypotheses]], or [[anomalies]] table", and a hypothesis that names an

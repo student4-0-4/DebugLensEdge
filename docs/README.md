@@ -9,6 +9,7 @@
 | [API and event contracts](api/contracts.md)                    | HTTP API v1, event contract v1.0, SDK public API.               |
 | [Security baseline](security/baseline.md)                      | Implemented controls, known gaps, rules for contributors.       |
 | [OpenTelemetry guide](opentelemetry.md)                        | Sending OpenTelemetry logs to DebugLens over OTLP/HTTP.         |
+| [Docker guide](docker.md)                                      | Running the API, dashboard, and MQTT bridge with Docker Compose. |
 | [Development guide](development.md)                            | Setup, commands, troubleshooting (PowerShell and POSIX shells). |
 
 Architecture decision records:

@@ -194,6 +194,10 @@ uv run debuglens-api rules check examples/rules  # validate rule files (DEBUGLEN
 # MQTT bridge (needs DEBUGLENS_BRIDGE_TOKENS_FILE and an MQTT broker)
 uv run debuglens-mqtt-bridge
 
+# Containers (docs/docker.md; .env from .env.docker.example)
+docker compose up --build --detach
+docker compose exec api debuglens-api operators add <name> --role admin
+
 # Python checks
 uv run ruff check .
 uv run ruff format --check .

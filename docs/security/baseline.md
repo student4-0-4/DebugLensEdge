@@ -82,6 +82,25 @@ DebugLens Edge is a **defensive** tool. These commitments hold in every phase:
   the telemetry tests check the declared dependencies and that environment
   variables cannot switch FastAPI's exporters on.
 
+**Container deployment** ([Docker guide](../docker.md))
+
+- The images run as unprivileged users; `docker-compose.yml` adds a read-only
+  root file system, drops every Linux capability, and sets
+  `no-new-privileges`. Images hold no configuration or secrets: the
+  PostgreSQL password comes from `.env` (ignored by Git), the bridge's tokens
+  and the broker's password file are mounted read-only at run time.
+- Every port is published on the host's loopback interface only; the guide
+  requires a TLS-terminating reverse proxy before anything is reachable from
+  other machines.
+- The images install the exact versions and hashes of `uv.lock`
+  (`pip install --require-hashes`), and pin their base images by digest.
+- Inside the Compose networks, PostgreSQL, the API, and the broker are
+  reached without TLS; the settings that allow it are explicit in the Compose
+  file and apply to its private networks only.
+- The dashboard's nginx sends a strict Content Security Policy (only its own
+  origin, no inline scripts, no framing) and `nosniff`, `no-referrer`, and
+  permission headers.
+
 **Device tokens and registration**
 
 - Devices are registered only by an operator on the API host

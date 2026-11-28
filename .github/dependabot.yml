@@ -34,6 +34,33 @@ updates:
       prefix: build
       include: scope
 
+  - package-ecosystem: docker
+    directories:
+      - /apps/api
+      - /apps/dashboard
+      - /apps/mqtt-bridge
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      container-images:
+        patterns: ["*"]
+    commit-message:
+      prefix: build
+
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      compose-images:
+        patterns: ["*"]
+    commit-message:
+      prefix: build
+
   - package-ecosystem: github-actions
     directory: /
     schedule:
