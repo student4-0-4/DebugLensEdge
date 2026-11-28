@@ -115,12 +115,21 @@ only when its acceptance criteria are met and documented.
 - `GET /api/v1/incidents/{incident_id}/capsule` for operators, every export
   logged, and an "Export capsule" button on the dashboard's incident page.
 
-## Phase 8: Optional AI adapters (Planned, next)
+## Phase 8: Optional AI analysis (Done)
 
-- Provider interface with a local model provider first; remote providers as an
-  explicit opt-in.
-- Redaction and data minimization before any data reaches a provider.
-- AI output labeled, evidence-citing, and advisory only.
+- An AI provider port with a local provider (a model on an Ollama server, through
+  the standard library) and a remote one (Claude through Anthropic's SDK, in
+  the optional extra `debuglens-api[anthropic]`); off unless
+  `DEBUGLENS_API_AI_PROVIDER` is set (ADR-015).
+- A minimized, redacted brief of an incident, with labels in place of ids,
+  bounded to 64 KiB. Operators review exactly what would be sent and approve it
+  by its SHA-256 digest.
+- Analyses run in the background and are stored with the exact request: a
+  summary and a ranking of the deterministic hypotheses, every statement citing
+  evidence that the API checks. They are labeled as AI-generated and advisory,
+  and deleted with the evidence they hold.
+- The AI analysis endpoints, and an "AI analysis" panel on the dashboard's
+  incident page.
 
 ## Cross-cutting work
 

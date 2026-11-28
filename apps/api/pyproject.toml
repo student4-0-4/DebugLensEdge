@@ -40,6 +40,12 @@ postgresql = [
   "psycopg[binary]>=3.3.9",
   "psycopg-pool>=3.3.3",
 ]
+# The remote AI provider (ADR-015): Claude through Anthropic's official SDK.
+# Installations that keep AI analysis off, or use a local Ollama model, need
+# none of it.
+anthropic = [
+  "anthropic>=2.8.0,<3",
+]
 
 [project.scripts]
 debuglens-api = "debuglens_api.cli:main"

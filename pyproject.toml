@@ -24,6 +24,9 @@ dev = [
   # The API's optional PostgreSQL support, so that its adapter is type-checked
   # and tested (the PostgreSQL tests need a server, see docs/development.md).
   "debuglens-api[postgresql]",
+  # The API's optional remote AI provider, so that its adapter is type-checked
+  # and tested (against a local stand-in for the Anthropic API, no network).
+  "debuglens-api[anthropic]",
   # Starlette's TestClient (used by the API tests) is built on httpx2.
   "httpx2>=2.16.2",
   "jsonschema>=4.26.0",

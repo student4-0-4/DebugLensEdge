@@ -3,15 +3,16 @@
 The HTTP API service of [DebugLens Edge](../../README.md), built with FastAPI
 and Pydantic v2.
 
-> **Status: Phase 7.** The service ingests event batches from registered
+> **Status: Phase 8.** The service ingests event batches from registered
 > devices, stores them in a local SQLite database or in PostgreSQL (validated
 > with the [Python SDK](../../packages/python-sdk/README.md)'s event model),
 > evaluates detection rules that turn stored events into findings, groups
 > related findings into incidents with root-cause hypotheses, lets signed-in
 > operators read devices, events, rules, findings, and incidents and export an
 > incident as an Incident Capsule, and deletes expired events when retention is
-> configured. Optional AI adapters are planned (see the
-> [roadmap](../../ROADMAP.md)) and intentionally do not exist yet.
+> configured. When an AI provider is configured (off by default), an operator
+> can have an incident summarized and its hypotheses ranked by a local Ollama
+> model or by Claude, after reviewing exactly what is sent.
 
 ## Endpoints
 
@@ -30,6 +31,11 @@ and Pydantic v2.
 | GET    | `/api/v1/incidents`        | operator | Lists incidents, newest first, by device and minimum severity. |
 | GET    | `/api/v1/incidents/{incident_id}` | operator | One incident with its findings, hypotheses, cited events, and trace context. |
 | GET    | `/api/v1/incidents/{incident_id}/capsule` | operator | The incident as an Incident Capsule: a ZIP file for sharing and offline review. |
+| GET    | `/api/v1/ai/provider`      | operator | Whether AI analysis is on, and which provider, model, and URL it uses. |
+| GET    | `/api/v1/incidents/{incident_id}/analysis-request` | operator | Exactly what an AI analysis of the incident would send, with its SHA-256 digest. Sends nothing. |
+| POST   | `/api/v1/incidents/{incident_id}/analyses` | operator | Requests an AI analysis, quoting the digest of the reviewed request; it runs in the background. |
+| GET    | `/api/v1/incidents/{incident_id}/analyses` | operator | The incident's AI analyses, newest first. |
+| GET    | `/api/v1/analyses/{analysis_id}` | operator | One AI analysis with the exact request that was sent and the raw answer. |
 | GET    | `/api/openapi.json`        | none     | OpenAPI document (development default only).        |
 | GET    | `/api/docs`                | none     | Swagger UI (development default only; loads its assets from a CDN). |
 
@@ -40,8 +46,9 @@ echo request input. The contracts are documented in
 [ADR-010](../../docs/architecture/decisions/ADR-010-operator-access-and-retention.md),
 [ADR-011](../../docs/architecture/decisions/ADR-011-postgresql-storage.md),
 [ADR-012](../../docs/architecture/decisions/ADR-012-detection-rules.md),
-[ADR-013](../../docs/architecture/decisions/ADR-013-correlation-and-hypotheses.md), and
-[ADR-014](../../docs/architecture/decisions/ADR-014-incident-capsule.md).
+[ADR-013](../../docs/architecture/decisions/ADR-013-correlation-and-hypotheses.md),
+[ADR-014](../../docs/architecture/decisions/ADR-014-incident-capsule.md), and
+[ADR-015](../../docs/architecture/decisions/ADR-015-ai-incident-analysis.md).
 
 ## Running
 
@@ -243,6 +250,64 @@ people who may see that content.** The format is specified in
 [docs/api/contracts.md](../../docs/api/contracts.md#incident-capsule-format-v1)
 and [ADR-014](../../docs/architecture/decisions/ADR-014-incident-capsule.md).
 
+## AI analysis (optional)
+
+AI analysis is off unless `DEBUGLENS_API_AI_PROVIDER` names a provider. When it
+is on, an operator can ask a model to summarize an incident and rank its
+hypotheses. Every statement cites the findings and events it rests on, and the
+API checks the citations. The answer is advice: the deterministic hypotheses
+stay as they are, and nothing acts on it.
+
+| Provider    | Where the model runs | Settings |
+| ----------- | -------------------- | -------- |
+| `ollama`    | On an Ollama server that you run (default `http://127.0.0.1:11434`) | `DEBUGLENS_API_AI_MODEL` (required, a model pulled with `ollama pull`), `DEBUGLENS_API_AI_OLLAMA_URL` |
+| `anthropic` | Claude, Anthropic's remote service: the brief leaves the installation | `DEBUGLENS_API_AI_ANTHROPIC_API_KEY` (required), `DEBUGLENS_API_AI_MODEL` (default `claude-opus-5-5`), `DEBUGLENS_API_AI_ANTHROPIC_URL`; needs `pip install "debuglens-api[anthropic]"` |
+
+```bash
+ollama pull llama3.2
+DEBUGLENS_API_AI_PROVIDER=ollama DEBUGLENS_API_AI_MODEL=llama3.2 uv run debuglens-api
+```
+
+```powershell
+ollama pull llama3.2
+$env:DEBUGLENS_API_AI_PROVIDER = 'ollama'; $env:DEBUGLENS_API_AI_MODEL = 'llama3.2'
+uv run debuglens-api
+```
+
+How it works:
+
+- **Review first.** The incident page of the dashboard (or
+  `GET .../analysis-request`) shows exactly what would be sent: the
+  instructions, the brief, and the JSON Schema of the answer, with the request's
+  SHA-256 digest. Requesting the analysis quotes that digest; if the incident
+  changed in the meantime, nothing is sent and the operator reviews again.
+- **A minimized, redacted brief.** Up to 40 findings, the hypotheses, and up to
+  60 events reduced to their essentials (names, severities, times, messages,
+  metrics, security actions and outcomes, up to 16 attributes) after the SDK's
+  default redactor, at most 64 KiB. Labels such as `F1` and `E1` replace the
+  ids of events, findings, incidents, and traces (device and rule ids are
+  kept); stack traces, SDK details, and span ids are never sent.
+- **Background work, bounded.** Analyses run one at a time with a timeout
+  (`DEBUGLENS_API_AI_TIMEOUT_SECONDS`, default 300). Each incident has at most
+  one waiting analysis, and at most 20 wait in all; the 20 newest analyses of
+  each incident are kept. Requests that are waiting when AI analysis is
+  switched off, or when the provider or model changes, are not sent.
+- **Stored and deleted with the evidence.** An analysis keeps the exact request
+  and the raw answer, so that anyone can check what was sent and said. It is
+  deleted with its incident, with any device whose events it holds, and by
+  retention once one of its events is deleted.
+
+Ollama can also run hosted "cloud models" through the same local API; start it
+with `OLLAMA_NO_CLOUD=1` to keep every request on your hardware. A provider URL
+on another machine must use HTTPS unless `DEBUGLENS_API_AI_ALLOW_INSECURE=true`.
+Proxy settings from the environment are not used, and redirects are not
+followed. The Anthropic API key is passed to the SDK explicitly: keys in the
+environment (such as `ANTHROPIC_API_KEY`) are never used. If Claude declines a
+request, Anthropic's server-side fallback may answer it with another of its
+models; the analysis records which model answered. The details are in
+[docs/api/contracts.md](../../docs/api/contracts.md#ai-analysis-of-incidents) and
+[ADR-015](../../docs/architecture/decisions/ADR-015-ai-incident-analysis.md).
+
 ## Retention
 
 Events are kept until they are deleted, unless a retention period is set for
@@ -274,6 +339,13 @@ All settings come from environment variables prefixed with `DEBUGLENS_API_`
 | `DEBUGLENS_API_CORRELATION_WINDOW_SECONDS` | `1800` (60 to 86400): one device's findings at most this far apart share an incident |
 | `DEBUGLENS_API_INGEST_RATE_LIMIT_PER_MINUTE` | `120` requests per device and minute    |
 | `DEBUGLENS_API_RETENTION_DAYS_TELEMETRY`, `..._LOG`, `..._SECURITY` | unset: keep events of that kind |
+| `DEBUGLENS_API_AI_PROVIDER`          | unset: AI analysis is off (`ollama` or `anthropic`) |
+| `DEBUGLENS_API_AI_MODEL`             | required for `ollama`; `claude-opus-5-5` for `anthropic` |
+| `DEBUGLENS_API_AI_OLLAMA_URL`        | `http://127.0.0.1:11434`                        |
+| `DEBUGLENS_API_AI_ANTHROPIC_URL`     | `https://api.anthropic.com`                     |
+| `DEBUGLENS_API_AI_ANTHROPIC_API_KEY` | unset (required for `anthropic`; never logged)  |
+| `DEBUGLENS_API_AI_TIMEOUT_SECONDS`   | `300` (10 to 3600)                              |
+| `DEBUGLENS_API_AI_ALLOW_INSECURE`    | `false`: provider URLs on other machines need HTTPS |
 
 Invalid configuration stops the server at startup with a message naming the
 offending variable. Wildcard CORS origins are always rejected.
@@ -292,9 +364,14 @@ hypothesis rules; each new finding is logged as `finding created` with its
 rule, device, and number of evidence events, and correlation logs
 `incident created` and `incidents merged` with incident ids. Every capsule
 export is logged as `capsule exported` with the operator's name, the incident
-id, and counts. Client addresses,
-query strings, headers, bodies, tokens, trace ids, and event content are never
-logged.
+id, and counts. AI analysis logs `AI analysis request reviewed`,
+`AI analysis requested`, `AI analysis started`, `AI analysis completed` or
+`AI analysis failed` (with the reason), and `AI analysis read`, with the
+operator, incident, and analysis ids, the provider and model, sizes, and
+durations. The loggers of the Anthropic SDK and its HTTP client are capped at
+warnings, because at debug level they would log request bodies. Client
+addresses, query strings, headers, bodies, tokens, trace ids, event content,
+briefs, and AI answers are never logged.
 
 ## Exposing the API
 

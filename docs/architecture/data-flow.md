@@ -8,8 +8,41 @@ exist. The decisions behind the flow are recorded in
 stored data in [ADR-010](decisions/ADR-010-operator-access-and-retention.md);
 detection rules and findings in
 [ADR-012](decisions/ADR-012-detection-rules.md); incidents and hypotheses in
-[ADR-013](decisions/ADR-013-correlation-and-hypotheses.md); and exporting an
-incident in [ADR-014](decisions/ADR-014-incident-capsule.md).
+[ADR-013](decisions/ADR-013-correlation-and-hypotheses.md); exporting an
+incident in [ADR-014](decisions/ADR-014-incident-capsule.md); and the optional
+AI analysis in [ADR-015](decisions/ADR-015-ai-incident-analysis.md).
+
+## AI analysis of an incident (implemented, Phase 8, optional)
+
+Only when a provider is configured, and only when an operator asks: the
+operator reviews exactly what would be sent, approves it by its digest, and
+reads the checked answer later.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant O as Operator (dashboard)
+    participant A as API
+    participant DB as Database
+    participant W as AI worker (background)
+    participant P as Provider (Ollama or Anthropic)
+
+    O->>A: GET .../incidents/{incident_id}/analysis-request
+    A->>DB: read the incident, findings, hypotheses, events (bounded)
+    Note over A: build the brief: essentials only, SDK redactor,<br/>labels instead of ids, at most 64 KiB
+    A-->>O: 200 the exact request body and its SHA-256 digest
+    O->>A: POST .../incidents/{incident_id}/analyses {"request_sha256"}
+    Note over A: build the request again: if the digest differs,<br/>409 request_changed, nothing is stored or sent
+    A->>DB: store the analysis (pending) with the exact request
+    A-->>O: 202 pending
+    W->>DB: claim the oldest pending analysis
+    W->>P: the stored request, exactly as approved
+    P-->>W: an answer (JSON in the requested shape)
+    Note over W: check the answer: citations must name labels<br/>that were sent; map them back to ids
+    W->>DB: store the checked result and the raw answer
+    O->>A: GET .../incidents/{incident_id}/analyses (polls)
+    A-->>O: the analysis, labeled as AI-generated advice
+```
 
 ## Exporting an incident (implemented, Phase 7)
 
@@ -244,8 +277,9 @@ same-origin production topology locally.
 
 Stages 1 to 5 exist (buffering, ingestion, and storage since Phase 3), with
 the limits noted below, and so do stage 6 (detection rules, Phase 5), stage 7
-(correlation, Phase 6), and stage 9, which lists devices, events, rules,
-findings, and incidents (Phases 4 to 6); stage 8 is planned.
+(correlation, Phase 6), stage 8 (optional AI analysis on request, Phase 8),
+and stage 9, which lists devices, events, rules, findings, incidents, and
+analyses (Phases 4 to 8).
 
 ```mermaid
 flowchart LR
@@ -264,11 +298,12 @@ flowchart LR
         findings[("Findings")]
         correlation["Correlation<br/>(time, device, trace)"]
         hypotheses[("Incident hypotheses<br/>with evidence references")]
-        ai["AI enrichment<br/>(optional, advisory)"]
+        ai["AI analysis<br/>(optional, on request, advisory)"]
         api["Query API (/api/v1)"]
 
         ingest --> store --> rules --> findings --> correlation --> hypotheses
-        hypotheses -.-> ai -.-> hypotheses
+        hypotheses -. "redacted brief" .-> ai
+        ai -. "ranking, never a change" .-> api
         store --> api
         findings --> api
         hypotheses --> api
@@ -310,9 +345,11 @@ flowchart LR
    events (`parent_event_id`). Each incident gets deterministic root-cause
    hypotheses (declared relations between rules, trace order, time order) that
    reference the exact events and findings that support them.
-8. **Enrich (optional).** If an operator enables an AI adapter, it may
-   summarize or rank hypotheses. Its output is labeled as AI-generated, must
-   cite evidence, and never triggers actions.
+8. **Enrich (optional).** If an AI provider is configured, an operator can
+   have an incident summarized and its hypotheses ranked, after reviewing the
+   exact request. The answer is labeled as AI-generated, its citations are
+   checked against what was sent, it never changes the hypotheses, and it
+   never triggers actions ([ADR-015](decisions/ADR-015-ai-incident-analysis.md)).
 9. **Present.** The dashboard reads everything through the versioned query API.
 
 ## Invariants
@@ -340,4 +377,5 @@ These hold for every stage, today and in the future:
 | Findings     | Implemented: kept until their device is deleted. Events deleted by retention leave a finding's evidence; the finding stays and shows how many evidence events remain. Findings have no retention of their own yet. |
 | Incidents    | Implemented: kept until a device whose findings they hold is deleted. Retention removes evidence and trace context, not incidents or hypotheses; a hypothesis keeps a snapshot of its cause event. Incidents have no retention of their own yet. |
 | Export       | Implemented: operators export an incident as an Incident Capsule (a ZIP file with its findings, hypotheses, evidence and trace events as stored, rule definitions, an offline report, and checksums). Every export is logged. Once shared, a capsule is outside the installation's retention and access control. |
+| AI analyses  | Implemented: stored with the exact request (a redacted brief) and the raw answer; the 20 newest per incident are kept. Deleted with their incident, with any device whose events they hold, and by retention once one of their events is deleted. A request sent to a remote provider is outside the installation's retention from then on. |
 | Access       | Implemented: through the API with an operator token only; the dashboard never reads storage directly. |

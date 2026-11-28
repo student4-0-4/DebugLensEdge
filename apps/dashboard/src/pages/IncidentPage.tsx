@@ -14,6 +14,7 @@ import {
   describeHypothesis,
   joinWords,
 } from '../features/incidents/describeHypothesis'
+import { AiAnalysisPanel } from '../features/ai-analysis/AiAnalysisPanel'
 import { CapsuleExport } from '../features/incidents/CapsuleExport'
 import { countOf, deviceList, incidentHeadline } from '../features/incidents/describeIncident'
 import { severityTone } from '../features/operator-session/eventSummary'
@@ -148,6 +149,7 @@ function IncidentDetails({ incident, requestedId }: IncidentDetailsProps) {
           </ol>
         )}
       </Panel>
+      <AiAnalysisPanel incident={incident} findings={findings} />
       <Panel title="Findings" description="The findings this incident holds, earliest first.">
         <ol className="space-y-3" aria-label="Findings of this incident">
           {incident.findings.map((finding) => (

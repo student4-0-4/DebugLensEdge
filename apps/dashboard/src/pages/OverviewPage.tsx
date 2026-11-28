@@ -81,9 +81,10 @@ const capabilities: readonly Capability[] = [
       'Exports an incident with its evidence, hypotheses, and an offline report as a ZIP file.',
   },
   {
-    name: 'Optional AI adapters',
-    status: 'planned',
-    detail: 'Advisory summaries of incidents; never required, off by default.',
+    name: 'Optional AI analysis',
+    status: 'available',
+    detail:
+      'Off by default: a local Ollama model or Claude summarizes an incident and ranks its hypotheses, citing evidence, after an operator reviews what is sent.',
   },
 ]
 
@@ -106,7 +107,7 @@ export function OverviewPage() {
         <ApiHealthPanel className="xl:col-span-3" />
         <Panel
           title="Release capabilities"
-          description="What this release (Phase 7: Incident Capsule) provides."
+          description="What this release (Phase 8: optional AI analysis) provides."
           className="xl:col-span-2"
         >
           <ul className="divide-y divide-line">

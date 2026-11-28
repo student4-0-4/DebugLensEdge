@@ -8,7 +8,7 @@ logs, and security-relevant events into **evidence-backed incident
 hypotheses**. It runs entirely on infrastructure you control. AI assistance is
 optional and never required.
 
-> **Project status: Phase 7, Incident Capsule.**
+> **Project status: Phase 8, optional AI analysis.**
 > DebugLens Edge collects events from registered devices, over HTTP or through
 > an MQTT broker, stores them in SQLite or PostgreSQL on infrastructure you
 > control, turns them into findings with detection rules that you write, groups
@@ -19,7 +19,10 @@ optional and never required.
 > event contract (v1.0), a Python SDK that builds, validates, redacts, and
 > delivers events, an API that authenticates devices and operators, stores each
 > event once, evaluates rule files and correlates findings locally, and deletes
-> expired events when configured, an MQTT bridge, and a dashboard. It has no AI.
+> expired events when configured, an MQTT bridge, and a dashboard. Optionally,
+> and only when an operator asks after reviewing what is sent, a local Ollama
+> model or Claude summarizes an incident and ranks its hypotheses, citing the
+> evidence; AI analysis is off unless configured.
 > See [Current status](#current-status) and the [roadmap](ROADMAP.md).
 
 ## The problem
@@ -43,9 +46,10 @@ without the evidence behind them.
   platform and useful on its own.
 - **Local-first and private.** Everything runs on your gateway, server, or
   workstation. Nothing leaves the installation unless you configure it to.
-- **Optional AI.** Deterministic rules and correlation work without AI. AI
-  providers can be plugged in behind an adapter, advise only, and are off by
-  default.
+- **Optional AI.** Deterministic rules and correlation work without AI. An
+  AI provider (a local Ollama model, or Claude) can summarize an incident and
+  rank its hypotheses, citing evidence. It is off by default, sees only a
+  redacted brief that an operator reviews first, and only advises.
 - **Defensive only.** DebugLens Edge observes. It does not scan networks, send
   commands to devices, or change systems automatically.
 
@@ -62,7 +66,7 @@ flowchart LR
     api --> findings[("Findings")]
     findings --> incidents[("Incidents and<br/>hypotheses")]
     incidents --> capsule["Incident Capsule<br/>(ZIP export)"]
-    incidents -. "planned" .-> ai["Optional AI"]
+    incidents -. "on request,<br/>redacted brief" .-> ai["Optional AI analysis<br/>(Ollama or Claude)"]
     dashboard["Web dashboard<br/>(React)"] -- "HTTP /api/v1" --> api
 ```
 
@@ -113,7 +117,7 @@ Read more in the [architecture overview](docs/architecture/overview.md), the
 | Detection rules: TOML rule files, findings with evidence, `debuglens-api rules check` | Implemented |
 | Correlation: incidents by device, time, and trace context, with deterministic root-cause hypotheses (declared relations, trace order, time order) | Implemented |
 | Incident Capsule: one incident as a ZIP file (JSON documents, events as stored, offline report, SHA-256 checksums), exported from the dashboard or the API | Implemented |
-| Optional AI adapters                         | Planned                         |
+| Optional AI analysis: a summary and a ranking of an incident's hypotheses by a local Ollama model or Claude, citing evidence, after an operator reviews the redacted request (`DEBUGLENS_API_AI_PROVIDER`, off by default) | Implemented |
 | Operator roles and an audit log              | Planned. **Every operator can read all data, and the API has no built-in TLS: do not expose it beyond trusted networks without a TLS-terminating reverse proxy.** |
 
 The Devices, Events, Findings, Incidents, and Rules pages show stored data to
@@ -223,7 +227,7 @@ covers every command, the configuration variables (all optional, documented in
    readiness, retention, devices and events in the dashboard; **4b.
    PostgreSQL** (done): optional PostgreSQL storage.
 5. **Detection rules** (done), 6. **Correlation and incident hypotheses**
-   (done), 7. **Incident Capsule** (done), 8. **Optional AI adapters** (next).
+   (done), 7. **Incident Capsule** (done), 8. **Optional AI analysis** (done).
 
 Details and non-goals are in [ROADMAP.md](ROADMAP.md).
 

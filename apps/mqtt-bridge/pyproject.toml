@@ -51,6 +51,7 @@ include = ["/src", "/tests"]
 extend = "../../pyproject.toml"
 
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
+"anthropic".msg = "The MQTT bridge has no AI code; AI analysis lives in the API (ADR-015)."
 "debuglens_api".msg = "The MQTT bridge reaches the API over HTTP only (ADR-009)."
 "fastapi".msg = "The MQTT bridge reaches the API over HTTP only (ADR-009)."
 "psycopg".msg = "The MQTT bridge never touches the API's storage (ADR-009)."

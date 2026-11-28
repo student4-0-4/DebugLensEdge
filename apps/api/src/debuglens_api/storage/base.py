@@ -386,6 +386,144 @@ class TraceEvent:
     finding_ids: tuple[str, ...]
 
 
+class AnalysisStatus(StrEnum):
+    """Where an AI analysis of an incident stands (ADR-015)."""
+
+    PENDING = "pending"
+    """Requested, and waiting for the background worker."""
+    RUNNING = "running"
+    """Sent to the provider, and waiting for its answer."""
+    COMPLETED = "completed"
+    """Answered with at least one statement that passed the checks."""
+    FAILED = "failed"
+    """Not answered usably; the analysis says why."""
+
+
+WAITING_STATUSES: Final = (AnalysisStatus.PENDING, AnalysisStatus.RUNNING)
+"""Statuses of analyses that have not ended yet."""
+
+MAX_WAITING_ANALYSES: Final = 20
+"""Analyses that may wait (pending or running) at once, across all incidents."""
+
+MAX_KEPT_ANALYSES: Final = 20
+"""Analyses kept per incident: the newest."""
+
+
+class AnalysisRefusal(StrEnum):
+    """Why an analysis cannot be recorded."""
+
+    INCIDENT_GONE = "incident_gone"
+    """The incident no longer exists."""
+    EVIDENCE_GONE = "evidence_gone"
+    """An event that the request holds is no longer stored."""
+    IN_PROGRESS = "in_progress"
+    """The incident already has an analysis that has not ended."""
+    QUEUE_FULL = "queue_full"
+    """:data:`MAX_WAITING_ANALYSES` analyses are waiting already."""
+
+
+class AnalysisRefusedError(StoreError):
+    """An analysis cannot be recorded; :attr:`reason` says why."""
+
+    def __init__(self, reason: AnalysisRefusal) -> None:
+        super().__init__(reason.value)
+        self.reason = reason
+
+
+@dataclass(frozen=True, slots=True)
+class NewAnalysis:
+    """An AI analysis to record, with the exact request an operator approved.
+
+    Attributes:
+        analysis_id: The analysis's id (a UUID that grows with time).
+        incident_id: The analyzed incident.
+        provider: The provider's name (``ollama`` or ``anthropic``).
+        model: The model asked.
+        url: Where the request is sent.
+        requested_by: The name of the operator who requested it.
+        requested_at: When it was requested.
+        incident_updated_at: When the incident had last changed at that time.
+        request: The exact request body (JSON).
+        request_sha256: The SHA-256 digest of ``request`` encoded as UTF-8, in hex.
+        labels: What the labels of the request's brief stand for (JSON).
+        event_ids: The stored events whose content the request holds.
+    """
+
+    analysis_id: str
+    incident_id: str
+    provider: str
+    model: str
+    url: str
+    requested_by: str
+    requested_at: datetime
+    incident_updated_at: datetime
+    request: str
+    request_sha256: str
+    labels: str
+    event_ids: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Analysis:
+    """A recorded AI analysis, without its request and the provider's raw answer.
+
+    ``result`` is the checked answer (JSON) of a completed analysis; ``error``
+    says why a failed one failed.
+    """
+
+    analysis_id: str
+    incident_id: str
+    status: AnalysisStatus
+    provider: str
+    model: str
+    url: str
+    requested_by: str
+    requested_at: datetime
+    incident_updated_at: datetime
+    request_sha256: str
+    request_bytes: int
+    started_at: datetime | None
+    completed_at: datetime | None
+    answered_by: str | None
+    result: str | None
+    error: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class AnalysisDetail:
+    """A recorded AI analysis with its exact request, its labels, and the raw answer."""
+
+    analysis: Analysis
+    request: str
+    labels: str
+    output: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class ClaimedAnalysis:
+    """An analysis the worker started: what to send, and what the brief's labels stand for."""
+
+    analysis_id: str
+    provider: str
+    model: str
+    url: str
+    request: str
+    labels: str
+    started_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class AnalysisOutcome:
+    """How an analysis ended: :attr:`AnalysisStatus.COMPLETED` or :attr:`AnalysisStatus.FAILED`."""
+
+    status: AnalysisStatus
+    completed_at: datetime
+    answered_by: str | None = None
+    output: str | None = None
+    result: str | None = None
+    error: str | None = None
+
+
 class DeviceStore(Protocol):
     """Registered devices and the hashes of their tokens."""
 
@@ -406,6 +544,7 @@ class DeviceStore(Protocol):
 
         The incidents that its findings belong to are deleted as well; the
         other findings of those incidents are queued for correlation again.
+        The AI analyses whose requests hold any of its events are deleted too.
         Raises :class:`UnknownDeviceError`.
         """
         ...
@@ -474,7 +613,11 @@ class EventStore(Protocol):
         ...
 
     def delete_events_received_before(self, kind: EventKind, cutoff: datetime) -> int:
-        """Delete events of ``kind`` received before ``cutoff``; return how many."""
+        """Delete events of ``kind`` received before ``cutoff``; return how many.
+
+        Afterwards, the AI analyses whose requests hold an event that is no
+        longer stored are deleted too.
+        """
         ...
 
 
@@ -612,7 +755,7 @@ class CorrelationWork(Protocol):
         """Move the findings of the ``merged`` incidents into ``survivor`` and delete them.
 
         Their ids, and the ids that were aliases of them, become aliases of
-        ``survivor``.
+        ``survivor``; their AI analyses move to ``survivor``.
         """
         ...
 
@@ -690,8 +833,62 @@ class IncidentStore(Protocol):
         ...
 
 
-class Store(DeviceStore, OperatorStore, EventStore, FindingStore, IncidentStore, Protocol):
-    """A storage backend for devices, operators, events, findings, and incidents."""
+class AnalysisStore(Protocol):
+    """AI analyses of incidents and the exact requests they were sent with (ADR-015)."""
+
+    def add_analysis(self, analysis: NewAnalysis) -> None:
+        """Record a pending analysis, and keep the incident's :data:`MAX_KEPT_ANALYSES` newest.
+
+        Raises:
+            AnalysisRefusedError: If the incident no longer exists, an event
+                that the request holds is no longer stored, the incident
+                already has an analysis that has not ended, or
+                :data:`MAX_WAITING_ANALYSES` analyses are waiting.
+        """
+        ...
+
+    def analyses_of_incident(self, incident_id: str, limit: int) -> list[Analysis]:
+        """The incident's analyses, newest first."""
+        ...
+
+    def get_analysis(self, analysis_id: str) -> AnalysisDetail | None:
+        """The analysis with this id, with its request and the raw answer, if any."""
+        ...
+
+    def fail_stale_analyses(self, started_before: datetime, error: str, now: datetime) -> int:
+        """Mark analyses running since before ``started_before`` as failed; return how many."""
+        ...
+
+    def fail_waiting_analyses(self, error: str, now: datetime) -> int:
+        """Mark every analysis that has not ended as failed; return how many."""
+        ...
+
+    def claim_analysis(self, now: datetime) -> ClaimedAnalysis | None:
+        """Start the oldest pending analysis, if any: it is running from ``now``."""
+        ...
+
+    def finish_analysis(
+        self, analysis_id: str, started_at: datetime, outcome: AnalysisOutcome
+    ) -> bool:
+        """Record how a running analysis ended.
+
+        Returns:
+            False, and changes nothing, if the analysis is no longer running
+            from ``started_at`` (it was marked failed as stale meanwhile).
+        """
+        ...
+
+
+class Store(
+    DeviceStore,
+    OperatorStore,
+    EventStore,
+    FindingStore,
+    IncidentStore,
+    AnalysisStore,
+    Protocol,
+):
+    """A storage backend for devices, operators, events, findings, incidents, and analyses."""
 
     def check(self) -> None:
         """Verify that the store can be used. Raises :class:`StoreError`."""

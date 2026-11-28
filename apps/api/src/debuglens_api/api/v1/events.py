@@ -161,13 +161,14 @@ class IngestReport(BaseModel):
     )
 
 
-def _require_json(request: Request, message: str) -> None:
+def require_json(request: Request, message: str) -> None:
+    """Answer 415 with ``message`` unless the request body is declared as JSON."""
     media_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
     if media_type != "application/json":
         raise HTTPException(_UNSUPPORTED_MEDIA_TYPE, message)
 
 
-async def _read_bounded_body(request: Request, limit: int, too_large: str) -> bytes:
+async def read_bounded_body(request: Request, limit: int, too_large: str) -> bytes:
     """Read the request body, refusing anything larger than ``limit`` bytes."""
     declared = request.headers.get("content-length")
     if declared is not None:
@@ -339,8 +340,8 @@ async def ingest_events(
     ``source.device_id`` differs from the authenticated device are rejected.
     """
     _enforce_rate_limit(request, device)
-    _require_json(request, "Send the batch as application/json.")
-    body = await _read_bounded_body(
+    require_json(request, "Send the batch as application/json.")
+    body = await read_bounded_body(
         request, MAX_BATCH_BYTES, f"A batch must not exceed {MAX_BATCH_BYTES} bytes."
     )
     try:
@@ -574,8 +575,8 @@ async def validate_event(request: Request) -> EventValidationReport:
     ``valid: false`` plus every issue found. Nothing is stored, and the event
     content is never logged.
     """
-    _require_json(request, "Send the event as application/json.")
-    body = await _read_bounded_body(
+    require_json(request, "Send the event as application/json.")
+    body = await read_bounded_body(
         request, MAX_EVENT_BYTES, f"An event must not exceed {MAX_EVENT_BYTES} bytes."
     )
     try:

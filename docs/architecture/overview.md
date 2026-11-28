@@ -10,7 +10,7 @@ This document is the entry point to the architecture documentation. It
 describes the target architecture and states precisely which parts exist
 today.
 
-> **Current phase: Phase 5, detection rules (complete).** Only
+> **Current phase: Phase 8, optional AI analysis (complete).** Only
 > the components marked _Implemented_ below exist. Everything else is a
 > documented plan and may change. See the [roadmap](../../ROADMAP.md).
 
@@ -19,15 +19,15 @@ today.
 | Component                     | Location               | Status                                                                     |
 | ----------------------------- | ---------------------- | -------------------------------------------------------------------------- |
 | Python SDK (`debuglens`)      | `packages/python-sdk/` | Implemented: event model, validation, JSON parsing and serialization, redaction, batching, HTTP delivery with buffering and retries. |
-| API service (`debuglens-api`) | `apps/api/`            | Implemented: liveness and readiness, event validation, authenticated batch ingestion with per-device rate limits, read-only query API for operators, retention, device and operator management commands, problem details, configuration, logging, CORS. |
-| Event storage                 | `apps/api/` (`storage/`) | Implemented behind storage ports: a SQLite database on the API host by default (schema version 4, ADR-008, ADR-010, ADR-012, ADR-013), or a PostgreSQL database with the optional `postgresql` extra (schema version 3, ADR-011). |
-| Web dashboard                 | `apps/dashboard/`      | Implemented: shell, navigation, live API connection state, operator sign-in, devices, stored events, rules, findings with their evidence, incidents with hypotheses, trace context, and capsule export, empty states. |
+| API service (`debuglens-api`) | `apps/api/`            | Implemented: liveness and readiness, event validation, authenticated batch ingestion with per-device rate limits, read-only query API for operators, optional AI analysis on request, retention, device and operator management commands, problem details, configuration, logging, CORS. |
+| Event storage                 | `apps/api/` (`storage/`) | Implemented behind storage ports: a SQLite database on the API host by default (schema version 5, ADR-008, ADR-010, ADR-012, ADR-013, ADR-015), or a PostgreSQL database with the optional `postgresql` extra (schema version 4, ADR-011). |
+| Web dashboard                 | `apps/dashboard/`      | Implemented: shell, navigation, live API connection state, operator sign-in, devices, stored events, rules, findings with their evidence, incidents with hypotheses, trace context, capsule export, and optional AI analysis, empty states. |
 | Event contract v1.0           | `schemas/`             | Implemented: stable JSON Schema, kept in sync with the SDK by contract tests. |
 | MQTT bridge (`debuglens-mqtt-bridge`) | `apps/mqtt-bridge/` | Implemented: forwards v1 events from an MQTT broker to the API with per-device tokens, at least once (ADR-009). |
 | Detection rules and findings  | `apps/api/` (`rules/`), `schemas/`, `examples/rules/` | Implemented: TOML rule files (rule format v1 with a JSON Schema), evaluated in the background against newly stored events; findings that reference their evidence; `debuglens-api rules check` (ADR-012). |
 | Correlation and hypotheses    | `apps/api/` (`correlation/`) | Implemented: findings grouped into incidents by device and time, and across devices by W3C trace context and parent events; deterministic root-cause hypotheses (declared relations, trace order, time order) that cite their evidence (ADR-013). |
 | Incident Capsule              | `apps/api/` (`capsule/`), `schemas/` | Implemented: one incident as a ZIP file for sharing and offline review: JSON documents (capsule format v1 with a JSON Schema), events as stored, a static offline report, and SHA-256 checksums, exported over the API and from the dashboard (ADR-014). |
-| Optional AI adapters          | -                      | Planned; never required (ADR-005).                                         |
+| Optional AI analysis          | `apps/api/` (`ai/`)    | Implemented, off by default: an AI provider port with a local Ollama adapter (standard library) and a remote Claude adapter (Anthropic's SDK, optional `anthropic` extra); a redacted brief that operators review and approve by digest; background analyses that summarize an incident and rank its hypotheses, with checked citations (ADR-005, ADR-015). |
 
 ## Architectural principles
 
@@ -41,8 +41,10 @@ today.
    operator controls. Nothing leaves the installation unless the operator
    explicitly configures it ([ADR-004](decisions/ADR-004-local-first.md)).
 4. **AI is optional and isolated.** Deterministic rules and correlation work
-   without AI. AI providers, if enabled, sit behind adapters and only advise
-   ([ADR-005](decisions/ADR-005-optional-ai.md)).
+   without AI. AI providers, if enabled, sit behind an adapter port, see only a
+   redacted brief that an operator reviews, and only advise
+   ([ADR-005](decisions/ADR-005-optional-ai.md),
+   [ADR-015](decisions/ADR-015-ai-incident-analysis.md)).
 5. **Defensive only.** The platform observes. It does not scan networks, send
    commands to devices, or remediate automatically
    ([security baseline](../security/baseline.md)).
@@ -54,8 +56,8 @@ today.
 
 ## Component map
 
-The diagram shows the target system. Solid boxes exist today; dashed boxes are
-planned.
+The diagram shows the system. Dashed lines are optional or happen only when an
+operator decides so.
 
 ```mermaid
 flowchart LR
@@ -77,10 +79,12 @@ flowchart LR
         findings[("Findings")]
         correlate["Correlation: incidents<br/>and hypotheses"]
         capsule["Incident Capsule<br/>(ZIP export)"]
-        ai["AI adapter<br/>(optional, planned)"]
+        ai["AI analysis<br/>(optional, on request)"]
+        ollama["Ollama server<br/>(operator's, local model)"]
         ingest --> store --> rules --> findings --> correlate
         correlate --> capsule
-        correlate -.-> ai
+        correlate -. "redacted brief" .-> ai
+        ai -.-> ollama
         api --- ingest
         api --- findings
         api --- correlate
@@ -89,15 +93,17 @@ flowchart LR
 
     dashboard["Web dashboard<br/>(React, TypeScript)"]
     recipient["Reviewer<br/>(offline, outside the installation)"]
+    claude["Anthropic API<br/>(remote, opt-in)"]
 
     sdk -- "event batches<br/>POST /api/v1/events" --> ingest
     mqttDevice -- "v1 events" --> broker --> bridge
     bridge -- "event batches<br/>POST /api/v1/events" --> ingest
     dashboard -- "HTTP JSON /api/v1" --> api
     capsule -. "shared by an operator" .-> recipient
+    ai -. "only if configured" .-> claude
 
-    classDef planned stroke-dasharray: 5 5
-    class ai planned
+    classDef optional stroke-dasharray: 5 5
+    class ai,ollama,claude optional
 ```
 
 ## Repository layout

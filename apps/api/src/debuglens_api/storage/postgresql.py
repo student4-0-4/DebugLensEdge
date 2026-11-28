@@ -27,8 +27,18 @@ from psycopg_pool import ConnectionPool
 from debuglens import Event, EventKind, Severity
 from debuglens_api.storage.base import (
     FAILURE_SEVERITIES,
+    MAX_KEPT_ANALYSES,
     MAX_LISTED_DEVICES,
     MAX_LISTED_TITLES,
+    MAX_WAITING_ANALYSES,
+    WAITING_STATUSES,
+    Analysis,
+    AnalysisDetail,
+    AnalysisOutcome,
+    AnalysisRefusal,
+    AnalysisRefusedError,
+    AnalysisStatus,
+    ClaimedAnalysis,
     CorrelatedFinding,
     CorrelationWork,
     Device,
@@ -48,6 +58,7 @@ from debuglens_api.storage.base import (
     IncidentRecord,
     IncidentStats,
     MemberFinding,
+    NewAnalysis,
     NewFinding,
     Operator,
     OperatorExistsError,
@@ -79,6 +90,7 @@ _MIGRATION_LOCK: Final = 0x44_42_4C_45_4E_53  # advisory lock key ("DBLENS") for
 _EVALUATION_LOCK: Final = 0x44_42_52_55_4C_45
 _VERIFIED_SSL_MODES: Final = frozenset({"verify-ca", "verify-full"})
 _FAILURES: Final = tuple(severity.value for severity in FAILURE_SEVERITIES)
+_WAITING: Final = [status.value for status in WAITING_STATUSES]
 
 # One tuple of statements per schema version. Never edit a released
 # migration: append a new one. Identifiers compare byte by byte (COLLATE "C"),
@@ -221,6 +233,43 @@ _MIGRATIONS: Final[tuple[tuple[str, ...], ...]] = (
         "SELECT finding_id, event_id FROM rule_matches WHERE finding_id IS NOT NULL "
         "ORDER BY occurred_at_us, event_id",
     ),
+    (
+        """
+        CREATE TABLE analyses (
+            analysis_id         TEXT COLLATE "C" PRIMARY KEY,
+            incident_id         TEXT COLLATE "C" NOT NULL
+                                REFERENCES incidents (incident_id) ON DELETE CASCADE,
+            status              TEXT COLLATE "C" NOT NULL,
+            provider            TEXT NOT NULL,
+            model               TEXT NOT NULL,
+            url                 TEXT NOT NULL,
+            requested_by        TEXT NOT NULL,
+            requested_at        TIMESTAMPTZ NOT NULL,
+            incident_updated_at TIMESTAMPTZ NOT NULL,
+            request             TEXT NOT NULL,
+            request_sha256      TEXT NOT NULL,
+            request_bytes       INTEGER NOT NULL,
+            labels              TEXT NOT NULL,
+            started_at          TIMESTAMPTZ,
+            completed_at        TIMESTAMPTZ,
+            answered_by         TEXT,
+            output              TEXT,
+            result              TEXT,
+            error               TEXT
+        )
+        """,
+        "CREATE INDEX analyses_by_incident ON analyses (incident_id, analysis_id)",
+        "CREATE INDEX analyses_by_status ON analyses (status, analysis_id)",
+        """
+        CREATE TABLE analysis_events (
+            analysis_id TEXT COLLATE "C" NOT NULL
+                        REFERENCES analyses (analysis_id) ON DELETE CASCADE,
+            event_id    TEXT COLLATE "C" NOT NULL,
+            PRIMARY KEY (analysis_id, event_id)
+        )
+        """,
+        "CREATE INDEX analysis_events_by_event ON analysis_events (event_id)",
+    ),
 )
 
 SCHEMA_VERSION: Final = len(_MIGRATIONS)
@@ -340,6 +389,51 @@ _MEMBER_FINDINGS: Final = """
     WHERE f.incident_id = %s
     ORDER BY f.first_seen_us, f.finding_id
     LIMIT %s
+"""
+_ANALYSES_OF_INCIDENT: Final = """
+    SELECT analysis_id, incident_id, status, provider, model, url, requested_by, requested_at,
+           incident_updated_at, request_sha256, request_bytes, started_at, completed_at,
+           answered_by, result, error
+    FROM analyses WHERE incident_id = %s ORDER BY analysis_id DESC LIMIT %s
+"""
+_GET_ANALYSIS: Final = """
+    SELECT analysis_id, incident_id, status, provider, model, url, requested_by, requested_at,
+           incident_updated_at, request_sha256, request_bytes, started_at, completed_at,
+           answered_by, result, error, request, labels, output
+    FROM analyses WHERE analysis_id = %s
+"""
+_INSERT_ANALYSIS: Final = """
+    INSERT INTO analyses (analysis_id, incident_id, status, provider, model, url, requested_by,
+                          requested_at, incident_updated_at, request, request_sha256,
+                          request_bytes, labels)
+    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+"""
+_CLAIM_ANALYSIS: Final = """
+    UPDATE analyses SET status = %s, started_at = %s
+    WHERE analysis_id = (
+        SELECT analysis_id FROM analyses WHERE status = %s
+        ORDER BY analysis_id LIMIT 1 FOR UPDATE SKIP LOCKED
+    )
+    RETURNING analysis_id, provider, model, url, request, labels
+"""
+_FINISH_ANALYSIS: Final = """
+    UPDATE analyses SET status = %s, completed_at = %s, answered_by = %s, output = %s,
+                        result = %s, error = %s
+    WHERE analysis_id = %s AND status = %s AND started_at = %s
+"""
+# Analyses hold copies of event content, so they go when their events go.
+_DELETE_ANALYSES_OF_DEVICE: Final = """
+    DELETE FROM analyses WHERE analysis_id IN (
+        SELECT h.analysis_id FROM analysis_events AS h
+        JOIN events AS e ON e.event_id = h.event_id
+        WHERE e.device_id = %s
+    )
+"""
+_DELETE_ORPHANED_ANALYSES: Final = """
+    DELETE FROM analyses WHERE analysis_id IN (
+        SELECT h.analysis_id FROM analysis_events AS h
+        WHERE NOT EXISTS (SELECT 1 FROM events AS e WHERE e.event_id = h.event_id)
+    )
 """
 
 
@@ -561,6 +655,7 @@ class PostgresqlStore:
             ).fetchone()
             if exists is None:
                 raise UnknownDeviceError(device_id)
+            db.execute(_DELETE_ANALYSES_OF_DEVICE, (device_id,))
             incidents = db.execute(
                 "SELECT DISTINCT incident_id FROM findings "
                 "WHERE device_id = %s AND incident_id IS NOT NULL",
@@ -757,7 +852,8 @@ class PostgresqlStore:
     def delete_events_received_before(self, kind: EventKind, cutoff: datetime) -> int:
         """Delete events of ``kind`` received before ``cutoff``; return how many.
 
-        Deletes in small transactions, so that ingestion waits only briefly.
+        Deletes in small transactions, so that ingestion waits only briefly,
+        and then the AI analyses that hold an event no longer stored.
         """
         total = 0
         while True:
@@ -769,7 +865,10 @@ class PostgresqlStore:
                 ).rowcount
             total += deleted
             if deleted < _DELETE_CHUNK:
-                return total
+                break
+        with self._connection() as db:
+            db.execute(_DELETE_ORPHANED_ANALYSES)
+        return total
 
     # -- rules and findings ------------------------------------------------
 
@@ -944,6 +1043,199 @@ class PostgresqlStore:
             for stored in events
         ]
 
+    # -- AI analyses ---------------------------------------------------------
+
+    def add_analysis(self, analysis: NewAnalysis) -> None:
+        """Record a pending analysis, keeping the incident's newest; may refuse it."""
+        incident_id = analysis.incident_id
+        event_ids = list(dict.fromkeys(analysis.event_ids))
+        with self._transaction() as db:
+            # The evaluator's lock serializes this with correlation, which
+            # merges and deletes incidents, and with device deletion; it also
+            # keeps concurrent requests from passing the limits together.
+            db.execute("SELECT pg_advisory_xact_lock(%s::bigint)", (_EVALUATION_LOCK,))
+            if (
+                db.execute(
+                    "SELECT 1 FROM incidents WHERE incident_id = %s", (incident_id,)
+                ).fetchone()
+                is None
+            ):
+                raise AnalysisRefusedError(AnalysisRefusal.INCIDENT_GONE)
+            stored: int = _single(
+                db.execute(
+                    "SELECT COUNT(*) FROM events WHERE event_id = ANY (%s::text[])", (event_ids,)
+                ).fetchone()
+            )
+            if stored < len(event_ids):
+                raise AnalysisRefusedError(AnalysisRefusal.EVIDENCE_GONE)
+            waiting_here: int = _single(
+                db.execute(
+                    "SELECT COUNT(*) FROM analyses "
+                    "WHERE incident_id = %s AND status = ANY (%s::text[])",
+                    (incident_id, _WAITING),
+                ).fetchone()
+            )
+            if waiting_here:
+                raise AnalysisRefusedError(AnalysisRefusal.IN_PROGRESS)
+            waiting: int = _single(
+                db.execute(
+                    "SELECT COUNT(*) FROM analyses WHERE status = ANY (%s::text[])", (_WAITING,)
+                ).fetchone()
+            )
+            if waiting >= MAX_WAITING_ANALYSES:
+                raise AnalysisRefusedError(AnalysisRefusal.QUEUE_FULL)
+            db.execute(
+                _INSERT_ANALYSIS,
+                (
+                    analysis.analysis_id,
+                    incident_id,
+                    AnalysisStatus.PENDING.value,
+                    analysis.provider,
+                    analysis.model,
+                    analysis.url,
+                    analysis.requested_by,
+                    analysis.requested_at,
+                    analysis.incident_updated_at,
+                    analysis.request,
+                    analysis.request_sha256,
+                    len(analysis.request.encode("utf-8")),
+                    analysis.labels,
+                ),
+            )
+            with db.cursor() as cursor:
+                cursor.executemany(
+                    "INSERT INTO analysis_events (analysis_id, event_id) VALUES (%s, %s)",
+                    [(analysis.analysis_id, event_id) for event_id in event_ids],
+                )
+            db.execute(
+                "DELETE FROM analyses WHERE incident_id = %s AND analysis_id NOT IN ("
+                "SELECT analysis_id FROM analyses WHERE incident_id = %s "
+                "ORDER BY analysis_id DESC LIMIT %s)",
+                (incident_id, incident_id, MAX_KEPT_ANALYSES),
+            )
+
+    def analyses_of_incident(self, incident_id: str, limit: int) -> list[Analysis]:
+        """The incident's analyses, newest first."""
+        with self._connection() as db:
+            rows = db.execute(_ANALYSES_OF_INCIDENT, (incident_id, limit)).fetchall()
+        return [_analysis(row) for row in rows]
+
+    def get_analysis(self, analysis_id: str) -> AnalysisDetail | None:
+        """The analysis with this id, with its request and the raw answer, if any."""
+        with self._connection() as db:
+            row = db.execute(_GET_ANALYSIS, (analysis_id,)).fetchone()
+        if row is None:
+            return None
+        return AnalysisDetail(
+            analysis=_analysis(row[:16]), request=row[16], labels=row[17], output=row[18]
+        )
+
+    def fail_stale_analyses(self, started_before: datetime, error: str, now: datetime) -> int:
+        """Mark analyses running since before ``started_before`` as failed; return how many."""
+        with self._connection() as db:
+            failed: int = db.execute(
+                "UPDATE analyses SET status = %s, completed_at = %s, error = %s "
+                "WHERE status = %s AND started_at < %s",
+                (
+                    AnalysisStatus.FAILED.value,
+                    now,
+                    error,
+                    AnalysisStatus.RUNNING.value,
+                    started_before,
+                ),
+            ).rowcount
+        return failed
+
+    def fail_waiting_analyses(self, error: str, now: datetime) -> int:
+        """Mark every analysis that has not ended as failed; return how many."""
+        with self._connection() as db:
+            failed: int = db.execute(
+                "UPDATE analyses SET status = %s, completed_at = %s, error = %s "
+                "WHERE status = ANY (%s::text[])",
+                (AnalysisStatus.FAILED.value, now, error, _WAITING),
+            ).rowcount
+        return failed
+
+    def claim_analysis(self, now: datetime) -> ClaimedAnalysis | None:
+        """Start the oldest pending analysis, if any; other processes skip it."""
+        with self._connection() as db:
+            row = db.execute(
+                _CLAIM_ANALYSIS,
+                (AnalysisStatus.RUNNING.value, now, AnalysisStatus.PENDING.value),
+            ).fetchone()
+        if row is None:
+            return None
+        analysis_id, provider, model, url, request, labels = row
+        return ClaimedAnalysis(
+            analysis_id=analysis_id,
+            provider=provider,
+            model=model,
+            url=url,
+            request=request,
+            labels=labels,
+            started_at=now,
+        )
+
+    def finish_analysis(
+        self, analysis_id: str, started_at: datetime, outcome: AnalysisOutcome
+    ) -> bool:
+        """Record how a running analysis ended; False if it is no longer running."""
+        with self._connection() as db:
+            updated = db.execute(
+                _FINISH_ANALYSIS,
+                (
+                    outcome.status.value,
+                    outcome.completed_at,
+                    outcome.answered_by,
+                    outcome.output,
+                    outcome.result,
+                    outcome.error,
+                    analysis_id,
+                    AnalysisStatus.RUNNING.value,
+                    started_at,
+                ),
+            ).rowcount
+        return updated == 1
+
+
+def _analysis(row: Sequence[Any]) -> Analysis:
+    (
+        analysis_id,
+        incident_id,
+        status,
+        provider,
+        model,
+        url,
+        requested_by,
+        requested_at,
+        incident_updated_at,
+        request_sha256,
+        request_bytes,
+        started_at,
+        completed_at,
+        answered_by,
+        result,
+        error,
+    ) = row
+    return Analysis(
+        analysis_id=analysis_id,
+        incident_id=incident_id,
+        status=AnalysisStatus(status),
+        provider=provider,
+        model=model,
+        url=url,
+        requested_by=requested_by,
+        requested_at=_utc(requested_at),
+        incident_updated_at=_utc(incident_updated_at),
+        request_sha256=request_sha256,
+        request_bytes=request_bytes,
+        started_at=_optional_utc(started_at),
+        completed_at=_optional_utc(completed_at),
+        answered_by=answered_by,
+        result=result,
+        error=error,
+    )
+
 
 class _PostgresqlRuleWork:
     """:class:`RuleWork` on a connection inside a transaction that holds the evaluator lock."""
@@ -1116,6 +1408,10 @@ class _PostgresqlCorrelationWork:
             self._db.execute(
                 "INSERT INTO incident_aliases (alias_id, incident_id) VALUES (%s, %s)",
                 (incident_id, survivor),
+            )
+            self._db.execute(
+                "UPDATE analyses SET incident_id = %s WHERE incident_id = %s",
+                (survivor, incident_id),
             )
             self._db.execute("DELETE FROM incidents WHERE incident_id = %s", (incident_id,))
 

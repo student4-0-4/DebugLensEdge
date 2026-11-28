@@ -3,9 +3,9 @@
 Examples only use functionality that exists today: the SDK builds, validates,
 serializes, parses, redacts, and sends events; the API validates single events,
 stores batches from registered devices, directly or through the MQTT bridge,
-turns them into findings with detection rules, and groups related findings
-into incidents with hypotheses (see the [roadmap](../ROADMAP.md) for what is
-planned).
+turns them into findings with detection rules, groups related findings into
+incidents with hypotheses, and, when configured, has a local model analyze an
+incident (see the [roadmap](../ROADMAP.md) for what is planned).
 
 | Path                                                     | What it shows                                                                  |
 | -------------------------------------------------------- | ------------------------------------------------------------------------------ |
@@ -126,6 +126,31 @@ Get-Content SHA256SUMS | ForEach-Object {
 
 The capsule contains the events as stored: share it only with people who may
 see them.
+
+## Asking a local model about the incident
+
+With [Ollama](https://ollama.com/) running on this machine (start it with
+`OLLAMA_NO_CLOUD=1` to keep everything local) and a model pulled, restart the
+API with the example rules and AI analysis on:
+
+```bash
+ollama pull llama3.2
+DEBUGLENS_API_RULES_DIR=examples/rules DEBUGLENS_API_AI_PROVIDER=ollama DEBUGLENS_API_AI_MODEL=llama3.2 uv run debuglens-api
+```
+
+```powershell
+ollama pull llama3.2
+$env:DEBUGLENS_API_RULES_DIR = 'examples/rules'; $env:DEBUGLENS_API_AI_PROVIDER = 'ollama'; $env:DEBUGLENS_API_AI_MODEL = 'llama3.2'
+uv run debuglens-api
+```
+
+On the incident's page, the **AI analysis** panel says where the request would
+go. **Review what would be sent** shows the redacted brief (labels such as `F1`
+and `E1` stand in for ids) and the exact request; **Send to Ollama** sends it.
+Once the model has answered, the panel shows its summary and its ranking of the
+two hypotheses, each statement with the evidence it cites. It is advice from a
+language model: check it against the cited events. Small models give weaker
+answers, and answers that cite evidence that was not sent are left out.
 
 ## Publishing events through MQTT
 

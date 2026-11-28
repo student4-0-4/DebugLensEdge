@@ -226,3 +226,120 @@ export interface IncidentDetail extends IncidentRecord {
   readonly traceIds: readonly string[]
   readonly traceEvents: readonly TraceEventRecord[]
 }
+
+/** Where an AI provider's model runs (ADR-015): `remote` means the brief leaves the installation. */
+export type AiLocation = 'local' | 'remote'
+
+/** Whether AI analysis is on, from `GET /api/v1/ai/provider`. */
+export interface AiProviderInfo {
+  readonly enabled: boolean
+  readonly provider: string | null
+  readonly location: AiLocation | null
+  readonly model: string | null
+  readonly url: string | null
+}
+
+/** What a brief holds and leaves out. */
+export interface BriefCounts {
+  readonly findings: number
+  readonly hypotheses: number
+  readonly events: number
+  readonly omittedFindings: number
+  readonly omittedEvents: number
+}
+
+/** Exactly what a provider would receive, from `GET /api/v1/incidents/{id}/analysis-request`. */
+export interface AnalysisRequestPreview {
+  readonly incidentId: string
+  readonly incidentUpdatedAt: string
+  readonly provider: string
+  readonly location: AiLocation
+  readonly model: string
+  readonly url: string
+  readonly headers: Readonly<Record<string, string>>
+  readonly body: Readonly<Record<string, unknown>>
+  readonly brief: Readonly<Record<string, unknown>>
+  readonly sha256: string
+  readonly bytes: number
+  readonly counts: BriefCounts
+}
+
+export type AnalysisStatus = 'pending' | 'running' | 'completed' | 'failed'
+
+export const ANALYSIS_STATUSES: readonly AnalysisStatus[] = [
+  'pending',
+  'running',
+  'completed',
+  'failed',
+]
+
+/** A statement of an AI summary, with the findings and events it cites. */
+export interface AnalysisStatement {
+  readonly text: string
+  readonly findingIds: readonly string[]
+  readonly eventIds: readonly string[]
+}
+
+/** A hypothesis in an AI ranking, as it was when the analysis was requested. */
+export interface RankedHypothesis {
+  readonly rank: number
+  readonly hypothesis: HypothesisRecord
+  readonly reason: string
+  readonly findingIds: readonly string[]
+  readonly eventIds: readonly string[]
+}
+
+/** A part of an AI answer that was left out by the checks, and why. */
+export interface AnalysisRejection {
+  readonly part: 'summary' | 'ranking'
+  readonly reason: string
+}
+
+/** A finding that an AI analysis cites, as its brief stated it. */
+export interface CitedFinding {
+  readonly findingId: string
+  readonly title: string
+  readonly ruleId: string
+  readonly deviceId: string
+}
+
+/** An event that an AI analysis cites, as its brief stated it. */
+export interface CitedEvent {
+  readonly eventId: string
+  readonly name: string
+  readonly kind: EventKind
+  readonly severity: Severity
+  readonly deviceId: string
+  readonly occurredAt: string
+  readonly stored: boolean
+}
+
+/** An AI analysis of an incident (ADR-015): advice that cites its evidence, never a verdict. */
+export interface AnalysisRecord {
+  readonly analysisId: string
+  readonly incidentId: string
+  readonly status: AnalysisStatus
+  readonly provider: string
+  readonly location: AiLocation | null
+  readonly model: string
+  readonly answeredBy: string | null
+  readonly requestedBy: string
+  readonly requestedAt: string
+  readonly incidentUpdatedAt: string
+  readonly startedAt: string | null
+  readonly completedAt: string | null
+  readonly requestSha256: string
+  readonly requestBytes: number
+  readonly summary: readonly AnalysisStatement[]
+  readonly ranking: readonly RankedHypothesis[]
+  readonly rejected: readonly AnalysisRejection[]
+  readonly citedFindings: readonly CitedFinding[]
+  readonly citedEvents: readonly CitedEvent[]
+  readonly error: string | null
+}
+
+/** An analysis with the exact request that was sent and the raw answer, from `GET /api/v1/analyses/{id}`. */
+export interface AnalysisDetail extends AnalysisRecord {
+  readonly request: { readonly url: string; readonly body: Readonly<Record<string, unknown>> }
+  readonly output: string | null
+}

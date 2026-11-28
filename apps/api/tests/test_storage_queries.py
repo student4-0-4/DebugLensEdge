@@ -95,8 +95,8 @@ def test_a_version_1_database_is_migrated_and_keeps_its_data(database: Path) -> 
     finally:
         store.close()
 
-    assert SCHEMA_VERSION == 4
-    assert query(database, "PRAGMA user_version") == [(4,)]
+    assert SCHEMA_VERSION == 5
+    assert query(database, "PRAGMA user_version") == [(5,)]
     names = {name for (name,) in query(database, "SELECT name FROM sqlite_master")}
     assert {"operators", "events_by_time", "events_by_kind_and_receipt"} <= names
     assert {"rule_queue", "rule_matches", "findings"} <= names
@@ -108,6 +108,7 @@ def test_a_version_1_database_is_migrated_and_keeps_its_data(database: Path) -> 
         "correlation_queue",
         "events_by_trace",
     } <= names
+    assert {"analyses", "analysis_events", "analysis_events_by_event"} <= names
 
 
 def test_a_version_2_database_is_migrated_without_evaluating_old_events(database: Path) -> None:

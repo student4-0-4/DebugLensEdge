@@ -100,6 +100,27 @@ $env:DEBUGLENS_BRIDGE_TOKENS_FILE = 'mqtt-bridge-tokens.toml'; uv run debuglens-
 `uv run python examples/mqtt/publish_events.py` then publishes events as the
 device. The bridge's tests do not need a broker: they bring a minimal one.
 
+To try the optional AI analysis, install [Ollama](https://ollama.com/), pull a
+model, and start the API with it as the AI provider (along with the example
+rules, so that there are incidents to analyze):
+
+```bash
+ollama pull llama3.2
+DEBUGLENS_API_RULES_DIR=examples/rules DEBUGLENS_API_AI_PROVIDER=ollama DEBUGLENS_API_AI_MODEL=llama3.2 uv run debuglens-api
+```
+
+```powershell
+ollama pull llama3.2
+$env:DEBUGLENS_API_RULES_DIR = 'examples/rules'; $env:DEBUGLENS_API_AI_PROVIDER = 'ollama'; $env:DEBUGLENS_API_AI_MODEL = 'llama3.2'
+uv run debuglens-api
+```
+
+An incident's page then has an **AI analysis** panel: review what would be
+sent, send it, and read the analysis when it ends. Start Ollama with
+`OLLAMA_NO_CLOUD=1` to keep it local. The API's tests do not need Ollama or an
+Anthropic key: `apps/api/tests/ai_testing.py` provides a local HTTP server that
+plays either provider and records what it receives.
+
 Useful API URLs in development:
 
 - <http://127.0.0.1:8000/api/v1/health/live>: liveness probe
@@ -109,6 +130,9 @@ Useful API URLs in development:
   stored data, rules, findings, and incidents (needs an operator token)
 - `GET http://127.0.0.1:8000/api/v1/incidents/{incident_id}/capsule`: an
   incident as an Incident Capsule (ZIP; needs an operator token)
+- `GET http://127.0.0.1:8000/api/v1/ai/provider` and
+  `.../api/v1/incidents/{incident_id}/analysis-request`: whether AI analysis is
+  on, and exactly what an analysis would send (needs an operator token)
 - `POST http://127.0.0.1:8000/api/v1/events`: ingest a batch of events (needs
   a device token)
 - `POST http://127.0.0.1:8000/api/v1/events/validate`: validate an event
@@ -165,6 +189,15 @@ need a server and are skipped without one. Give them either of these:
 
 `DEBUGLENS_TEST_POSTGRESQL_REQUIRED=1` turns the skips into failures; CI sets
 it and runs the tests against PostgreSQL 15 and 19.
+
+### AI provider tests
+
+The AI analysis tests need neither Ollama nor an Anthropic API key, and make no
+network requests: `apps/api/tests/ai_testing.py` runs a local HTTP server that
+answers as Ollama or as Anthropic's Messages API would, and records each request,
+so the tests check what DebugLens sends byte for byte. `uv sync --all-packages`
+installs the API's optional `anthropic` extra, so that the Claude adapter is
+type-checked and tested too.
 
 ### Building packages
 

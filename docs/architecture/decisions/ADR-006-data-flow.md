@@ -8,9 +8,10 @@
   deterministic rules that turn stored events into findings, see
   [ADR-012](ADR-012-detection-rules.md), Phase 6 the correlation of findings
   into incidents with hypotheses, see
-  [ADR-013](ADR-013-correlation-and-hypotheses.md), and Phase 7 the export of
-  an incident's evidence, see [ADR-014](ADR-014-incident-capsule.md); AI
-  enrichment is planned)
+  [ADR-013](ADR-013-correlation-and-hypotheses.md), Phase 7 the export of
+  an incident's evidence, see [ADR-014](ADR-014-incident-capsule.md), and
+  Phase 8 the optional AI analysis of incidents on request, see
+  [ADR-015](ADR-015-ai-incident-analysis.md))
 - **Date:** 2026-11-24
 
 ## Context
@@ -41,8 +42,9 @@ control channel.
    safe.
 6. **Staged analysis.** Store, then evaluate deterministic rules, then
    correlate into hypotheses that reference their evidence, then optionally
-   enrich with AI ([ADR-005](ADR-005-optional-ai.md)). Later stages never
-   modify earlier records.
+   enrich with AI ([ADR-005](ADR-005-optional-ai.md), implemented as optional
+   analysis on request in [ADR-015](ADR-015-ai-incident-analysis.md)). Later
+   stages never modify earlier records.
 7. **Single read path.** The dashboard and other clients read through the
    versioned query API only, never from storage directly.
 

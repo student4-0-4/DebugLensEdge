@@ -24,6 +24,9 @@ UVICORN_ACCESS_LOGGER: Final = "uvicorn.access"
 
 _UVICORN_SERVER_LOGGERS: Final = ("uvicorn", "uvicorn.error")
 
+HTTP_CLIENT_LOGGERS: Final = ("anthropic", "httpx2", "httpcore2")
+"""Loggers of the Anthropic SDK and its HTTP client: capped, see :func:`quiet_http_clients`."""
+
 # Attributes present on every LogRecord; anything else arrived through ``extra=``.
 _STANDARD_RECORD_ATTRIBUTES: Final = frozenset(vars(logging.makeLogRecord({}))) | {
     "asctime",
@@ -135,3 +138,19 @@ def configure_logging(*, level: LogLevel, log_format: LogFormat) -> None:
     access_logger.handlers.clear()
     access_logger.propagate = False
     access_logger.disabled = True
+    quiet_http_clients()
+
+
+def quiet_http_clients() -> None:
+    """Keep the Anthropic SDK and its HTTP client from logging below warnings.
+
+    At debug level they log request options, which hold the request body (the
+    incident brief), and at info level the requests they send. DebugLens logs
+    its own records of AI analyses instead (ADR-015). The SDK raises its levels
+    when ``ANTHROPIC_LOG`` is set as it is imported, so the AI provider calls
+    this again after importing it.
+    """
+    for name in HTTP_CLIENT_LOGGERS:
+        client_logger = logging.getLogger(name)
+        if client_logger.getEffectiveLevel() < logging.WARNING:
+            client_logger.setLevel(logging.WARNING)

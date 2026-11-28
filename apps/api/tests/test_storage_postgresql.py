@@ -146,6 +146,8 @@ def test_opening_creates_the_current_schema(postgresql: PostgresqlDatabase) -> N
 
     assert version == [(SCHEMA_VERSION,)]
     assert [name for (name,) in tables] == [
+        "analyses",
+        "analysis_events",
         "correlation_queue",
         "debuglens_schema",
         "devices",
@@ -170,6 +172,9 @@ def test_opening_creates_the_current_schema(postgresql: PostgresqlDatabase) -> N
         "rule_matches_by_event",
         "rule_matches_by_finding_and_time",
         "finding_references_by_value",
+        "analyses_by_incident",
+        "analyses_by_status",
+        "analysis_events_by_event",
     } <= {name for (name,) in indexes}
 
 
@@ -229,7 +234,7 @@ def test_a_version_1_database_is_migrated_and_keeps_its_data(
     with postgresql.connect() as connection:
         version = connection.execute("SELECT version FROM debuglens_schema").fetchall()
     assert version == [(SCHEMA_VERSION,)]
-    assert SCHEMA_VERSION == 3
+    assert SCHEMA_VERSION == 4
 
 
 def test_a_version_2_database_is_migrated_and_its_findings_are_correlated(

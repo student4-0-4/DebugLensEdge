@@ -1,6 +1,6 @@
 # Security baseline
 
-This document lists the security controls in place as of Phase 5, how each is
+This document lists the security controls in place as of Phase 8, how each is
 enforced, and what is deliberately not implemented yet. It is a living document:
 every phase updates it. To report a vulnerability, follow
 [SECURITY.md](../../SECURITY.md).
@@ -13,10 +13,10 @@ DebugLens Edge is a **defensive** tool. These commitments hold in every phase:
 | ----------------------------------------- | ------------------------------------------------------------------------------------------------------ |
 | No secrets in source code                 | `.env`, key files, and `mqtt-bridge-tokens.toml` are git-ignored; `.env.example` holds names only; the `detect-private-key` pre-commit hook and `tests/test_repository.py` reject tracked `.env`, `.pem`, `.key`, `.p12`, `.pfx`, and bridge token files. Device tokens are generated at runtime, shown once, and stored only as hashes in the git-ignored data directory. |
 | No wildcard production CORS               | Wildcard origins are rejected at startup in every environment; production allows no origin unless configured (`apps/api/tests/test_cors.py`, `test_config.py`). |
-| No unnecessary external telemetry         | No analytics or phone-home code. FastAPI's native OpenTelemetry support is switched off, including environment-driven exporter auto-configuration; no telemetry SDK or exporter is installed (`apps/api/tests/test_telemetry.py`). The dashboard loads no external resources. The SDK only contacts the API URL its user configures. |
+| No unnecessary external telemetry         | No analytics or phone-home code. FastAPI's native OpenTelemetry support is switched off, including environment-driven exporter auto-configuration; no telemetry SDK or exporter is installed (`apps/api/tests/test_telemetry.py`). The Anthropic SDK of the optional remote AI provider is created with its OpenTelemetry spans off. The dashboard loads no external resources. The SDK only contacts the API URL its user configures, and the API contacts an AI provider only when an operator configures one and requests an analysis. |
 | No automatic network scanning             | No discovery or scanning code exists. Ingestion is push-based: devices send events; the platform never connects to them ([ADR-006](../architecture/decisions/ADR-006-data-flow.md)). |
 | No remote device commands                 | Data flows one way, from devices to the platform; no command endpoints exist or are planned. Ingestion responses only report what happened to the submitted events. The MQTT bridge only subscribes and acknowledges; it never publishes to the broker. |
-| No automatic remediation                  | Findings and hypotheses are advisory only ([ADR-005](../architecture/decisions/ADR-005-optional-ai.md), [ADR-006](../architecture/decisions/ADR-006-data-flow.md), [ADR-013](../architecture/decisions/ADR-013-correlation-and-hypotheses.md)). |
+| No automatic remediation                  | Findings, hypotheses, and AI analyses are advisory only; the AI is instructed not to suggest commands or fixes, and nothing acts on its answer ([ADR-005](../architecture/decisions/ADR-005-optional-ai.md), [ADR-006](../architecture/decisions/ADR-006-data-flow.md), [ADR-013](../architecture/decisions/ADR-013-correlation-and-hypotheses.md), [ADR-015](../architecture/decisions/ADR-015-ai-incident-analysis.md)). |
 | No execution of imported content          | Imported content is parsed as JSON data only, by the SDK's hardened parser (below), and stored as data. Values reach SQL only as bound parameters. Ruff's `flake8-bandit` rules (`S`) reject `eval`, `exec`, unsafe `pickle`/`yaml` loading, SQL queries assembled with string formatting, and shell execution in Python code. Detection rules are declarative TOML data, read with the standard library's `tomllib` and never executed (below). |
 | No unnecessary data collection            | Request logs record method, path, status, and duration only; client addresses, query strings, headers, and bodies are never logged, and uvicorn's access log is disabled (verified against a real server process in `apps/api/tests/test_server_process.py`). Event validation logs only the outcome and the number of issues; ingestion logs only the device id and counts. Tokens and event content never appear in logs (tested). Configuration errors, validation issues, and problem details never echo input values. The event contract forbids raw personal identifiers, and the SDK redacts common secrets and e-mail addresses before sending. |
 
@@ -27,10 +27,12 @@ DebugLens Edge is a **defensive** tool. These commitments hold in every phase:
 - Binds to `127.0.0.1` by default; exposing it requires explicit
   configuration.
 - Configuration is validated at startup; invalid settings stop the process.
-- CORS: explicit allowlist, `GET` only, no credentials (cookies), only the
-  `Authorization` request header, origins normalized and validated
-  (`scheme://host[:port]`, no paths, no userinfo). Browsers on other origins
-  therefore cannot send events, and other origins cannot read stored data.
+- CORS: explicit allowlist, no credentials (cookies), origins normalized and
+  validated (`scheme://host[:port]`, no paths, no userinfo). `GET` with the
+  `Authorization` header everywhere; `POST` with a `Content-Type` header only on
+  `/api/v1/incidents/{incident_id}/analyses`, so that the dashboard can request
+  AI analyses (tested). Browsers on other origins therefore cannot send events,
+  and other origins cannot read stored data.
 - `Cache-Control: no-store` on health and readiness responses; no `Server`
   header.
 - Interactive API docs (`/api/docs`, `/api/openapi.json`) are disabled in
@@ -182,6 +184,43 @@ DebugLens Edge is a **defensive** tool. These commitments hold in every phase:
   damaged; they do not prove who exported it. The response is not cached
   (`Cache-Control: no-store`).
 
+**AI analysis** ([ADR-015](../architecture/decisions/ADR-015-ai-incident-analysis.md))
+
+- Off unless `DEBUGLENS_API_AI_PROVIDER` names a provider. The local provider
+  (`ollama`) talks to an Ollama server the operator runs; the remote one
+  (`anthropic`) sends the brief to Anthropic, a separate trust zone, and needs
+  its API key in `DEBUGLENS_API_AI_ANTHROPIC_API_KEY` (never logged; keys and
+  profiles from the environment are never used).
+- Nothing is sent unless a signed-in operator requests it. The operator first
+  sees the exact request (instructions, brief, output schema) and its SHA-256
+  digest, and the request is refused if the incident changed since then. The
+  worker sends the stored request exactly as approved, and refuses to send one
+  whose provider, model, or URL no longer matches the configuration.
+- Data minimization: the brief holds at most 40 findings and 60 events,
+  reduced to their essentials after the SDK's default redactor (secrets and
+  e-mail addresses), at most 64 KiB, with labels in place of the ids of events,
+  findings, incidents, and traces; stack traces, SDK details, span ids, and
+  observation times are never sent (tested).
+- Provider connections ignore proxy settings from the environment, follow no
+  redirects (tested), and verify TLS with the operating system's trust store.
+  A provider URL on another machine must use HTTPS unless explicitly allowed.
+- Event content can try to steer the model (prompt injection). The
+  instructions tell the model to treat the brief as evidence only; the answer
+  must match a JSON Schema that lists the brief's labels; every statement must
+  cite labels that were sent, and anything else is left out and counted
+  (tested). Answers are shown as text (React escaping), labeled as
+  AI-generated advice, and trigger nothing.
+- Analyses are stored with the exact request and the raw answer, and deleted
+  with their incident, with any device whose events they hold, and by
+  retention once one of their events is deleted (tested on both backends).
+- Bounded work: one analysis at a time per process with a timeout, at most one
+  waiting analysis per incident and 20 in all, and the 20 newest analyses of
+  each incident are kept.
+- Logs record the operator, the ids, the provider and model, sizes, and
+  durations, never briefs, answers, or keys. The loggers of the Anthropic SDK
+  and its HTTP client are capped at warnings, because at debug level they log
+  request bodies (tested).
+
 **MQTT bridge** ([ADR-009](../architecture/decisions/ADR-009-mqtt-bridge.md))
 
 - Reaches the API only through `POST /api/v1/events` with the SDK's
@@ -232,7 +271,11 @@ DebugLens Edge is a **defensive** tool. These commitments hold in every phase:
 - The SDK has zero runtime dependencies (ADR-002), minimizing what applications
   inherit. SQLite storage uses the standard library's `sqlite3`; PostgreSQL
   support (psycopg 3 with its bundled libpq, and psycopg-pool) is an optional
-  extra that SQLite installations do not install.
+  extra that SQLite installations do not install, and so is the Anthropic SDK
+  of the remote AI provider (`debuglens-api[anthropic]`, locked to a release at
+  least two weeks old). Ruff keeps the Anthropic SDK out of the SDK and the
+  MQTT bridge, and the API imports it only when that provider is selected
+  (tested).
 
 ## Not implemented yet (known gaps)
 
@@ -250,6 +293,8 @@ DebugLens Edge is a **defensive** tool. These commitments hold in every phase:
 | Retention of findings and incidents  | Findings stay until their device is deleted, and incidents until a device whose findings they hold is deleted; retention deletes only evidence events and trace context. Rule matches below a threshold stay until their events are deleted. Hypotheses keep a snapshot of their cause event (device, name, severity, time) after the event itself expires. |
 | Rule changes                         | Rule files change on the API host and apply after a restart; nothing records who changed a rule. Keep the rules directory writable only by the account that administers the API, and under version control where possible. |
 | Shared Incident Capsules             | Once shared, a capsule is outside the installation's access control and retention, and its checksums do not prove who exported it (capsules are not signed). Share capsules only with people who may see the content, through channels you trust, and delete copies that are no longer needed. |
+| Remote AI providers                  | With `DEBUGLENS_API_AI_PROVIDER=anthropic`, each requested analysis sends a redacted copy of the incident's event content to Anthropic, where its terms and data handling apply; DebugLens cannot delete it there. Use the local provider for data that must stay on your machines. Ollama can run hosted "cloud models" through its local API: start it with `OLLAMA_NO_CLOUD=1`. |
+| Trust in AI answers                  | Citations are checked, but citing evidence does not make a statement true, and event content can try to steer a model. Treat every AI analysis as advice to verify against the cited evidence; the deterministic hypotheses stay authoritative. |
 | Broker access control                | The MQTT bridge trusts the topic to identify the device. Configure the broker so that each device can publish only to its own `debuglens/v1/<device-id>/events` topic (for example a Mosquitto `pattern write debuglens/v1/%u/events` ACL); otherwise a device could send events in another device's name. |
 | Bridge token file                    | Holds the plaintext token of every device the bridge serves. Restrict it to the bridge's account (`chmod 600`) and keep it out of backups that others can read. |
 | MQTT client certificates             | The bridge authenticates to the broker with username and password only; client certificates (mutual TLS) are not supported yet. |

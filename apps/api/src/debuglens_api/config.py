@@ -6,6 +6,7 @@ current working directory. Every variable is documented in ``.env.example``.
 """
 
 import functools
+import ipaddress
 from pathlib import Path
 from typing import Annotated, Final, Literal, Self
 from urllib.parse import parse_qsl, urlsplit
@@ -21,6 +22,18 @@ Environment = Literal["development", "production"]
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
 LogFormat = Literal["json", "console"]
 StorageBackend = Literal["sqlite", "postgresql"]
+AiProviderName = Literal["ollama", "anthropic"]
+
+DEFAULT_OLLAMA_URL: Final = "http://127.0.0.1:11434"
+"""Where Ollama listens by default: this machine only."""
+
+DEFAULT_ANTHROPIC_URL: Final = "https://api.anthropic.com"
+"""Anthropic's API."""
+
+DEFAULT_ANTHROPIC_MODEL: Final = "claude-opus-5-5"
+"""The Claude model asked unless ``DEBUGLENS_API_AI_MODEL`` names another."""
+
+_MAX_MODEL_NAME_LENGTH: Final = 200
 
 POSTGRESQL_URL_SCHEMES: Final = frozenset({"postgresql", "postgres"})
 _POSTGRESQL_SECRET_PARAMETERS: Final = frozenset({"password", "sslpassword"})
@@ -72,6 +85,19 @@ class Settings(BaseSettings):
         retention_days_log: Days to keep log events. ``None`` keeps them.
         retention_days_security: Days to keep security events. ``None`` keeps
             them.
+        ai_provider: The AI provider that analyzes incidents when an operator
+            asks (ADR-015): ``ollama`` (a model on an Ollama server the
+            operator runs) or ``anthropic`` (Claude, a remote service).
+            ``None`` (unset) keeps AI analysis off.
+        ai_model: The model to ask. Required for ``ollama``; ``anthropic``
+            asks :data:`DEFAULT_ANTHROPIC_MODEL` unless this names another.
+        ai_ollama_url: The Ollama server; :data:`DEFAULT_OLLAMA_URL` when unset.
+        ai_anthropic_url: Anthropic's API, or a gateway in front of it;
+            :data:`DEFAULT_ANTHROPIC_URL` when unset.
+        ai_anthropic_api_key: The API key for ``anthropic``. Never logged.
+        ai_timeout_seconds: How long to wait for a provider's answer.
+        ai_allow_insecure: Allow a provider URL on another machine that uses
+            plain HTTP instead of HTTPS.
     """
 
     model_config = SettingsConfigDict(
@@ -99,8 +125,15 @@ class Settings(BaseSettings):
     retention_days_telemetry: int | None = Field(default=None, ge=1, le=36_500)
     retention_days_log: int | None = Field(default=None, ge=1, le=36_500)
     retention_days_security: int | None = Field(default=None, ge=1, le=36_500)
+    ai_provider: AiProviderName | None = None
+    ai_model: str | None = None
+    ai_ollama_url: str | None = None
+    ai_anthropic_url: str | None = None
+    ai_anthropic_api_key: SecretStr | None = None
+    ai_timeout_seconds: int = Field(default=300, ge=10, le=3600)
+    ai_allow_insecure: bool = False
 
-    @field_validator("environment", "log_format", mode="before")
+    @field_validator("environment", "log_format", "ai_provider", mode="before")
     @classmethod
     def _normalize_lowercase(cls, value: object) -> object:
         return value.strip().lower() if isinstance(value, str) else value
@@ -124,7 +157,17 @@ class Settings(BaseSettings):
             return None
         return tuple(normalize_cors_origin(origin) for origin in value)
 
-    @field_validator("postgresql_url", "postgresql_password", "rules_dir", mode="before")
+    @field_validator(
+        "postgresql_url",
+        "postgresql_password",
+        "rules_dir",
+        "ai_provider",
+        "ai_model",
+        "ai_ollama_url",
+        "ai_anthropic_url",
+        "ai_anthropic_api_key",
+        mode="before",
+    )
     @classmethod
     def _blank_is_unset(cls, value: object) -> object:
         # An empty assignment, as in a copied .env.example, configures nothing.
@@ -141,6 +184,16 @@ class Settings(BaseSettings):
         check_postgresql_url(value)
         return value
 
+    @field_validator("ai_model")
+    @classmethod
+    def _validate_model_name(cls, value: str | None) -> str | None:
+        return None if value is None else check_model_name(value)
+
+    @field_validator("ai_ollama_url", "ai_anthropic_url")
+    @classmethod
+    def _validate_provider_url(cls, value: str | None) -> str | None:
+        return None if value is None else normalize_provider_url(value)
+
     @model_validator(mode="after")
     def _check_postgresql_settings(self) -> Self:
         if self.postgresql_url is None and (
@@ -149,6 +202,44 @@ class Settings(BaseSettings):
             raise ValueError(
                 f"{ENV_PREFIX}POSTGRESQL_PASSWORD and {ENV_PREFIX}POSTGRESQL_ALLOW_INSECURE "
                 f"only apply together with {ENV_PREFIX}POSTGRESQL_URL"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _check_ai_settings(self) -> Self:
+        provider = self.ai_provider
+        if provider != "ollama" and self.ai_ollama_url is not None:
+            raise ValueError(
+                f"{ENV_PREFIX}AI_OLLAMA_URL only applies with {ENV_PREFIX}AI_PROVIDER=ollama"
+            )
+        if provider != "anthropic" and (
+            self.ai_anthropic_url is not None or self.ai_anthropic_api_key is not None
+        ):
+            raise ValueError(
+                f"{ENV_PREFIX}AI_ANTHROPIC_URL and {ENV_PREFIX}AI_ANTHROPIC_API_KEY only apply "
+                f"with {ENV_PREFIX}AI_PROVIDER=anthropic"
+            )
+        if provider is None and (self.ai_model is not None or self.ai_allow_insecure):
+            raise ValueError(
+                f"{ENV_PREFIX}AI_MODEL and {ENV_PREFIX}AI_ALLOW_INSECURE only apply together "
+                f"with {ENV_PREFIX}AI_PROVIDER"
+            )
+        if provider == "ollama" and self.ai_model is None:
+            raise ValueError(
+                f"{ENV_PREFIX}AI_MODEL is required with {ENV_PREFIX}AI_PROVIDER=ollama: the "
+                "name of a model pulled into Ollama, such as llama3.2"
+            )
+        if provider == "anthropic" and self.ai_anthropic_api_key is None:
+            raise ValueError(
+                f"{ENV_PREFIX}AI_ANTHROPIC_API_KEY is required with "
+                f"{ENV_PREFIX}AI_PROVIDER=anthropic"
+            )
+        url = self.resolved_ai_url
+        if url is not None and not self.ai_allow_insecure and sends_plain_http_elsewhere(url):
+            raise ValueError(
+                "the AI provider URL uses plain HTTP to another machine, which exposes "
+                f"incident data on the network; use https, or set {ENV_PREFIX}AI_ALLOW_INSECURE"
+                "=true on a network you trust completely"
             )
         return self
 
@@ -177,6 +268,22 @@ class Settings(BaseSettings):
     def database_path(self) -> Path:
         """The SQLite database holding registered devices and ingested events."""
         return self.data_dir / "debuglens.sqlite3"
+
+    @property
+    def resolved_ai_url(self) -> str | None:
+        """The selected AI provider's base URL, after applying its default."""
+        if self.ai_provider == "ollama":
+            return self.ai_ollama_url or DEFAULT_OLLAMA_URL
+        if self.ai_provider == "anthropic":
+            return self.ai_anthropic_url or DEFAULT_ANTHROPIC_URL
+        return None
+
+    @property
+    def resolved_ai_model(self) -> str | None:
+        """The model the selected AI provider is asked, after applying its default."""
+        if self.ai_provider == "anthropic":
+            return self.ai_model or DEFAULT_ANTHROPIC_MODEL
+        return self.ai_model if self.ai_provider == "ollama" else None
 
     @property
     def retention_days(self) -> dict[EventKind, int]:
@@ -224,6 +331,63 @@ def normalize_cors_origin(origin: str) -> str:
     if port is None or port == _DEFAULT_PORTS[parts.scheme]:
         return f"{parts.scheme}://{host}"
     return f"{parts.scheme}://{host}:{port}"
+
+
+def check_model_name(name: str) -> str:
+    """Validate an AI model name and return it without surrounding whitespace.
+
+    Raises:
+        ValueError: If ``name`` is empty, too long, or contains spaces or
+            control characters.
+    """
+    name = name.strip()
+    if (
+        not name
+        or len(name) > _MAX_MODEL_NAME_LENGTH
+        or any(char.isspace() or not char.isprintable() for char in name)
+    ):
+        raise ValueError("must be a model name without spaces, such as llama3.2 or claude-opus-5-5")
+    return name
+
+
+def normalize_provider_url(url: str) -> str:
+    """Validate an AI provider's base URL and return it without a trailing ``/``.
+
+    Raises:
+        ValueError: If ``url`` is not an http(s) URL naming a host, or contains
+            credentials, a query, or a fragment.
+    """
+    url = url.strip()
+    try:
+        parts = urlsplit(url)
+        _ = parts.port
+    except ValueError as error:
+        raise ValueError(f"is not a valid URL: {error}") from None
+    if parts.scheme not in _DEFAULT_PORTS or not parts.hostname:
+        raise ValueError(
+            "must be an http or https URL that names a host, such as http://127.0.0.1:11434"
+        )
+    if parts.username is not None or parts.password is not None:
+        raise ValueError("must not contain credentials")
+    if parts.query or parts.fragment:
+        raise ValueError("must not contain a query or a fragment")
+    return url.rstrip("/")
+
+
+def is_loopback_host(host: str) -> bool:
+    """Whether ``host`` (a name or an address) means this machine."""
+    if host.lower() == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def sends_plain_http_elsewhere(url: str) -> bool:
+    """Whether ``url`` uses plain HTTP to a host other than this machine."""
+    parts = urlsplit(url)
+    return parts.scheme == "http" and not is_loopback_host(parts.hostname or "")
 
 
 def check_postgresql_url(url: str) -> None:

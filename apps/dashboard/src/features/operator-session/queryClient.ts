@@ -1,10 +1,21 @@
 import { apiConfig, apiUrl, type ApiConfig } from '../../lib/config'
 import { summarizeEvent } from './eventSummary'
 import {
+  ANALYSIS_STATUSES,
   EVENT_KINDS,
   HYPOTHESIS_BASES,
   RULE_OPERATORS,
   SEVERITIES,
+  type AiLocation,
+  type AiProviderInfo,
+  type AnalysisDetail,
+  type AnalysisRecord,
+  type AnalysisRejection,
+  type AnalysisRequestPreview,
+  type AnalysisStatement,
+  type AnalysisStatus,
+  type CitedEvent,
+  type CitedFinding,
   type ConditionScalar,
   type DeviceInfo,
   type EventFilters,
@@ -24,6 +35,7 @@ import {
   type IncidentFilters,
   type IncidentPage,
   type IncidentRecord,
+  type RankedHypothesis,
   type RuleCondition,
   type RuleInfo,
   type RuleList,
@@ -38,6 +50,8 @@ export const EVENTS_PATH = '/api/v1/events'
 export const RULES_PATH = '/api/v1/rules'
 export const FINDINGS_PATH = '/api/v1/findings'
 export const INCIDENTS_PATH = '/api/v1/incidents'
+export const AI_PROVIDER_PATH = '/api/v1/ai/provider'
+export const ANALYSES_PATH = '/api/v1/analyses'
 export const EVENTS_PAGE_SIZE = 50
 export const FINDINGS_PAGE_SIZE = 50
 export const INCIDENTS_PAGE_SIZE = 50
@@ -60,18 +74,40 @@ type Parser<T> = (value: unknown) => T | null
 
 type Failure = Exclude<QueryResult<never>, { readonly kind: 'ok' }>
 
-/** GET an operator endpoint: the response if it succeeded, else why it did not. */
-async function send(
+/** The result of a POST: like {@link QueryResult}, or refused with the API's problem details. */
+export type PostResult<T> =
+  | QueryResult<T>
+  | {
+      readonly kind: 'refused'
+      readonly status: number
+      /** The problem's `detail`, written for people. */
+      readonly detail: string | null
+      /** The problem's `reason`, a code, when the API gives one. */
+      readonly reason: string | null
+    }
+
+type NetworkFailure = Extract<Failure, { readonly kind: 'failed' } | { readonly kind: 'aborted' }>
+
+/** Send a request to an operator endpoint: its response whatever the status, or why there is none. */
+async function exchange(
   path: string,
   accept: string,
   options: QueryOptions,
-): Promise<Response | Failure> {
+  body?: unknown,
+): Promise<Response | NetworkFailure> {
   const fetchFn = options.fetchFn ?? fetch
-  let response: Response
+  const headers: Record<string, string> = {
+    Accept: accept,
+    Authorization: `Bearer ${options.token}`,
+  }
+  if (body !== undefined) {
+    headers['Content-Type'] = 'application/json'
+  }
   try {
-    response = await fetchFn(apiUrl(path, options.config ?? apiConfig), {
-      method: 'GET',
-      headers: { Accept: accept, Authorization: `Bearer ${options.token}` },
+    return await fetchFn(apiUrl(path, options.config ?? apiConfig), {
+      method: body === undefined ? 'GET' : 'POST',
+      headers,
+      body: body === undefined ? null : JSON.stringify(body),
       cache: 'no-store',
       credentials: 'omit',
       signal: options.signal ?? null,
@@ -85,6 +121,18 @@ async function send(
       reason: 'The API could not be reached (network error or blocked by CORS).',
     }
   }
+}
+
+/** GET an operator endpoint: the response if it succeeded, else why it did not. */
+async function send(
+  path: string,
+  accept: string,
+  options: QueryOptions,
+): Promise<Response | Failure> {
+  const response = await exchange(path, accept, options)
+  if (!(response instanceof Response)) {
+    return response
+  }
   if (response.status === 401) {
     return { kind: 'unauthorized' }
   }
@@ -92,6 +140,62 @@ async function send(
     return { kind: 'failed', reason: `The API responded with HTTP ${response.status}.` }
   }
   return response
+}
+
+/** Statuses with which the API refuses a request for a reason it explains. */
+const REFUSALS: readonly number[] = [404, 409, 413, 415, 422, 429]
+
+async function refusal(response: Response): Promise<PostResult<never>> {
+  let problem: unknown = null
+  try {
+    problem = await response.json()
+  } catch {
+    // A refusal without problem details still has its status.
+  }
+  return {
+    kind: 'refused',
+    status: response.status,
+    detail: isRecord(problem) && isNonEmptyString(problem.detail) ? problem.detail : null,
+    reason: isRecord(problem) && isNonEmptyString(problem.reason) ? problem.reason : null,
+  }
+}
+
+/**
+ * POST a JSON body to an operator endpoint and validate the answer at runtime.
+ *
+ * Never throws. Refusals that the caller can explain (such as `409`) come back
+ * with the API's problem details; a `401` is reported separately, as for
+ * {@link getJson}.
+ */
+export async function postJson<T>(
+  path: string,
+  body: unknown,
+  parse: Parser<T>,
+  options: QueryOptions,
+): Promise<PostResult<T>> {
+  const response = await exchange(path, 'application/json', options, body)
+  if (!(response instanceof Response)) {
+    return response
+  }
+  if (response.status === 401) {
+    return { kind: 'unauthorized' }
+  }
+  if (REFUSALS.includes(response.status)) {
+    return refusal(response)
+  }
+  if (!response.ok) {
+    return { kind: 'failed', reason: `The API responded with HTTP ${response.status}.` }
+  }
+  let payload: unknown
+  try {
+    payload = await response.json()
+  } catch {
+    return { kind: 'failed', reason: 'The response body is not valid JSON.' }
+  }
+  const data = parse(payload)
+  return data === null
+    ? { kind: 'failed', reason: 'The response does not match the DebugLens API contract.' }
+    : { kind: 'ok', data }
 }
 
 /**
@@ -655,4 +759,284 @@ export function eventsPath(
     query.set('cursor', cursor)
   }
   return `${EVENTS_PATH}?${query.toString()}`
+}
+
+/** Path of what an AI analysis of an incident would send (ADR-015). */
+export function analysisRequestPath(incidentId: string): string {
+  return `${incidentPath(incidentId)}/analysis-request`
+}
+
+/** Path of an incident's AI analyses; a POST requests one. */
+export function incidentAnalysesPath(incidentId: string): string {
+  return `${incidentPath(incidentId)}/analyses`
+}
+
+/** Path of one AI analysis, with its exact request and raw answer. */
+export function analysisPath(analysisId: string): string {
+  return `${ANALYSES_PATH}/${encodeURIComponent(analysisId)}`
+}
+
+function isAiLocation(value: unknown): value is AiLocation {
+  return value === 'local' || value === 'remote'
+}
+
+function isOptionalLocation(value: unknown): value is AiLocation | null {
+  return value === null || isAiLocation(value)
+}
+
+function isAnalysisStatus(value: unknown): value is AnalysisStatus {
+  return ANALYSIS_STATUSES.some((status) => status === value)
+}
+
+function isStringRecord(value: unknown): value is Record<string, string> {
+  return isRecord(value) && Object.values(value).every((item) => typeof item === 'string')
+}
+
+/** Payload of `GET /api/v1/ai/provider`. */
+export function parseAiProvider(value: unknown): AiProviderInfo | null {
+  if (
+    !isRecord(value) ||
+    typeof value.enabled !== 'boolean' ||
+    !isOptionalString(value.provider) ||
+    !isOptionalLocation(value.location) ||
+    !isOptionalString(value.model) ||
+    !isOptionalString(value.url)
+  ) {
+    return null
+  }
+  return {
+    enabled: value.enabled,
+    provider: value.provider,
+    location: value.location,
+    model: value.model,
+    url: value.url,
+  }
+}
+
+/** Payload of `GET /api/v1/incidents/{incident_id}/analysis-request`. */
+export function parseAnalysisPreview(value: unknown): AnalysisRequestPreview | null {
+  if (
+    !isRecord(value) ||
+    !isNonEmptyString(value.incident_id) ||
+    !isNonEmptyString(value.incident_updated_at) ||
+    !isNonEmptyString(value.provider) ||
+    !isAiLocation(value.location) ||
+    !isNonEmptyString(value.model) ||
+    !isNonEmptyString(value.url) ||
+    !isStringRecord(value.headers) ||
+    !isRecord(value.body) ||
+    !isRecord(value.brief) ||
+    !isNonEmptyString(value.sha256) ||
+    !isCount(value.bytes) ||
+    !isRecord(value.counts)
+  ) {
+    return null
+  }
+  const counts = value.counts
+  if (
+    !isCount(counts.findings) ||
+    !isCount(counts.hypotheses) ||
+    !isCount(counts.events) ||
+    !isCount(counts.omitted_findings) ||
+    !isCount(counts.omitted_events)
+  ) {
+    return null
+  }
+  return {
+    incidentId: value.incident_id,
+    incidentUpdatedAt: value.incident_updated_at,
+    provider: value.provider,
+    location: value.location,
+    model: value.model,
+    url: value.url,
+    headers: value.headers,
+    body: value.body,
+    brief: value.brief,
+    sha256: value.sha256,
+    bytes: value.bytes,
+    counts: {
+      findings: counts.findings,
+      hypotheses: counts.hypotheses,
+      events: counts.events,
+      omittedFindings: counts.omitted_findings,
+      omittedEvents: counts.omitted_events,
+    },
+  }
+}
+
+function parseStatement(value: unknown): AnalysisStatement | null {
+  if (
+    !isRecord(value) ||
+    typeof value.text !== 'string' ||
+    !isStringList(value.finding_ids) ||
+    !isStringList(value.event_ids)
+  ) {
+    return null
+  }
+  return { text: value.text, findingIds: value.finding_ids, eventIds: value.event_ids }
+}
+
+function parseRanked(value: unknown): RankedHypothesis | null {
+  if (
+    !isRecord(value) ||
+    !isCount(value.rank) ||
+    typeof value.reason !== 'string' ||
+    !isStringList(value.finding_ids) ||
+    !isStringList(value.event_ids)
+  ) {
+    return null
+  }
+  const hypothesis = parseHypothesis(value.hypothesis)
+  if (hypothesis === null) {
+    return null
+  }
+  return {
+    rank: value.rank,
+    hypothesis,
+    reason: value.reason,
+    findingIds: value.finding_ids,
+    eventIds: value.event_ids,
+  }
+}
+
+function parseRejection(value: unknown): AnalysisRejection | null {
+  if (
+    !isRecord(value) ||
+    (value.part !== 'summary' && value.part !== 'ranking') ||
+    !isNonEmptyString(value.reason)
+  ) {
+    return null
+  }
+  return { part: value.part, reason: value.reason }
+}
+
+function parseCitedFinding(value: unknown): CitedFinding | null {
+  if (
+    !isRecord(value) ||
+    !isNonEmptyString(value.finding_id) ||
+    !isNonEmptyString(value.title) ||
+    !isNonEmptyString(value.rule_id) ||
+    !isNonEmptyString(value.device_id)
+  ) {
+    return null
+  }
+  return {
+    findingId: value.finding_id,
+    title: value.title,
+    ruleId: value.rule_id,
+    deviceId: value.device_id,
+  }
+}
+
+function parseCitedEvent(value: unknown): CitedEvent | null {
+  if (
+    !isRecord(value) ||
+    !isNonEmptyString(value.event_id) ||
+    !isNonEmptyString(value.name) ||
+    !isEventKind(value.kind) ||
+    !isSeverity(value.severity) ||
+    !isNonEmptyString(value.device_id) ||
+    !isNonEmptyString(value.occurred_at) ||
+    typeof value.stored !== 'boolean'
+  ) {
+    return null
+  }
+  return {
+    eventId: value.event_id,
+    name: value.name,
+    kind: value.kind,
+    severity: value.severity,
+    deviceId: value.device_id,
+    occurredAt: value.occurred_at,
+    stored: value.stored,
+  }
+}
+
+/** One analysis of `GET /api/v1/incidents/{incident_id}/analyses`, or the `POST` answer. */
+export function parseAnalysis(value: unknown): AnalysisRecord | null {
+  if (
+    !isRecord(value) ||
+    !isNonEmptyString(value.analysis_id) ||
+    !isNonEmptyString(value.incident_id) ||
+    value.ai_generated !== true ||
+    !isAnalysisStatus(value.status) ||
+    !isNonEmptyString(value.provider) ||
+    !isOptionalLocation(value.location) ||
+    !isNonEmptyString(value.model) ||
+    !isOptionalString(value.answered_by) ||
+    !isNonEmptyString(value.requested_by) ||
+    !isNonEmptyString(value.requested_at) ||
+    !isNonEmptyString(value.incident_updated_at) ||
+    !isOptionalString(value.started_at) ||
+    !isOptionalString(value.completed_at) ||
+    !isNonEmptyString(value.request_sha256) ||
+    !isCount(value.request_bytes) ||
+    !Array.isArray(value.summary) ||
+    !Array.isArray(value.ranking) ||
+    !Array.isArray(value.rejected) ||
+    !Array.isArray(value.cited_findings) ||
+    !Array.isArray(value.cited_events) ||
+    !isOptionalString(value.error)
+  ) {
+    return null
+  }
+  const summary = value.summary.map(parseStatement)
+  const ranking = value.ranking.map(parseRanked)
+  const rejected = value.rejected.map(parseRejection)
+  const citedFindings = value.cited_findings.map(parseCitedFinding)
+  const citedEvents = value.cited_events.map(parseCitedEvent)
+  if (
+    !allParsed(summary) ||
+    !allParsed(ranking) ||
+    !allParsed(rejected) ||
+    !allParsed(citedFindings) ||
+    !allParsed(citedEvents)
+  ) {
+    return null
+  }
+  return {
+    analysisId: value.analysis_id,
+    incidentId: value.incident_id,
+    status: value.status,
+    provider: value.provider,
+    location: value.location,
+    model: value.model,
+    answeredBy: value.answered_by,
+    requestedBy: value.requested_by,
+    requestedAt: value.requested_at,
+    incidentUpdatedAt: value.incident_updated_at,
+    startedAt: value.started_at,
+    completedAt: value.completed_at,
+    requestSha256: value.request_sha256,
+    requestBytes: value.request_bytes,
+    summary,
+    ranking,
+    rejected,
+    citedFindings,
+    citedEvents,
+    error: value.error,
+  }
+}
+
+/** Payload of `GET /api/v1/incidents/{incident_id}/analyses`. */
+export function parseAnalysisList(value: unknown): readonly AnalysisRecord[] | null {
+  if (!isRecord(value) || !Array.isArray(value.analyses)) {
+    return null
+  }
+  const analyses = value.analyses.map(parseAnalysis)
+  return allParsed(analyses) ? analyses : null
+}
+
+/** Payload of `GET /api/v1/analyses/{analysis_id}`. */
+export function parseAnalysisDetail(value: unknown): AnalysisDetail | null {
+  const analysis = parseAnalysis(value)
+  const output = isRecord(value) ? value.output : undefined
+  if (analysis === null || !isRecord(value) || (output !== null && typeof output !== 'string')) {
+    return null
+  }
+  const request = value.request
+  if (!isRecord(request) || !isNonEmptyString(request.url) || !isRecord(request.body)) {
+    return null
+  }
+  return { ...analysis, request: { url: request.url, body: request.body }, output }
 }

@@ -2,14 +2,67 @@
 
 import logging
 import time
+from collections.abc import Sequence
 from http import HTTPStatus
 from typing import Final
 
+from starlette.middleware.cors import CORSMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 logger = logging.getLogger("debuglens_api.http")
 
 _MAX_LOGGED_PATH_LENGTH: Final = 256
+_CORS_MAX_AGE_SECONDS: Final = 600
+_INCIDENTS_PREFIX: Final = "/api/v1/incidents/"
+_ANALYSES_SUFFIX: Final = "/analyses"
+
+
+def accepts_browser_posts(path: str) -> bool:
+    """Whether browsers may POST to ``path``: only to request AI analyses (ADR-015).
+
+    That is ``/api/v1/incidents/{incident_id}/analyses``; every other endpoint
+    stays read-only for browsers, so a web page can never send events.
+    """
+    if not (path.startswith(_INCIDENTS_PREFIX) and path.endswith(_ANALYSES_SUFFIX)):
+        return False
+    incident_id = path[len(_INCIDENTS_PREFIX) : -len(_ANALYSES_SUFFIX)]
+    return bool(incident_id) and "/" not in incident_id
+
+
+class ApiCorsMiddleware:
+    """CORS for an explicit allowlist of origins, never with credentials.
+
+    Browsers may use ``GET`` with an ``Authorization`` header everywhere, and
+    ``POST`` with a ``Content-Type`` header only where
+    :func:`accepts_browser_posts` allows it.
+    """
+
+    def __init__(self, app: ASGIApp, *, origins: Sequence[str]) -> None:
+        # The dashboard sends operator tokens as bearer headers (ADR-010); no
+        # cookies, so credentials stay disallowed.
+        self._read_only = CORSMiddleware(
+            app,
+            allow_origins=list(origins),
+            allow_methods=["GET"],
+            allow_headers=["Authorization"],
+            allow_credentials=False,
+            max_age=_CORS_MAX_AGE_SECONDS,
+        )
+        self._posting = CORSMiddleware(
+            app,
+            allow_origins=list(origins),
+            allow_methods=["GET", "POST"],
+            allow_headers=["Authorization", "Content-Type"],
+            allow_credentials=False,
+            max_age=_CORS_MAX_AGE_SECONDS,
+        )
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        """Apply the policy of the request's path."""
+        if scope["type"] == "http" and accepts_browser_posts(str(scope["path"])):
+            await self._posting(scope, receive, send)
+        else:
+            await self._read_only(scope, receive, send)
 
 
 class RequestLoggingMiddleware:

@@ -18,6 +18,7 @@ import uvicorn
 from pydantic import ValidationError
 
 from debuglens_api import __version__
+from debuglens_api.ai.factory import ProviderConfigurationError, open_provider
 from debuglens_api.config import Settings, format_validation_error, get_settings
 from debuglens_api.devices import (
     register_device,
@@ -250,6 +251,11 @@ def _serve(parser: argparse.ArgumentParser, args: argparse.Namespace, settings: 
     except RuleError as error:
         sys.stderr.write("Invalid detection rules (DEBUGLENS_API_RULES_DIR):\n")
         sys.stderr.write("".join(f"  {problem}\n" for problem in error.problems))
+        return 2
+    try:
+        open_provider(settings)  # refuse to start when the AI provider is not installed
+    except ProviderConfigurationError as error:
+        sys.stderr.write(f"error: {error}\n")
         return 2
 
     configure_logging(level=settings.log_level, log_format=settings.log_format)

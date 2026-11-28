@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
+from ai_testing import FakeProviderServer, answer, ollama_reply
 from postgresql_testing import PostgresqlDatabase
 
 from debuglens import (
@@ -468,4 +469,96 @@ def test_a_server_correlates_the_example_story_into_an_incident(tmp_path: Path) 
     [exported] = [r for r in records if r["message"] == "capsule exported"]
     assert (exported["operator"], exported["events"], exported["complete"]) == ("alice", 12, True)
     assert device_token not in server.output
+    assert operator_token not in server.output
+
+
+def _post_json(
+    port: int, path: str, token: str, body: dict[str, object]
+) -> tuple[int, dict[str, object]]:
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    try:
+        connection.request(
+            "POST",
+            path,
+            body=json.dumps(body),
+            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+        )
+        response = connection.getresponse()
+        answered: dict[str, object] = json.loads(response.read())
+        return response.status, answered
+    finally:
+        connection.close()
+
+
+STORY_ANSWER = answer(
+    [("A stalled fan preceded the overheating and the storage errors.", ["E1", "F1", "F2"])],
+    [("H2", "The stalled fan came first in the trace.", ["E1"]), ("H1", "Heat fits.", ["F1"])],
+)
+
+
+def test_a_server_analyzes_the_example_story_with_a_local_model(tmp_path: Path) -> None:
+    rules = tmp_path / "rules"
+    shutil.copytree(EXAMPLE_RULES, rules)
+    device_token = _register("gateway-01")
+    operator_token = _register("alice", "operators")
+
+    with (
+        FakeProviderServer(default=ollama_reply(STORY_ANSWER)) as ollama,
+        _server(
+            DEBUGLENS_API_RULES_DIR=str(rules),
+            DEBUGLENS_API_AI_PROVIDER="ollama",
+            DEBUGLENS_API_AI_MODEL="llama3.2",
+            DEBUGLENS_API_AI_OLLAMA_URL=ollama.url,
+        ) as server,
+    ):
+        sent = subprocess.run(
+            [sys.executable, str(EXAMPLE_INCIDENT)],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=60,
+            env={**os.environ, "DEBUGLENS_TOKEN": device_token, "DEBUGLENS_API_URL": server.url},
+        )
+        assert sent.returncode == 0, sent.stderr
+        incident_id = _wait_for_incident(server.port, operator_token)["incident_id"]
+        _, reviewed = _get_json(
+            server.port, f"/api/v1/incidents/{incident_id}/analysis-request", operator_token
+        )
+        status, requested = _post_json(
+            server.port,
+            f"/api/v1/incidents/{incident_id}/analyses",
+            operator_token,
+            {"request_sha256": reviewed["sha256"]},
+        )
+        deadline = time.monotonic() + 30
+        while True:
+            _, listed = _get_json(
+                server.port, f"/api/v1/incidents/{incident_id}/analyses", operator_token
+            )
+            analyses = listed["analyses"]
+            assert isinstance(analyses, list)
+            if analyses[0]["status"] in {"completed", "failed"} or time.monotonic() > deadline:
+                break
+            time.sleep(0.2)
+
+    assert status == 202, requested
+    [received] = ollama.requests
+    assert received.body == json.dumps(
+        reviewed["body"], ensure_ascii=False, separators=(",", ":")
+    ).encode("utf-8")
+    done = analyses[0]
+    assert done["status"] == "completed", done
+    assert [statement["text"] for statement in done["summary"]] == [
+        "A stalled fan preceded the overheating and the storage errors."
+    ]
+    assert [ranked["hypothesis"]["basis"] for ranked in done["ranking"]] == ["trace", "declared"]
+    assert [event["name"] for event in done["cited_events"]] == ["fan.stalled"]
+    brief = reviewed["brief"]
+    assert isinstance(brief, dict)
+    assert [event["name"] for event in brief["events"]][:2] == ["fan.stalled", "sensor.temperature"]
+    messages = [r["message"] for r in server.records()]
+    assert "AI analysis enabled" in messages
+    assert "AI analysis requested" in messages
+    assert "AI analysis completed" in messages
+    assert "stalled fan came first" not in server.output
     assert operator_token not in server.output

@@ -1,6 +1,7 @@
 # ADR-005: AI is optional, isolated, and advisory
 
-- **Status:** Accepted (nothing AI-related is implemented in Phase 1)
+- **Status:** Accepted. Phase 8 implements it as optional AI analysis of
+  incidents ([ADR-015](ADR-015-ai-incident-analysis.md)).
 - **Date:** 2026-11-24
 
 ## Context

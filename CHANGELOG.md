@@ -186,6 +186,33 @@ are always listed here). Nothing has been released yet.
   logged with the operator's name, the incident id, and counts.
 - Dashboard: an "Export capsule" panel on the incident page, with a notice
   that a capsule contains event content as stored.
+- Phase 8: optional AI analysis of incidents (ADR-015), off unless
+  `DEBUGLENS_API_AI_PROVIDER` is set. Providers: `ollama`, a model on an Ollama
+  server that the operator runs (standard library only), and `anthropic`,
+  Claude through Anthropic's official SDK in the new optional extra
+  `debuglens-api[anthropic]` (default model `claude-opus-5-5`, structured
+  output, adaptive thinking, Anthropic's server-side refusal fallback). New
+  settings `DEBUGLENS_API_AI_MODEL`, `..._AI_OLLAMA_URL`, `..._AI_ANTHROPIC_URL`,
+  `..._AI_ANTHROPIC_API_KEY`, `..._AI_TIMEOUT_SECONDS`, and
+  `..._AI_ALLOW_INSECURE`.
+- A provider receives a brief of the incident: up to 40 findings, its
+  hypotheses, and up to 60 events reduced to their essentials, after the SDK's
+  default redactor, at most 64 KiB, with labels in place of the ids of events,
+  findings, incidents, and traces. The answer is a summary and a ranking of
+  the deterministic hypotheses; every statement must cite labels that were
+  sent, and what fails the checks is left out and counted.
+- API: `GET /api/v1/ai/provider`,
+  `GET /api/v1/incidents/{incident_id}/analysis-request` (exactly what would be
+  sent, with its SHA-256 digest), `POST /api/v1/incidents/{incident_id}/analyses`
+  (requests an analysis by quoting that digest), and
+  `GET /api/v1/incidents/{incident_id}/analyses` and
+  `GET /api/v1/analyses/{analysis_id}`. Analyses run one at a time in the
+  background and are stored with the exact request and the raw answer: SQLite
+  schema version 5, PostgreSQL schema version 4.
+- Dashboard: an "AI analysis" panel on the incident page, after the
+  hypotheses: who would receive the brief, a review of the exact request before
+  anything is sent, and the analyses, labeled as AI-generated advice, with
+  their citations, what the checks left out, and the request that was sent.
 
 ### Changed
 
@@ -230,3 +257,14 @@ are always listed here). Nothing has been released yet.
   operators instead of saying that incident analysis is not active.
 - The dashboard's Overview lists the Incident Capsule as available and the
   optional AI adapters as planned.
+- The dashboard's Overview lists optional AI analysis as available.
+- CORS allows `POST` with a `Content-Type` header on
+  `/api/v1/incidents/{incident_id}/analyses` only, so that the dashboard can
+  request AI analyses; every other path stays `GET` only for browsers.
+- AI analyses are deleted with their incident, with any device whose events
+  they hold, and by retention once an event they hold is deleted; when
+  incidents merge, their analyses move along.
+- The API caps the loggers of the Anthropic SDK and its HTTP client at
+  warnings, because at debug level they would log request bodies.
+- Ruff keeps the Anthropic SDK out of the SDK and the MQTT bridge, and the
+  development environment installs the API's `anthropic` extra.

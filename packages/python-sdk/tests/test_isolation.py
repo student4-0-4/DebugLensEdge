@@ -13,6 +13,7 @@ import pytest
 
 FORBIDDEN_TOP_LEVEL_MODULES = frozenset(
     {
+        "anthropic",
         "asyncpg",
         "debuglens_api",
         "fastapi",

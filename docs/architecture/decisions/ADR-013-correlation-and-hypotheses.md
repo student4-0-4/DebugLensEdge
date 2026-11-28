@@ -14,7 +14,9 @@ and trace context into incident hypotheses that cite their evidence. The
 event contract carries the trace context for this
 ([ADR-003](ADR-003-event-model.md)): an optional W3C `trace_id` and `span_id`,
 and a `parent_event_id`. Everything must stay deterministic, local, and
-explainable; AI may only add to it later ([ADR-005](ADR-005-optional-ai.md)).
+explainable; AI may only add to it ([ADR-005](ADR-005-optional-ai.md)), as the
+optional AI analysis does by ranking the hypotheses
+([ADR-015](ADR-015-ai-incident-analysis.md)).
 Phase 6 adds correlation.
 
 ## Decision

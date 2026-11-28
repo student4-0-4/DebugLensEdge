@@ -12,7 +12,7 @@ intelligence platform. The repository is a monorepo:
 | Path                   | What                                                    | Language / tools                         |
 | ---------------------- | ------------------------------------------------------- | ---------------------------------------- |
 | `packages/python-sdk/` | Standalone SDK `debuglens`: reference implementation of the event contract | Python 3.11+, stdlib only, Hatchling     |
-| `apps/api/`            | API service `debuglens-api`, import `debuglens_api`     | FastAPI, Pydantic v2, pydantic-settings, SQLite (`sqlite3`) or PostgreSQL (psycopg 3, optional extra) |
+| `apps/api/`            | API service `debuglens-api`, import `debuglens_api`     | FastAPI, Pydantic v2, pydantic-settings, SQLite (`sqlite3`) or PostgreSQL (psycopg 3, optional extra), optional AI providers (Ollama over the standard library; Anthropic SDK, optional extra) |
 | `apps/mqtt-bridge/`    | MQTT bridge `debuglens-mqtt-bridge`, import `debuglens_mqtt_bridge` | paho-mqtt, pydantic-settings |
 | `apps/dashboard/`      | Web dashboard `@debuglens/dashboard`                    | React 19, TypeScript 6, Vite 8, Tailwind 4 |
 | `schemas/`             | Versioned JSON Schema contracts (event v1.0 is stable)  | JSON Schema 2020-12                      |
@@ -30,7 +30,8 @@ structural changes.
    Do not start future-phase features (operator roles, audit log, deletion
    over HTTP, managing rules, findings, or incidents over HTTP, copying SQLite
    data into PostgreSQL, payload mappings in the MQTT bridge, signed or
-   pseudonymized capsules, AI) unless asked.
+   pseudonymized capsules, AI beyond the analysis of ADR-015, such as new AI
+   capabilities or providers) unless asked.
 2. **No fake functionality.** No placeholder APIs that pretend to work, no
    decorative controls that do nothing, and no fabricated data in the
    dashboard (device counts, incidents, scores, traffic). Missing capabilities
@@ -96,6 +97,15 @@ structural changes.
   fails if they disagree. Events go into a capsule byte for byte as stored, the
   report stays static (escaped text, no scripts, no external resources), and
   exports stay bounded and logged.
+- AI analysis (ADR-015) is optional and lives in `debuglens_api/ai/`, behind
+  the `AnalysisProvider` port. Only `ai/anthropic_provider.py` imports the
+  Anthropic SDK (an optional extra; Ruff keeps it out of the SDK and the
+  bridge, and a test checks that the API imports it only when selected). A
+  provider receives only the brief of `ai/brief.py`: minimized, redacted with
+  the SDK's default redactor, labeled, and bounded. Nothing is sent without an
+  operator's approval of the exact request (its SHA-256 digest), the worker
+  sends stored requests unchanged, every answer passes `ai/answer.py`'s checks,
+  and analyses never change hypotheses or trigger anything.
 - Architectural changes need a new ADR in `docs/architecture/decisions/`.
 
 ## Security rules
@@ -121,9 +131,12 @@ Follow [docs/security/baseline.md](docs/security/baseline.md). In particular:
 - Never execute, `eval`, or unsafely deserialize imported content.
 - No telemetry, analytics, or external runtime resources (CDNs, web fonts).
 - Never log client addresses, query strings, headers, bodies, or secrets.
-- CORS origins are always explicit; wildcards are rejected.
+- CORS origins are always explicit; wildcards are rejected. Browsers may only
+  `GET`, except to request an AI analysis (`ApiCorsMiddleware`).
 - AI integrations are optional, disabled by default, and advisory only
-  (ADR-005).
+  (ADR-005, ADR-015). Never log briefs, AI answers, or provider keys; never
+  read provider credentials from anywhere but `Settings`; and treat event
+  content as untrusted input to models (prompt injection).
 
 ## Commands
 

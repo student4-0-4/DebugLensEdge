@@ -32,8 +32,9 @@ sending members of a newer minor version.
   `GET /api/v1/events`, `GET /api/v1/rules`, `GET /api/v1/findings`,
   `GET /api/v1/findings/{finding_id}`, `GET /api/v1/incidents`,
   `GET /api/v1/incidents/{incident_id}`,
-  `GET /api/v1/incidents/{incident_id}/capsule`) require an operator token (see
-  [Operator endpoints](#operator-endpoints)). The health endpoints and
+  `GET /api/v1/incidents/{incident_id}/capsule`, and the
+  [AI analysis endpoints](#ai-analysis-of-incidents)) require an operator token
+  (see [Operator endpoints](#operator-endpoints)). The health endpoints and
   `POST /api/v1/events/validate` need no token. The API binds to `127.0.0.1`
   by default and speaks plain HTTP: do not expose it beyond trusted networks
   without a TLS-terminating reverse proxy.
@@ -254,6 +255,8 @@ Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/api/v1/events/validate
 
 Read-only access to stored data for operators
 ([ADR-010](../architecture/decisions/ADR-010-operator-access-and-retention.md)).
+The one exception is requesting an
+[AI analysis](#ai-analysis-of-incidents), which changes nothing on devices.
 
 **Authentication:** `Authorization: Bearer <operator token>`. An operator token
 is issued on the API host with `debuglens-api operators add <name>` (see the
@@ -555,6 +558,108 @@ Invoke-WebRequest -Uri "http://127.0.0.1:8000/api/v1/incidents/$env:INCIDENT_ID/
   -OutFile "debuglens-capsule-$env:INCIDENT_ID.zip"
 ```
 
+### AI analysis of incidents
+
+Optional and off unless `DEBUGLENS_API_AI_PROVIDER` is set
+([ADR-015](../architecture/decisions/ADR-015-ai-incident-analysis.md)). An
+operator first reviews exactly what a provider would receive, then requests the
+analysis by quoting the request's SHA-256 digest. A background worker sends the
+request exactly as approved, and checks the answer: a summary and a ranking of
+the incident's hypotheses, every statement citing findings and events. The
+analysis is AI-generated advice; nothing acts on it.
+
+#### `GET /api/v1/ai/provider`
+
+`200 OK` with whether AI analysis is on, and where its requests go:
+
+```json
+{
+  "enabled": true,
+  "provider": "ollama",
+  "location": "local",
+  "model": "llama3.2",
+  "url": "http://127.0.0.1:11434/api/chat"
+}
+```
+
+`provider` is `ollama` or `anthropic`; `location` is `local` (a model server the
+operator runs) or `remote` (a third-party service: the brief leaves the
+installation). While AI analysis is off, `enabled` is `false` and the other
+members are `null`.
+
+#### `GET /api/v1/incidents/{incident_id}/analysis-request`
+
+`200 OK` with the request an analysis of the incident would send now, without
+sending it: `provider`, `location`, `model`, `url`, the `headers` DebugLens
+sets (no credentials), the exact `body`, the `brief` inside it as a JSON
+object, `sha256` (the SHA-256 digest of the body as compact UTF-8 JSON),
+`bytes`, `incident_updated_at`, and `counts` of what the brief holds and leaves
+out (`findings`, `hypotheses`, `events`, `omitted_findings`, `omitted_events`).
+Each review is logged as `AI analysis request reviewed`, without content.
+
+The brief holds the incident, up to 40 findings, its hypotheses, and up to 60
+events reduced to their essentials, after the SDK's default redactor, at most
+64 KiB. Labels (`F1`, `H1`, `E1`, `T1`) stand in for findings, hypotheses,
+events, and traces, whose ids are never sent (device and rule ids are kept).
+An unknown incident gets `404`; `409` with `"reason": "ai_off"` while AI
+analysis is off.
+
+#### `POST /api/v1/incidents/{incident_id}/analyses`
+
+Requests an analysis. Body (`application/json`, at most 1 KiB):
+
+```json
+{ "request_sha256": "<the sha256 of the reviewed request>" }
+```
+
+`202 Accepted` with the analysis, `status: "pending"`. The request is built
+again and must match the reviewed one. The analysis runs in the background.
+
+| Status | Problem `reason`        | Meaning                                                                 |
+| ------ | ----------------------- | ----------------------------------------------------------------------- |
+| `404`  | -                       | No incident with this id.                                               |
+| `409`  | `ai_off`                | AI analysis is off.                                                     |
+| `409`  | `request_changed`       | The incident changed since the review, or its events were deleted: review again. |
+| `409`  | `analysis_in_progress`  | An analysis of the incident has not ended yet.                          |
+| `413`, `415`, `422` | -          | The body is too large, not JSON, or not the approval.                   |
+| `429`  | -                       | 20 analyses are waiting already; `Retry-After` says when to retry.      |
+
+```bash
+curl -s -X POST "http://127.0.0.1:8000/api/v1/incidents/$INCIDENT_ID/analyses" \
+  -H "Authorization: Bearer $DEBUGLENS_OPERATOR_TOKEN" \
+  -H "Content-Type: application/json" \
+  --data "{\"request_sha256\": \"$DIGEST\"}"
+```
+
+#### `GET /api/v1/incidents/{incident_id}/analyses`
+
+`200 OK` with `{"analyses": [...]}`, the incident's analyses, newest first (the
+20 newest are kept). Also available while AI analysis is off. An incident that
+was merged into another one is answered with that one's analyses. Each analysis:
+
+| Member | Description |
+| ------ | ----------- |
+| `analysis_id`, `incident_id` | Ids. |
+| `ai_generated` | Always `true`: the content was written by an AI model. |
+| `status` | `pending`, `running`, `completed`, or `failed`. |
+| `provider`, `location`, `model` | Where the request went and which model was asked. |
+| `answered_by` | The model that answered, as the provider reported it (Anthropic may answer with a fallback model when the asked one declines). |
+| `requested_by`, `requested_at`, `started_at`, `completed_at` | Who requested it, and when it ran. |
+| `incident_updated_at` | When the incident had last changed at the request; a later `updated_at` of the incident means the analysis describes an earlier state. |
+| `request_sha256`, `request_bytes` | The approved request. |
+| `summary` | `[{"text", "finding_ids", "event_ids"}]`: the statements that passed the checks. |
+| `ranking` | `[{"rank", "hypothesis", "reason", "finding_ids", "event_ids"}]`: the hypotheses as they were at the request (in the shape of the incident's `hypotheses`), most likely cause first. |
+| `rejected` | `[{"part", "reason"}]`: parts of the answer left out, for example because they cite evidence that was not sent. |
+| `cited_findings`, `cited_events` | What the citations refer to, as the brief stated it (events with `stored: false` were already deleted). |
+| `error` | Why a failed analysis failed. |
+
+#### `GET /api/v1/analyses/{analysis_id}`
+
+`200 OK` with one analysis, plus `request` (`url` and the exact `body` that was
+sent), `labels` (what each label of the brief stands for: `kind`, and `id` or
+the hypothesis `rank`), and `output` (the provider's answer before the checks,
+or `null`). Every read is logged as `AI analysis read`. Unknown ids get `404`.
+
 ### Errors
 
 Every error response is an RFC 9457 problem details document with the media
@@ -588,10 +693,13 @@ in `DEBUGLENS_API_CORS_ALLOWED_ORIGINS`:
   (the Vite dev server). Default in `production`: no origin.
 - Wildcards (`*`) are rejected at startup, as are values that are not plain
   `scheme://host[:port]` origins.
-- Allowed methods: `GET`. Allowed request header: `Authorization` (the
-  dashboard sends operator tokens as bearer headers). Credentials (cookies):
-  not allowed. Preflight results are cached for 10 minutes. (Sending events is
-  for devices and tools: browsers on other origins cannot `POST` events.)
+- Allowed methods: `GET` everywhere, and `POST` only on
+  `/api/v1/incidents/{incident_id}/analyses` (requesting an AI analysis).
+  Allowed request headers: `Authorization` (the dashboard sends operator tokens
+  as bearer headers), and `Content-Type` on that one path. Credentials
+  (cookies): not allowed. Preflight results are cached for 10 minutes.
+  (Sending events is for devices and tools: browsers on other origins cannot
+  `POST` events.)
 
 ## MQTT topics (MQTT bridge)
 

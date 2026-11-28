@@ -28,6 +28,6 @@ describe('OverviewPage', () => {
     expect(statusOf('Detection rules')).toHaveTextContent('Available')
     expect(statusOf('Incident correlation')).toHaveTextContent('Available')
     expect(statusOf('Incident Capsule')).toHaveTextContent('Available')
-    expect(statusOf('Optional AI adapters')).toHaveTextContent('Planned')
+    expect(statusOf('Optional AI analysis')).toHaveTextContent('Available')
   })
 })

@@ -5,24 +5,29 @@ import contextlib
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from typing import Final
 
 from fastapi import FastAPI
-from fastapi.middleware.cors import CORSMiddleware
+from fastapi.concurrency import run_in_threadpool
 from fastapi.telemetry import TelemetryConfig
 
 from debuglens_api import __version__
+from debuglens_api.ai.factory import open_provider
+from debuglens_api.ai.provider import AnalysisProvider
+from debuglens_api.ai.worker import SWITCHED_OFF, run_analyses
 from debuglens_api.api.v1.router import router as api_v1_router
 from debuglens_api.config import Settings, get_settings
 from debuglens_api.correlation.engine import run_correlation
 from debuglens_api.logging_config import configure_logging
-from debuglens_api.middleware import RequestLoggingMiddleware
+from debuglens_api.middleware import ApiCorsMiddleware, RequestLoggingMiddleware
 from debuglens_api.problems import install_problem_handlers
 from debuglens_api.retention import run_retention
 from debuglens_api.rules.engine import run_rule_evaluation
 from debuglens_api.rules.loader import load_rules
 from debuglens_api.rules.model import RuleSet
 from debuglens_api.security.rate_limit import TokenBucketLimiter
+from debuglens_api.storage.base import Store
 from debuglens_api.storage.factory import describe_store, open_store
 
 logger = logging.getLogger(__name__)
@@ -64,34 +69,42 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     configure_logging(level=settings.log_level, log_format=settings.log_format)
     retention_days = settings.retention_days
     rules = load_rules(settings.rules_dir)
+    analysis_wake = asyncio.Event()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        # Opened at startup so that an unusable database stops the server
-        # instead of failing requests later.
+        # Opened at startup so that an unusable database, or an AI provider
+        # that is not installed, stops the server instead of failing requests.
         store = open_store(settings)
         app.state.store = store
-        logger.info(
-            "event store opened",
-            extra={"backend": settings.storage_backend, "database": describe_store(settings)},
-        )
-        _log_rules(rules)
-        # Both always run, also without rules, so that their queues drain.
-        tasks = [
-            asyncio.create_task(run_rule_evaluation(store, rules.active)),
-            asyncio.create_task(
-                run_correlation(
-                    store, rules.hypotheses, window_seconds=settings.correlation_window_seconds
-                )
-            ),
-        ]
-        if retention_days:
-            logger.info(
-                "event retention enabled",
-                extra={f"{kind.value}_days": days for kind, days in retention_days.items()},
-            )
-            tasks.append(asyncio.create_task(run_retention(store, retention_days)))
+        tasks: list[asyncio.Task[None]] = []
+        provider: AnalysisProvider | None = None
         try:
+            logger.info(
+                "event store opened",
+                extra={"backend": settings.storage_backend, "database": describe_store(settings)},
+            )
+            _log_rules(rules)
+            # Both always run, also without rules, so that their queues drain.
+            tasks.append(asyncio.create_task(run_rule_evaluation(store, rules.active)))
+            tasks.append(
+                asyncio.create_task(
+                    run_correlation(
+                        store,
+                        rules.hypotheses,
+                        window_seconds=settings.correlation_window_seconds,
+                    )
+                )
+            )
+            if retention_days:
+                logger.info(
+                    "event retention enabled",
+                    extra={f"{kind.value}_days": days for kind, days in retention_days.items()},
+                )
+                tasks.append(asyncio.create_task(run_retention(store, retention_days)))
+            provider = open_provider(settings)
+            app.state.ai_provider = provider
+            await _start_analyses(store, provider, settings, analysis_wake, tasks)
             yield
         finally:
             for task in tasks:
@@ -99,6 +112,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             for task in tasks:
                 with contextlib.suppress(asyncio.CancelledError):
                     await task
+            if provider is not None:
+                provider.close()
             store.close()
 
     docs_enabled = settings.resolved_api_docs_enabled
@@ -114,22 +129,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.state.settings = settings
     app.state.rules = rules
+    app.state.ai_provider = None  # opened at startup
+    app.state.analysis_wake = analysis_wake
     app.state.ingest_limiter = TokenBucketLimiter(per_minute=settings.ingest_rate_limit_per_minute)
     install_problem_handlers(app)
     app.include_router(api_v1_router)
 
     cors_origins = settings.resolved_cors_allowed_origins
     if cors_origins:
-        app.add_middleware(
-            CORSMiddleware,
-            allow_origins=list(cors_origins),
-            allow_methods=["GET"],
-            # The dashboard sends operator tokens as bearer headers (ADR-010);
-            # no cookies, so credentials stay disallowed.
-            allow_headers=["Authorization"],
-            allow_credentials=False,
-            max_age=600,
-        )
+        # GET everywhere; POST only to request AI analyses (ADR-015).
+        app.add_middleware(ApiCorsMiddleware, origins=cors_origins)
     # Added last, so it is the outermost middleware and also observes CORS
     # preflight responses.
     app.add_middleware(RequestLoggingMiddleware)
@@ -144,6 +153,40 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         },
     )
     return app
+
+
+async def _start_analyses(
+    store: Store,
+    provider: AnalysisProvider | None,
+    settings: Settings,
+    wake: asyncio.Event,
+    tasks: list[asyncio.Task[None]],
+) -> None:
+    """Start the AI analysis worker, or fail the analyses that wait while AI is off."""
+    if provider is None:
+        failed = await run_in_threadpool(
+            store.fail_waiting_analyses, SWITCHED_OFF, datetime.now(UTC)
+        )
+        if failed:
+            logger.warning(
+                "AI analysis is off; waiting analyses failed", extra={"analyses": failed}
+            )
+        return
+    logger.info(
+        "AI analysis enabled",
+        extra={
+            "provider": provider.name,
+            "location": provider.location.value,
+            "model": provider.model,
+            "url": provider.url,
+            "timeout_seconds": settings.ai_timeout_seconds,
+        },
+    )
+    tasks.append(
+        asyncio.create_task(
+            run_analyses(store, provider, timeout_seconds=settings.ai_timeout_seconds, wake=wake)
+        )
+    )
 
 
 def _log_rules(rules: RuleSet) -> None:
