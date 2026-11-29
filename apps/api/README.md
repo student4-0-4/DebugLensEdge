@@ -322,12 +322,23 @@ curl -sOJ "http://127.0.0.1:8000/api/v1/incidents/$INCIDENT_ID/capsule" \
 The capsule, `debuglens-capsule-<incident-id>.zip`, holds the incident, its
 findings and hypotheses, its evidence and trace events as stored, the rule
 definitions involved, a report that opens offline in any browser
-(`report.html`), and SHA-256 checksums (`sha256sum -c SHA256SUMS` in the
-extracted folder). It holds at most 10,000 events and says when the limits left
+(`report.html`), and SHA-256 checksums. It holds at most 10,000 events and says when the limits left
 something out. **It contains event content as stored: share it only with
 people who may see that content.** The format is specified in
 [docs/api/contracts.md](../../docs/api/contracts.md#incident-capsule-format-v1)
 and [ADR-014](../../docs/architecture/decisions/ADR-014-incident-capsule.md).
+
+Whoever receives a capsule can check that it is intact before opening it:
+
+```bash
+uv run debuglens-api capsule verify debuglens-capsule-<incident-id>.zip
+```
+
+The command reads the ZIP without extracting it, opens and runs none of its
+files, and needs no database, settings, or network. It refuses archives that
+are not shaped like a capsule, compares every file with `SHA256SUMS` and the
+manifest, and exits with 1 if anything does not match. Capsules are not
+signed: the checksums show changes, not who exported a capsule.
 
 ## AI analysis (optional)
 

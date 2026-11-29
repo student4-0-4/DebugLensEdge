@@ -331,6 +331,19 @@ are always listed here). Nothing has been released yet.
   application in the `User-Agent` header before `debuglens-python/<version>`.
   The MQTT bridge sends as `debuglens-mqtt-bridge/<version>` and the simulator
   as `debuglens-simulator/<version>`.
+- `debuglens-api capsule verify <file>.zip` checks that an Incident Capsule is
+  intact without trusting it: it reads the ZIP without extracting it, opens and
+  runs none of its files, needs no database, settings, or network, refuses
+  archives that are not shaped like a capsule or exceed what an export holds
+  (ZIP bombs included), compares every file with `SHA256SUMS` and the manifest,
+  and shows the manifest's text without control characters. It exits with 1
+  when the capsule is not intact.
+- A test against a real server process analyzes the example incident with
+  Claude through Anthropic's SDK, against a fake Messages API on this machine
+  (no data reaches Anthropic): nothing is sent before an operator approves the
+  request, the request is the reviewed one, only the configured key is used,
+  and the key appears in no log. Both AI tests now also check the integration
+  status (configured before the analysis, connected after it).
 - End-to-end tests with Playwright (`pnpm test:e2e`, `apps/dashboard/e2e`): the
   real API on SQLite in a throwaway directory and the dashboard's dev server, on
   ports of their own; devices and operators registered with `debuglens-api`;

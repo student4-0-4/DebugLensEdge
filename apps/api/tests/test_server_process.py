@@ -17,9 +17,10 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import pytest
-from ai_testing import FakeProviderServer, answer, ollama_reply
+from ai_testing import FakeProviderServer, answer, anthropic_reply, ollama_reply
 from postgresql_testing import PostgresqlDatabase
 
 from debuglens import (
@@ -708,6 +709,85 @@ STORY_ANSWER = answer(
 )
 
 
+@dataclass
+class StoryAnalysis:
+    """What an operator saw while having the example story analyzed."""
+
+    reviewed: dict[str, Any]
+    analysis: dict[str, Any]
+    integrations_before: dict[str, dict[str, Any]]
+    integrations_after: dict[str, dict[str, Any]]
+
+
+def _integrations(port: int, token: str) -> dict[str, dict[str, Any]]:
+    _, body = _get_json(port, "/api/v1/integrations", token)
+    items = body["integrations"]
+    assert isinstance(items, list)
+    return {item["integration"]: item for item in items}
+
+
+def _analyze_example_story(
+    server: ServerRun, provider: FakeProviderServer, device_token: str, operator_token: str
+) -> StoryAnalysis:
+    """Send the example incident, review its analysis request, approve it, and wait."""
+    sent = subprocess.run(
+        [sys.executable, str(EXAMPLE_INCIDENT)],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+        env={**os.environ, "DEBUGLENS_TOKEN": device_token, "DEBUGLENS_API_URL": server.url},
+    )
+    assert sent.returncode == 0, sent.stderr
+    incident_id = _wait_for_incident(server.port, operator_token)["incident_id"]
+    before = _integrations(server.port, operator_token)
+    _, reviewed = _get_json(
+        server.port, f"/api/v1/incidents/{incident_id}/analysis-request", operator_token
+    )
+    assert provider.requests == []  # nothing leaves before an operator approves it
+    status, requested = _post_json(
+        server.port,
+        f"/api/v1/incidents/{incident_id}/analyses",
+        operator_token,
+        {"request_sha256": reviewed["sha256"]},
+    )
+    assert status == 202, requested
+    deadline = time.monotonic() + 30
+    while True:
+        _, listed = _get_json(
+            server.port, f"/api/v1/incidents/{incident_id}/analyses", operator_token
+        )
+        analyses = listed["analyses"]
+        assert isinstance(analyses, list)
+        if analyses[0]["status"] in {"completed", "failed"} or time.monotonic() > deadline:
+            break
+        time.sleep(0.2)
+    return StoryAnalysis(
+        reviewed=reviewed,
+        analysis=analyses[0],
+        integrations_before=before,
+        integrations_after=_integrations(server.port, operator_token),
+    )
+
+
+def _check_story_analysis(story: StoryAnalysis, name: str) -> None:
+    """The analysis of the example story, as STORY_ANSWER phrases it."""
+    done = story.analysis
+    assert done["status"] == "completed", done
+    assert [statement["text"] for statement in done["summary"]] == [
+        "A stalled fan preceded the overheating and the storage errors."
+    ]
+    assert [ranked["hypothesis"]["basis"] for ranked in done["ranking"]] == ["trace", "declared"]
+    assert [event["name"] for event in done["cited_events"]] == ["fan.stalled"]
+    brief = story.reviewed["brief"]
+    assert [event["name"] for event in brief["events"]][:2] == ["fan.stalled", "sensor.temperature"]
+    before = story.integrations_before["ai_analysis"]
+    after = story.integrations_after["ai_analysis"]
+    assert (before["state"], after["state"]) == ("configured", "connected")
+    assert after["name"] == name
+    assert after["last_activity_at"] == done["completed_at"]
+
+
 def test_a_server_analyzes_the_example_story_with_a_local_model(tmp_path: Path) -> None:
     rules = tmp_path / "rules"
     shutil.copytree(EXAMPLE_RULES, rules)
@@ -723,54 +803,58 @@ def test_a_server_analyzes_the_example_story_with_a_local_model(tmp_path: Path) 
             DEBUGLENS_API_AI_OLLAMA_URL=ollama.url,
         ) as server,
     ):
-        sent = subprocess.run(
-            [sys.executable, str(EXAMPLE_INCIDENT)],
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=60,
-            env={**os.environ, "DEBUGLENS_TOKEN": device_token, "DEBUGLENS_API_URL": server.url},
-        )
-        assert sent.returncode == 0, sent.stderr
-        incident_id = _wait_for_incident(server.port, operator_token)["incident_id"]
-        _, reviewed = _get_json(
-            server.port, f"/api/v1/incidents/{incident_id}/analysis-request", operator_token
-        )
-        status, requested = _post_json(
-            server.port,
-            f"/api/v1/incidents/{incident_id}/analyses",
-            operator_token,
-            {"request_sha256": reviewed["sha256"]},
-        )
-        deadline = time.monotonic() + 30
-        while True:
-            _, listed = _get_json(
-                server.port, f"/api/v1/incidents/{incident_id}/analyses", operator_token
-            )
-            analyses = listed["analyses"]
-            assert isinstance(analyses, list)
-            if analyses[0]["status"] in {"completed", "failed"} or time.monotonic() > deadline:
-                break
-            time.sleep(0.2)
+        story = _analyze_example_story(server, ollama, device_token, operator_token)
 
-    assert status == 202, requested
     [received] = ollama.requests
     assert received.body == json.dumps(
-        reviewed["body"], ensure_ascii=False, separators=(",", ":")
+        story.reviewed["body"], ensure_ascii=False, separators=(",", ":")
     ).encode("utf-8")
-    done = analyses[0]
-    assert done["status"] == "completed", done
-    assert [statement["text"] for statement in done["summary"]] == [
-        "A stalled fan preceded the overheating and the storage errors."
-    ]
-    assert [ranked["hypothesis"]["basis"] for ranked in done["ranking"]] == ["trace", "declared"]
-    assert [event["name"] for event in done["cited_events"]] == ["fan.stalled"]
-    brief = reviewed["brief"]
-    assert isinstance(brief, dict)
-    assert [event["name"] for event in brief["events"]][:2] == ["fan.stalled", "sensor.temperature"]
+    _check_story_analysis(story, "AI analysis (ollama, llama3.2)")
     messages = [r["message"] for r in server.records()]
     assert "AI analysis enabled" in messages
     assert "AI analysis requested" in messages
     assert "AI analysis completed" in messages
     assert "stalled fan came first" not in server.output
     assert operator_token not in server.output
+
+
+# A made-up key in Anthropic's format, as in test_ai_providers.py: it reaches the
+# fake server on this machine only, never Anthropic.
+FAKE_ANTHROPIC_KEY = "sk-ant-test-0123456789"
+
+
+def test_a_server_analyzes_the_example_story_with_claude_through_the_sdk(
+    tmp_path: Path,
+) -> None:
+    rules = tmp_path / "rules"
+    shutil.copytree(EXAMPLE_RULES, rules)
+    device_token = _register("gateway-01")
+    operator_token = _register("alice", "operators", "--role", "responder")
+
+    with (
+        FakeProviderServer(default=anthropic_reply(STORY_ANSWER)) as claude,
+        _server(
+            DEBUGLENS_API_RULES_DIR=str(rules),
+            DEBUGLENS_API_AI_PROVIDER="anthropic",
+            DEBUGLENS_API_AI_ANTHROPIC_URL=claude.url,
+            DEBUGLENS_API_AI_ANTHROPIC_API_KEY=FAKE_ANTHROPIC_KEY,
+        ) as server,
+    ):
+        story = _analyze_example_story(server, claude, device_token, operator_token)
+
+    [received] = claude.requests
+    assert received.path.startswith("/v1/messages")
+    assert received.headers["authorization"] == f"Bearer {FAKE_ANTHROPIC_KEY}"
+    assert received.json() == story.reviewed["body"]
+    assert story.reviewed["body"]["model"] == "claude-opus-5-5"
+    done = story.analysis
+    assert (done["provider"], done["location"], done["model"], done["answered_by"]) == (
+        "anthropic",
+        "remote",
+        "claude-opus-5-5",
+        "claude-opus-5-5",
+    )
+    _check_story_analysis(story, "AI analysis (anthropic, claude-opus-5-5)")
+    assert "AI analysis completed" in [r["message"] for r in server.records()]
+    for secret in (FAKE_ANTHROPIC_KEY, operator_token, device_token, "stalled fan came first"):
+        assert secret not in server.output

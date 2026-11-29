@@ -263,6 +263,14 @@ DebugLens Edge is a **defensive** tool. These commitments hold in every phase:
 - SHA-256 checksums of every file show whether a capsule was changed or
   damaged; they do not prove who exported it. The response is not cached
   (`Cache-Control: no-store`).
+- `debuglens-api capsule verify` checks a capsule that was handed over without
+  trusting it: it reads the ZIP without extracting it, opens and runs none of
+  its files, and uses no database, settings, or network. It refuses archives
+  that are not shaped like a capsule (other or extra entries, names outside
+  the capsule's folder, encryption, or sizes beyond what an export holds, so a
+  ZIP bomb is refused before anything is decompressed), hashes the files in
+  bounded chunks, and shows text from the manifest without control characters
+  (tested, including terminal escape sequences and a right-to-left override).
 
 **AI analysis** ([ADR-015](../architecture/decisions/ADR-015-ai-incident-analysis.md))
 

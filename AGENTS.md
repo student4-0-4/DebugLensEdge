@@ -198,6 +198,7 @@ uv run debuglens-api operators add <name>        # a viewer; --role responder or
 uv run debuglens-api operators list              # also: set-role, rotate, revoke
 uv run debuglens-api audit list                  # the audit log; --json for JSON lines
 uv run debuglens-api rules check examples/rules  # validate rule files (DEBUGLENS_API_RULES_DIR)
+uv run debuglens-api capsule verify <file>.zip   # check that an Incident Capsule is intact
 
 # MQTT bridge (needs DEBUGLENS_BRIDGE_TOKENS_FILE and an MQTT broker)
 uv run debuglens-mqtt-bridge

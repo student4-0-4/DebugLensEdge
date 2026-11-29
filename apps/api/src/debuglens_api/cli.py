@@ -3,9 +3,10 @@
 Without a command, ``debuglens-api`` runs the API server. ``debuglens-api
 devices ...`` manages the devices allowed to send events, ``debuglens-api
 operators ...`` the operators allowed to read stored data and their roles,
-``debuglens-api audit list`` shows the audit log, and ``debuglens-api rules
-check`` validates detection rule files. Every change to devices and operators
-is recorded in the audit log with the account that ran the command (ADR-016).
+``debuglens-api audit list`` shows the audit log, ``debuglens-api rules
+check`` validates detection rule files, and ``debuglens-api capsule verify``
+checks an Incident Capsule. Every change to devices and operators is recorded
+in the audit log with the account that ran the command (ADR-016).
 """
 
 import argparse
@@ -23,6 +24,7 @@ from debuglens_api import __version__
 from debuglens_api.access import ROLES
 from debuglens_api.ai.factory import ProviderConfigurationError, open_provider
 from debuglens_api.audit import clean_name, details_text, entry_json
+from debuglens_api.capsule.verify import CapsuleCheck, verify_capsule
 from debuglens_api.config import Settings, format_validation_error, get_settings
 from debuglens_api.devices import (
     delete_device,
@@ -133,6 +135,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_operator_commands(commands)
     _add_audit_commands(commands)
     _add_rule_commands(commands)
+    _add_capsule_commands(commands)
     return parser
 
 
@@ -309,6 +312,29 @@ def _add_rule_commands(commands: "argparse._SubParsersAction[argparse.ArgumentPa
     )
 
 
+def _add_capsule_commands(commands: "argparse._SubParsersAction[argparse.ArgumentParser]") -> None:
+    capsule = commands.add_parser(
+        "capsule",
+        help="check Incident Capsules",
+        description="Check Incident Capsules (capsule format version 1).",
+    )
+    actions = capsule.add_subparsers(dest="action", required=True, metavar="ACTION")
+    verify = actions.add_parser(
+        "verify",
+        help="check that a capsule is intact",
+        description=(
+            "Check that the capsule in FILE is intact: every file matches SHA256SUMS and the "
+            "manifest. The ZIP file is read without extracting it, and none of its files is "
+            "opened or run; no database, setting, or network is used. Exits with 1 if the "
+            "capsule is not intact. Capsules are not signed: matching checksums do not show "
+            "who exported a capsule."
+        ),
+    )
+    verify.add_argument(
+        "file", type=Path, help="a capsule, such as debuglens-capsule-<incident-id>.zip"
+    )
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the API server until it is stopped, or run a device or operator command.
 
@@ -320,6 +346,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     """
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.command == "capsule":
+        return _verify_capsule(args.file)  # needs no settings: it reads only the file
 
     try:
         settings = get_settings()
@@ -462,6 +490,55 @@ def _quantity(count: int, noun: str, plural: str | None = None) -> str:
     if count == 1:
         return f"{count} {noun}"
     return f"{count} {plural or noun + 's'}"
+
+
+def _verify_capsule(path: Path) -> int:
+    check = verify_capsule(path)
+    sys.stdout.write(f"Capsule: {clean_name(path.name)}\n")  # names can carry control characters
+    sys.stdout.writelines(f"  {line}\n" for line in _capsule_summary(check))
+    if check.intact:
+        sys.stdout.write(
+            "Intact: every file matches SHA256SUMS and the manifest. The checksums show that the "
+            "files did not change after the export, or changed together with their checksums: "
+            "capsules are not signed, so they do not show who exported them.\n"
+        )
+        return 0
+    sys.stdout.write("Not intact:\n")
+    sys.stdout.writelines(f"  - {problem}\n" for problem in check.problems)
+    return 1
+
+
+def _capsule_summary(check: CapsuleCheck) -> list[str]:
+    """What the manifest says, with control characters removed: it comes from the capsule."""
+    manifest = check.manifest
+    if manifest is None:
+        return []
+
+    def text(value: object) -> str:
+        return clean_name(value) or "?" if isinstance(value, str) else "?"
+
+    def count(value: object) -> str:
+        return str(value) if type(value) is int else "?"
+
+    producer = manifest.get("producer")
+    made_with = (
+        f", with {text(producer.get('name'))} {text(producer.get('version'))}"
+        if isinstance(producer, dict)
+        else ""
+    )
+    lines = [
+        f"incident: {text(manifest.get('incident_id'))}",
+        f"exported: {text(manifest.get('exported_at'))} by {text(manifest.get('exported_by'))}"
+        f"{made_with}",
+    ]
+    contents = manifest.get("contents")
+    if isinstance(contents, dict):
+        holds = ", ".join(
+            f"{count(contents.get(key))} {key}" for key in ("findings", "hypotheses", "events")
+        )
+        complete = manifest.get("complete") is True
+        lines.append(f"holds: {holds}{'' if complete else ' (incomplete: limits left some out)'}")
+    return lines
 
 
 def _check_rules(directory: Path | None) -> int:

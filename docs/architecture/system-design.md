@@ -82,6 +82,7 @@ evidence, run analysis, and serve results to the dashboard.
 | `correlation/hypotheses.py` | Proposes an incident's root-cause hypotheses from its findings, traces, and the hypothesis rules: declared relations, trace order, time order (pure functions, ADR-013). |
 | `correlation/engine.py`    | Correlates queued evidence in batches through the storage ports: records trace ids and parent events, groups related findings into incidents (merging incidents a finding relates), recomputes hypotheses, and runs as a background task. |
 | `capsule/builder.py`       | Assembles an Incident Capsule's content from the store ports: the incident, its findings, hypotheses, evidence and trace events, and rule definitions, within the limits (ADR-014). |
+| `capsule/verify.py`        | Checks a capsule that was handed over without trusting it (`debuglens-api capsule verify`): bounded reading without extraction, the capsule's shape, `SHA256SUMS`, and the manifest. |
 | `capsule/writer.py`, `capsule/report.py` | Write the capsule's ZIP: the JSON documents (capsule format v1), the events byte for byte as stored, the static offline report (escaped, no scripts), and the SHA-256 checksums. |
 | `ai/provider.py`           | The AI provider port (`AnalysisProvider`): builds a request body and sends it; where models run (`local`, `remote`). |
 | `ai/ollama.py`, `ai/anthropic_provider.py` | The adapters: an Ollama server's chat API through the standard library, and Claude through Anthropic's SDK (the only module that imports it, optional `anthropic` extra). |

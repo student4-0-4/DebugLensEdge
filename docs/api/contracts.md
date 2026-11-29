@@ -1266,8 +1266,19 @@ folder, `debuglens-capsule-<incident-id>/`, with:
 | `events.jsonl` | One JSON object per line, oldest `occurred_at` first: `received_at`, `event` (the stored document of the event contract v1.0, byte for byte as stored), and `finding_ids` (the capsule's findings it is evidence of; empty for trace context). Schema `$defs/eventLine`. |
 | `rules.json`   | `rules`, `hypothesis_rules`, and `anomaly_detectors`: the definitions that the findings and declared hypotheses refer to, as loaded when the capsule was exported, in the shapes of `GET /api/v1/rules` without their finding and reading counts; and `missing_rule_ids`, those no longer loaded. Schema `$defs/rules`. |
 | `report.html`  | A readable report: summary, hypotheses in words with their cited events, findings (anomaly findings labeled, with each anomalous reading explained), a timeline of up to 1,000 events, and the rule definitions. No scripts, no external resources, all content escaped, and a Content Security Policy that allows only its inline styles. Times are in UTC. |
-| `SHA256SUMS`   | `<sha256>  <file>` for every other file, as written by `sha256sum`; check with `sha256sum -c SHA256SUMS` in the folder. |
+| `SHA256SUMS`   | `<sha256>  <file>` for every other file, as written by `sha256sum`. `debuglens-api capsule verify <file>.zip` checks the capsule without extracting it (below); `sha256sum -c SHA256SUMS` in the extracted folder checks the files too. |
 
+- `debuglens-api capsule verify <file>.zip` checks a capsule that was handed
+  over, without trusting it: it reads the ZIP without extracting it, opens and
+  runs none of its files, and needs no database, settings, or network. It
+  refuses archives that are not shaped like a capsule (entries other than the
+  six files in one `debuglens-capsule-<incident-id>/` folder, encryption, or
+  sizes beyond what an export holds), checks every file against `SHA256SUMS`
+  and the manifest's `files`, and checks `format`, `format_version`, and
+  `incident_id`. It prints the manifest's summary without control characters
+  and exits with 0 when the capsule is intact and 1 when it is not. Capsules
+  are not signed: matching checksums show that the files did not change after
+  the export, or changed together with their checksums, not who exported them.
 - A capsule holds every stored evidence event of the incident's findings and
   the stored events of the incident's traces from one correlation window
   before it to one after it, each event once. It holds at most 1,000 findings

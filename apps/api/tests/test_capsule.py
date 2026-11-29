@@ -6,7 +6,7 @@ import io
 import json
 import logging
 import zipfile
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from html.parser import HTMLParser
 from pathlib import Path
@@ -18,6 +18,7 @@ from fastapi.testclient import TestClient
 
 import debuglens_api.app as app_module
 import debuglens_api.capsule.builder as builder_module
+import debuglens_api.capsule.verify as verify_module
 from debuglens import Correlation, Event, LogPayload, Severity, Source, TelemetryPayload
 from debuglens_api.app import create_app
 from debuglens_api.capsule.builder import CapsuleContent, assemble_capsule
@@ -28,7 +29,9 @@ from debuglens_api.capsule.report import (
     join_words,
     render_report,
 )
+from debuglens_api.capsule.verify import verify_capsule
 from debuglens_api.capsule.writer import capsule_files, write_capsule
+from debuglens_api.cli import main as cli_main
 from debuglens_api.config import Settings
 from debuglens_api.correlation.engine import correlate_pending_evidence
 from debuglens_api.correlation.hypotheses import Basis
@@ -553,3 +556,231 @@ def test_unknown_incidents_cannot_be_exported(
 
     assert response.status_code == 404
     assert response.headers["content-type"] == "application/problem+json"
+
+
+# -- checking a capsule: debuglens-api capsule verify --------------------------------
+
+
+def exported(content: CapsuleContent, path: Path) -> Path:
+    """The capsule, saved as a browser saves an export."""
+    with path.open("wb") as target:
+        write_capsule(content, target, producer_version="0.1.0")
+    return path
+
+
+def unpacked(path: Path) -> tuple[str, dict[str, bytes]]:
+    """The capsule's folder and its files by name."""
+    with zipfile.ZipFile(path) as archive:
+        names = archive.namelist()
+        folder = names[0].partition("/")[0]
+        return folder, {name.partition("/")[2]: archive.read(name) for name in names}
+
+
+def packed(path: Path, entries: dict[str, bytes]) -> Path:
+    """A ZIP file with these entries, by full name."""
+    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for name, data in entries.items():
+            archive.writestr(name, data)
+    return path
+
+
+def resealed(files: dict[str, bytes]) -> dict[str, bytes]:
+    """The files, with the manifest's digests and SHA256SUMS made to match them."""
+    manifest = json.loads(files["capsule.json"])
+    manifest["files"] = [
+        {
+            **entry,
+            "sha256": hashlib.sha256(files[entry["path"]]).hexdigest(),
+            "bytes": len(files[entry["path"]]),
+        }
+        for entry in manifest["files"]
+    ]
+    files = {**files, "capsule.json": json.dumps(manifest).encode("utf-8")}
+    sums = "".join(
+        f"{hashlib.sha256(files[name]).hexdigest()}  {name}\n"
+        for name in ("capsule.json", *verify_module.DOCUMENTS)
+    )
+    return {**files, "SHA256SUMS": sums.encode("ascii")}
+
+
+def repacked(path: Path, folder: str, files: dict[str, bytes]) -> Path:
+    """A capsule's files, packed into their folder again."""
+    return packed(path, {f"{folder}/{name}": data for name, data in files.items()})
+
+
+def verify(capsys: pytest.CaptureFixture[str], path: Path) -> tuple[int, str]:
+    code = cli_main(["capsule", "verify", str(path)])
+    return code, capsys.readouterr().out
+
+
+def test_an_exported_capsule_is_intact(
+    sqlite_content: CapsuleContent, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = exported(sqlite_content, tmp_path / "capsule.zip")
+
+    check = verify_capsule(path)
+    code, out = verify(capsys, path)
+
+    assert (check.intact, check.problems) == (True, ())
+    assert check.manifest is not None
+    assert check.manifest["incident_id"] == sqlite_content.incident.incident_id
+    assert code == 0
+    assert f"incident: {sqlite_content.incident.incident_id}" in out
+    contents = (len(sqlite_content.findings), len(sqlite_content.hypotheses))
+    assert f"holds: {contents[0]} findings, {contents[1]} hypotheses, " in out
+    assert "with debuglens-api 0.1.0" in out
+    assert "Intact: every file matches SHA256SUMS and the manifest." in out
+    assert "capsules are not signed" in out
+
+
+def test_a_changed_file_is_named(
+    sqlite_content: CapsuleContent, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder, files = unpacked(exported(sqlite_content, tmp_path / "capsule.zip"))
+    files["events.jsonl"] += b'{"forged": true}\n'
+    path = repacked(tmp_path / "changed.zip", folder, files)
+
+    code, out = verify(capsys, path)
+
+    assert verify_capsule(path).problems == (
+        "events.jsonl does not match its SHA-256 digest in SHA256SUMS",
+        "the files do not match their digests and sizes in capsule.json",
+    )
+    assert code == 1
+    assert "Not intact:" in out
+    assert "Intact:" not in out
+
+
+def test_files_changed_with_their_checksums_pass_because_capsules_are_not_signed(
+    sqlite_content: CapsuleContent, tmp_path: Path
+) -> None:
+    folder, files = unpacked(exported(sqlite_content, tmp_path / "capsule.zip"))
+    files["report.html"] = b"<p>rewritten</p>"
+    path = repacked(tmp_path / "resealed.zip", folder, resealed(files))
+
+    assert verify_capsule(path).intact
+
+
+def report_moved(folder: str, entries: dict[str, bytes]) -> dict[str, bytes]:
+    """The entries, with the report in the folder of another incident."""
+    other = folder[:-1] + ("1" if folder[-1] == "0" else "0")
+    report = f"{folder}/report.html"
+    moved = {name: data for name, data in entries.items() if name != report}
+    return {**moved, f"{other}/report.html": entries[report]}
+
+
+@pytest.mark.parametrize(
+    ("change", "problem"),
+    [
+        (
+            lambda folder, entries: {**entries, f"{folder}/notes.txt": b"hello"},
+            "the ZIP file holds an entry that is not part of a capsule",
+        ),
+        (
+            lambda _folder, entries: {**entries, "../evil.txt": b"x"},
+            "the ZIP file holds an entry that is not part of a capsule",
+        ),
+        (
+            lambda folder, entries: {
+                name: data for name, data in entries.items() if name != f"{folder}/rules.json"
+            },
+            "the capsule misses rules.json",
+        ),
+        (report_moved, "the ZIP file holds more than one folder"),
+        (
+            lambda folder, entries: {
+                **entries,
+                f"{folder}/SHA256SUMS": entries[f"{folder}/SHA256SUMS"] + b"0" * 64 + b"  notes\n",
+            },
+            "SHA256SUMS holds a line that is not a capsule file's checksum",
+        ),
+        (
+            lambda folder, entries: {**entries, f"{folder}/capsule.json": b"{not json"},
+            "capsule.json is not a JSON document",
+        ),
+    ],
+)
+def test_archives_not_shaped_like_a_capsule_are_refused(
+    sqlite_content: CapsuleContent,
+    tmp_path: Path,
+    change: Callable[[str, dict[str, bytes]], dict[str, bytes]],
+    problem: str,
+) -> None:
+    folder, files = unpacked(exported(sqlite_content, tmp_path / "capsule.zip"))
+    entries = {f"{folder}/{name}": data for name, data in files.items()}
+
+    check = verify_capsule(packed(tmp_path / "changed.zip", change(folder, entries)))
+
+    assert check.problems == (problem,)
+    assert check.manifest is None
+
+
+def test_another_format_version_is_named(sqlite_content: CapsuleContent, tmp_path: Path) -> None:
+    folder, files = unpacked(exported(sqlite_content, tmp_path / "capsule.zip"))
+    manifest = json.loads(files["capsule.json"])
+    manifest["format_version"] = 2
+    files["capsule.json"] = json.dumps(manifest).encode("utf-8")
+    path = repacked(tmp_path / "v2.zip", folder, resealed(files))
+
+    assert verify_capsule(path).problems == (
+        "the capsule has format version 2; this command checks version 1",
+    )
+
+
+def test_files_and_archives_beyond_the_limits_are_not_read(
+    sqlite_content: CapsuleContent, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = exported(sqlite_content, tmp_path / "capsule.zip")
+
+    monkeypatch.setattr(verify_module, "MAX_FILE_BYTES", 100)
+    too_large_file = verify_capsule(path)
+    monkeypatch.setattr(verify_module, "MAX_ARCHIVE_BYTES", 10)
+    too_large_archive = verify_capsule(path)
+
+    assert too_large_file.problems[0].endswith("is larger than 100 bytes")
+    assert too_large_archive.problems == ("the file is larger than 10 bytes",)
+
+
+def test_what_is_not_a_zip_file_is_refused(tmp_path: Path) -> None:
+    text = tmp_path / "capsule.zip"
+    text.write_bytes(b"not a ZIP file")
+
+    assert verify_capsule(text).problems == (
+        "the file is not a readable ZIP file, or it is damaged",
+    )
+    assert verify_capsule(tmp_path).problems == ("the path is not a file",)
+    assert verify_capsule(tmp_path / "missing.zip").problems == ("the path is not a file",)
+
+
+RIGHT_TO_LEFT_OVERRIDE = chr(0x202E)
+
+
+def test_text_from_the_capsule_is_shown_without_control_characters(
+    sqlite_content: CapsuleContent, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder, files = unpacked(exported(sqlite_content, tmp_path / "capsule.zip"))
+    manifest = json.loads(files["capsule.json"])
+    manifest["exported_by"] = "eve\x1b[2J\x07" + RIGHT_TO_LEFT_OVERRIDE
+    files["capsule.json"] = json.dumps(manifest).encode("utf-8")
+    path = repacked(tmp_path / "eve.zip", folder, resealed(files))
+
+    code, out = verify(capsys, path)
+
+    assert code == 0
+    assert "by eve[2J" in out
+    for control in ("\x1b", "\x07", RIGHT_TO_LEFT_OVERRIDE):
+        assert control not in out
+
+
+def test_the_check_needs_no_settings(
+    sqlite_content: CapsuleContent,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    path = exported(sqlite_content, tmp_path / "capsule.zip")
+    monkeypatch.setenv("DEBUGLENS_API_PORT", "not a port")
+
+    code, _ = verify(capsys, path)
+
+    assert code == 0
