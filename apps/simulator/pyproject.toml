@@ -29,6 +29,13 @@ dependencies = [
   "debuglens>=0.1.0",
 ]
 
+[project.urls]
+Homepage = "https://github.com/student4-0-4/DebugLensEdge"
+Documentation = "https://github.com/student4-0-4/DebugLensEdge/tree/main/docs"
+Repository = "https://github.com/student4-0-4/DebugLensEdge"
+Issues = "https://github.com/student4-0-4/DebugLensEdge/issues"
+Changelog = "https://github.com/student4-0-4/DebugLensEdge/blob/main/CHANGELOG.md"
+
 [project.scripts]
 debuglens-simulator = "debuglens_simulator.cli:main"
 

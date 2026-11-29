@@ -31,6 +31,13 @@ classifiers = [
 # PostgreSQL drivers, or any frontend tooling.
 dependencies = []
 
+[project.urls]
+Homepage = "https://github.com/student4-0-4/DebugLensEdge"
+Documentation = "https://github.com/student4-0-4/DebugLensEdge/tree/main/docs"
+Repository = "https://github.com/student4-0-4/DebugLensEdge"
+Issues = "https://github.com/student4-0-4/DebugLensEdge/issues"
+Changelog = "https://github.com/student4-0-4/DebugLensEdge/blob/main/CHANGELOG.md"
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/debuglens"]
 

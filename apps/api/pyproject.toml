@@ -33,6 +33,13 @@ dependencies = [
   "uvicorn>=0.54.0",
 ]
 
+[project.urls]
+Homepage = "https://github.com/student4-0-4/DebugLensEdge"
+Documentation = "https://github.com/student4-0-4/DebugLensEdge/tree/main/docs"
+Repository = "https://github.com/student4-0-4/DebugLensEdge"
+Issues = "https://github.com/student4-0-4/DebugLensEdge/issues"
+Changelog = "https://github.com/student4-0-4/DebugLensEdge/blob/main/CHANGELOG.md"
+
 [project.optional-dependencies]
 # PostgreSQL storage (ADR-011): psycopg 3 with a bundled libpq, and its
 # connection pool. Installations that keep the default SQLite store need neither.

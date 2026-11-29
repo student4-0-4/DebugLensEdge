@@ -17,7 +17,7 @@ PowerShell and in POSIX shells (bash, zsh) unless a section says otherwise.
 ## First-time setup
 
 ```bash
-git clone <repository-url> debuglens-edge
+git clone https://github.com/student4-0-4/DebugLensEdge.git debuglens-edge
 cd debuglens-edge
 uv sync --all-packages    # Python: creates .venv with the SDK, the API, and dev tools
 pnpm install              # Frontend: installs the dashboard workspace

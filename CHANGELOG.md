@@ -365,6 +365,8 @@ are always listed here). Nothing has been released yet.
   `pnpm sbom`, and publishing steps).
 - `docs/releases/0.1.0.md`: draft release notes for 0.1.0, with what was and
   was not verified before the release.
+- The packages' metadata (`[project.urls]`) and the installation instructions
+  name the GitHub repository, `https://github.com/student4-0-4/DebugLensEdge`.
 - `pnpm test:coverage`: the dashboard's unit tests with V8 coverage of `src`
   and an HTML report in `apps/dashboard/coverage` (`@vitest/coverage-v8`, a
   development dependency pinned to Vitest's version).

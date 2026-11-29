@@ -43,7 +43,7 @@ Desktop is needed only for the [Compose setup](docker.md).
 ## Get DebugLens Edge
 
 ```powershell
-git clone <repository-url> debuglens-edge
+git clone https://github.com/student4-0-4/DebugLensEdge.git debuglens-edge
 cd debuglens-edge
 uv sync --all-packages
 pnpm install

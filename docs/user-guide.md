@@ -55,16 +55,15 @@ by itself. On Windows, the [Windows guide](windows.md) shows how to install
 them.
 
 ```powershell
-git clone <repository-url> debuglens-edge
+git clone https://github.com/student4-0-4/DebugLensEdge.git debuglens-edge
 cd debuglens-edge
 uv sync --all-packages
 pnpm install
 ```
 
 `uv sync` installs the SDK, the API, the MQTT bridge, and the simulator into
-`.venv`; `pnpm install` installs the dashboard's packages. (`git clone` needs
-the address of the repository you install from; it was not run while testing
-this guide.)
+`.venv`; `pnpm install` installs the dashboard's packages. (`git clone` was not
+run while testing this guide.)
 
 ## Quick start: from nothing to an incident
 

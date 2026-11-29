@@ -151,7 +151,7 @@ can install it), Node.js 24 LTS (22.22.2+ also works), and pnpm 12.23
 (`corepack enable` or `npm install --global pnpm@12.23.0`).
 
 ```bash
-git clone <repository-url> debuglens-edge
+git clone https://github.com/student4-0-4/DebugLensEdge.git debuglens-edge
 cd debuglens-edge
 uv sync --all-packages
 pnpm install
