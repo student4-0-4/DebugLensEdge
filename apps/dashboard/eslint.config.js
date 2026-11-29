@@ -7,7 +7,7 @@ import globals from 'globals'
 import tseslint from 'typescript-eslint'
 
 export default defineConfig([
-  globalIgnores(['dist', 'coverage']),
+  globalIgnores(['dist', 'coverage', 'test-results', 'playwright-report']),
   {
     files: ['**/*.{ts,tsx}'],
     extends: [
@@ -35,6 +35,14 @@ export default defineConfig([
   {
     files: ['vite.config.ts'],
     languageOptions: { globals: globals.node },
+  },
+  {
+    // End-to-end tests run in Node.js and drive a browser; they hold no React code.
+    files: ['playwright.config.ts', 'e2e/**/*.ts'],
+    languageOptions: { globals: globals.node },
+    rules: {
+      'react-hooks/rules-of-hooks': 'off',
+    },
   },
   {
     files: ['**/*.js'],

@@ -43,6 +43,8 @@ export default defineConfig({
     },
   },
   test: {
+    // e2e/ holds the Playwright tests (pnpm test:e2e).
+    include: ['src/**/*.test.{ts,tsx}'],
     environment: 'jsdom',
     setupFiles: ['./src/test/setup.ts'],
     restoreMocks: true,

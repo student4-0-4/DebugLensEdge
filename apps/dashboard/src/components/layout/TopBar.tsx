@@ -33,7 +33,7 @@ export function TopBar({ navigationOpen, onToggleNavigation, menuButtonRef }: To
         <Menu aria-hidden="true" className="size-5" />
       </button>
       <div className="lg:hidden">
-        <Brand />
+        <Brand compact />
       </div>
       {current ? (
         <p className="hidden items-center gap-1.5 text-sm text-fg-subtle lg:flex">

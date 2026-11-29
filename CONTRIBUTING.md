@@ -51,10 +51,12 @@ uv run --directory packages/python-sdk mypy
 uv run --directory apps/api mypy
 uv run pytest
 pnpm check
+pnpm test:e2e
 ```
 
-CI runs the same checks, plus Python 3.11 to 3.14 and Windows, and builds and
-verifies the packages.
+CI runs the same checks, plus Python 3.11 to 3.14 and Windows, builds and
+verifies the packages, and runs the end-to-end tests with Playwright's
+Chromium.
 
 ## Standards
 

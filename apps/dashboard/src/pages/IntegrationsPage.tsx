@@ -25,7 +25,7 @@ const statePresentation: Record<
   configured: { label: 'Configured', tone: 'info' },
   not_configured: { label: 'Not configured', tone: 'neutral' },
   disabled: { label: 'Disabled', tone: 'neutral' },
-  unsupported: { label: 'Unsupported', tone: 'warning' },
+  unsupported: { label: 'Unsupported', tone: 'neutral' },
 }
 
 export function IntegrationsPage() {

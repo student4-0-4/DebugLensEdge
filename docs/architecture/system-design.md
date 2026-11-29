@@ -193,6 +193,7 @@ data, and it renders event content as text only.
 | `src/pages/`             | One component per route.                                                         |
 | `src/lib/`               | Configuration, formatting, small utilities.                                      |
 | `src/styles/index.css`   | Tailwind CSS entry point and design tokens.                                      |
+| `e2e/`                   | Playwright end-to-end tests against the real API, started with the dashboard by `playwright.config.ts`. |
 
 **API connection states.** `ApiHealthMonitor` polls the liveness endpoint every
 10 s (5 s timeout) while the page is visible and classifies each result:

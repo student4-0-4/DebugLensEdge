@@ -235,6 +235,7 @@ pnpm typecheck
 pnpm test
 pnpm build
 pnpm check                      # all frontend checks in order
+pnpm test:e2e                   # Playwright against the real API (installed Edge locally)
 ```
 
 ## Coding standards
@@ -268,6 +269,9 @@ pnpm check                      # all frontend checks in order
   `src/features/api-health/apiHealthMonitor.ts`) and test it with Vitest.
 - Test components through the full app with `src/test/renderApp.tsx` and
   Testing Library queries by role and accessible name.
+- End-to-end tests (Playwright, `apps/dashboard/e2e`) run against the real API
+  in a throwaway data directory; they register devices and operators with the
+  `debuglens-api` command and keep tokens in memory, never printing them.
 - Use design tokens from `src/styles/index.css`; the default Tailwind palette
   is disabled on purpose.
 - Accessibility: semantic landmarks, labeled controls, visible focus, keyboard

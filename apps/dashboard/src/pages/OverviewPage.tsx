@@ -100,6 +100,18 @@ const capabilities: readonly Capability[] = [
       'Off by default: a local Ollama model or Claude summarizes an incident and ranks its hypotheses, citing evidence, after an operator reviews what is sent.',
   },
   {
+    name: 'Integration status',
+    status: 'available',
+    detail:
+      'The state of the database, ingestion, the SDK, the MQTT bridge, OpenTelemetry, and AI analysis, from checks and observed traffic.',
+  },
+  {
+    name: 'Device simulator',
+    status: 'available',
+    detail:
+      'Seeded simulated devices and an incident story for demonstrations and tests; their events are marked as simulated.',
+  },
+  {
     name: 'Operator roles and audit log',
     status: 'available',
     detail:
@@ -126,7 +138,7 @@ export function OverviewPage() {
         <ApiHealthPanel className="xl:col-span-3" />
         <Panel
           title="Release capabilities"
-          description="What this release (Phase 10: restart-safe SDK buffer) provides."
+          description="What this release provides. Whether data arrives is shown on the Integrations page."
           className="xl:col-span-2"
         >
           <ul className="divide-y divide-line">

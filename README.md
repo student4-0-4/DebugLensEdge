@@ -240,6 +240,7 @@ uv run --directory packages/python-sdk mypy
 uv run --directory apps/api mypy
 uv run pytest
 pnpm check               # Prettier, ESLint, TypeScript, Vitest, production build
+pnpm test:e2e            # Playwright: the dashboard against the real API (installed Edge)
 ```
 
 The PostgreSQL storage tests need a PostgreSQL server and are skipped without

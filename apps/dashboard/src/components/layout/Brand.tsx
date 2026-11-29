@@ -45,14 +45,21 @@ export function BrandMark({ className }: BrandMarkProps) {
   )
 }
 
+interface BrandProps {
+  /** Show only the mark on phones (the top bar); the name stays for assistive technology. */
+  readonly compact?: boolean | undefined
+}
+
 /** Logo and product name, linking to the overview. */
-export function Brand() {
+export function Brand({ compact = false }: BrandProps) {
   return (
     <Link to="/" className="flex items-center gap-3 rounded-lg">
       <BrandMark className="size-8" />
-      <span className="leading-tight">
-        <span className="block text-sm font-semibold text-fg">DebugLens Edge</span>
-        <span className="block text-[11px] tracking-wider text-fg-subtle uppercase">
+      <span className={cx('leading-tight', compact && 'sr-only sm:not-sr-only')}>
+        <span className="block text-sm font-semibold whitespace-nowrap text-fg">
+          DebugLens Edge
+        </span>
+        <span className="block text-[11px] tracking-wider whitespace-nowrap text-fg-subtle uppercase">
           Diagnostics · Security
         </span>
       </span>

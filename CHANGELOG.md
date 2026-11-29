@@ -331,6 +331,15 @@ are always listed here). Nothing has been released yet.
   application in the `User-Agent` header before `debuglens-python/<version>`.
   The MQTT bridge sends as `debuglens-mqtt-bridge/<version>` and the simulator
   as `debuglens-simulator/<version>`.
+- End-to-end tests with Playwright (`pnpm test:e2e`, `apps/dashboard/e2e`): the
+  real API on SQLite in a throwaway directory and the dashboard's dev server, on
+  ports of their own; devices and operators registered with `debuglens-api`;
+  the simulator's incident story. They cover empty states on a fresh
+  installation, the workflow from events to an exported capsule and its audit
+  entry, the three roles, invalid and revoked tokens, session storage, an
+  unreachable API, and every page on a phone and a desktop. Locally they use
+  the installed Microsoft Edge; the new `CI (end-to-end)` workflow runs them
+  with Playwright's Chromium.
 
 ### Changed
 
@@ -425,3 +434,10 @@ are always listed here). Nothing has been released yet.
   detectors (`anomalies=`), and `EvaluationReport` counts `anomalies`; the
   "finding created" log record names the finding's `kind`, and "detection
   rules loaded" counts the anomaly detectors.
+- Dashboard: on phones the top bar shows the logo mark without the product
+  name (which stays available to screen readers) and keeps "Sign out" on one
+  line; the Overview's release capabilities no longer name a phase and list the
+  integration status and the device simulator; `RequireOperator` takes an
+  optional `explanation` for pages that do not show stored data.
+- Vitest runs `src/**/*.test.{ts,tsx}` only; `apps/dashboard/e2e` holds the
+  Playwright tests.

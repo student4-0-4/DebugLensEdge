@@ -23,7 +23,7 @@ export function OperatorStatus() {
         Signed in as <span className="font-medium text-fg">{session.operatorName}</span> (
         {session.role})
       </p>
-      <Button onClick={signOut} className="px-2.5 py-1 text-xs">
+      <Button onClick={signOut} className="px-2.5 py-1 text-xs whitespace-nowrap">
         <LogOut aria-hidden="true" className="size-3.5" />
         Sign out
       </Button>

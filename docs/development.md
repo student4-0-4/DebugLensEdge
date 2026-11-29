@@ -234,6 +234,40 @@ pnpm check            # all of the above, in order
 The root scripts run the same script in every workspace package. Inside
 `apps/dashboard`, `pnpm test:watch` runs Vitest in watch mode.
 
+### End-to-end tests
+
+`pnpm test:e2e` runs the Playwright tests in `apps/dashboard/e2e` against the
+real stack. It starts the API (`uv run debuglens-api` with SQLite in
+`apps/dashboard/test-results/stack` and the example rules) on
+`http://127.0.0.1:8787` and the dashboard's dev server on
+`http://localhost:5187`, so a development setup on 8000 and 5173 keeps running.
+The tests register devices and operators with `debuglens-api`, as an
+administrator would, send the simulator's incident story, and then work through
+the dashboard: empty states on a fresh installation, the incident from its
+events to an exported capsule, the three roles, invalid and revoked tokens, the
+tab's session storage, an unreachable API, and every page on a phone and a
+desktop (with screenshots in `apps/dashboard/test-results`).
+
+```powershell
+uv sync --all-packages
+pnpm install
+pnpm test:e2e
+```
+
+- Locally the tests use the installed Microsoft Edge, so no browser is
+  downloaded. To use Playwright's Chromium instead, as CI does, run
+  `pnpm --filter @debuglens/dashboard exec playwright install chromium` once and
+  set `DEBUGLENS_E2E_BROWSER=chromium`.
+- `DEBUGLENS_E2E_API_PORT` and `DEBUGLENS_E2E_DASHBOARD_PORT` move the two
+  servers to other ports.
+- Every run starts with an empty database: Playwright empties
+  `apps/dashboard/test-results` first. The servers and commands ignore the
+  `DEBUGLENS_*` and `VITE_*` variables of your shell and the repository's
+  `.env` file.
+- The test operators' tokens stay in the tests' memory. Playwright's traces of
+  failed tests (in `test-results`) contain them, for that throwaway database
+  only.
+
 ## Pre-commit hooks (optional)
 
 ```bash

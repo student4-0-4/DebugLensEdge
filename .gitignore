@@ -35,6 +35,10 @@ htmlcov/
 # -----------------------------------------------------------------------------
 node_modules/
 coverage/
+# Playwright output: results, traces, screenshots, and the end-to-end stack's data.
+test-results/
+playwright-report/
+blob-report/
 *.tsbuildinfo
 .vite/
 .eslintcache
