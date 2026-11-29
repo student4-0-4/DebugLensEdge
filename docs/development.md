@@ -163,6 +163,7 @@ uv run mypy                                      # type-check scripts/, tests/, 
 uv run --directory packages/python-sdk mypy      # type-check the SDK
 uv run --directory apps/api mypy                 # type-check the API
 uv run --directory apps/mqtt-bridge mypy         # type-check the MQTT bridge
+uv run --directory apps/simulator mypy           # type-check the simulator
 uv run pytest                                    # all Python test suites
 ```
 

@@ -40,7 +40,9 @@ def test_env_example_documents_the_dashboard_api_base_url() -> None:
     assert "VITE_DEBUGLENS_API_BASE_URL" in _documented_variables()
 
 
-@pytest.mark.parametrize("package_dir", ["packages/python-sdk", "apps/api", "apps/mqtt-bridge"])
+@pytest.mark.parametrize(
+    "package_dir", ["packages/python-sdk", "apps/api", "apps/mqtt-bridge", "apps/simulator"]
+)
 def test_packaged_license_files_match_the_repository_license(package_dir: str) -> None:
     # Wheels can only include license files from inside each project directory.
     root_license = (REPOSITORY_ROOT / "LICENSE").read_bytes()
@@ -66,7 +68,7 @@ def _tracked_files() -> list[str]:
 def test_no_environment_or_key_files_are_tracked() -> None:
     forbidden = re.compile(
         r"(^|/)\.env($|\.(?!(docker\.)?example$))|\.(pem|key|p12|pfx)$"
-        r"|(^|/)mqtt-bridge-tokens\.toml$"
+        r"|(^|/)(mqtt-bridge|simulator)-tokens\.toml$"
     )
 
     offending = [name for name in _tracked_files() if forbidden.search(name)]

@@ -83,6 +83,7 @@ flowchart LR
 | Python SDK      | `packages/python-sdk/` | Standalone package `debuglens`: event model, validation, JSON, redaction, buffered delivery with retries, optionally across restarts. Zero runtime dependencies, typed. |
 | API service     | `apps/api/`            | FastAPI service `debuglens-api`: health and readiness, authenticated event ingestion into SQLite or PostgreSQL, OpenTelemetry log ingestion over OTLP/HTTP, detection rules that turn stored events into findings, correlation of findings into incidents with root-cause hypotheses, Incident Capsule export, a read-only query API for operators, retention, device, operator, and rule-check commands, problem details, configuration, logging. |
 | MQTT bridge     | `apps/mqtt-bridge/`    | Service `debuglens-mqtt-bridge`: forwards v1 events from an MQTT broker to the API with each device's token, at least once. |
+| Simulator       | `apps/simulator/`      | Tool `debuglens-simulator`: seeded simulated devices that send telemetry, logs, and security events with the SDK, and a story that produces one realistic incident. |
 | Dashboard       | `apps/dashboard/`      | React + TypeScript dashboard: live API connection state, operator sign-in, devices, stored events, rules, findings with their evidence, and incidents with hypotheses, trace context, and capsule export. |
 | Contracts       | `schemas/`, `docs/api/` | Versioned HTTP API, event contract v1.0, rule format v1, and Incident Capsule format v1. |
 
@@ -115,6 +116,7 @@ Read more in the [architecture overview](docs/architecture/overview.md), the
 | Local event storage (SQLite)                 | Implemented                     |
 | SDK delivery: `HttpTransport`, `EventSender` (buffer, retries, redaction) | Implemented |
 | SDK file buffer: undelivered events kept in a SQLite file across restarts and crashes (`FileBuffer`, opt-in) | Implemented |
+| Device simulator `debuglens-simulator` (seeded scenarios, many devices, graceful stop, an incident story); see [apps/simulator](apps/simulator/README.md) | Implemented |
 | OpenTelemetry log ingestion `POST /api/v1/otlp/v1/logs` (OTLP/HTTP, Protobuf or JSON, device tokens); see the [OpenTelemetry guide](docs/opentelemetry.md) | Implemented (logs only; no gRPC, traces, or metrics) |
 | RFC 9457 problem details, configuration, CORS allowlist, structured logging | Implemented |
 | Dashboard shell, navigation, live API connection state | Implemented             |
@@ -261,7 +263,7 @@ covers every command, the configuration variables (all optional, documented in
    (done).
 11. **Release readiness** (in progress): OpenTelemetry log ingestion (done),
     statistical anomaly detection (done), container images and Docker Compose
-    (written; not yet verified with Docker).
+    (written; not yet verified with Docker), a device simulator (done).
 
 Details and non-goals are in [ROADMAP.md](ROADMAP.md).
 

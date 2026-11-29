@@ -7,6 +7,7 @@
 #   packages/python-sdk  -> distribution "debuglens"              (import: debuglens)
 #   apps/api             -> distribution "debuglens-api"          (import: debuglens_api)
 #   apps/mqtt-bridge     -> distribution "debuglens-mqtt-bridge"  (import: debuglens_mqtt_bridge)
+#   apps/simulator       -> distribution "debuglens-simulator"    (import: debuglens_simulator)
 #
 # See docs/development.md for the full list of commands.
 
@@ -14,7 +15,7 @@
 required-version = ">=0.13.0"
 
 [tool.uv.workspace]
-members = ["packages/python-sdk", "apps/api", "apps/mqtt-bridge"]
+members = ["packages/python-sdk", "apps/api", "apps/mqtt-bridge", "apps/simulator"]
 
 [tool.uv.sources]
 debuglens-api = { workspace = true }
@@ -108,7 +109,7 @@ convention = "google"
 max-args = 8
 
 [tool.ruff.lint.isort]
-known-first-party = ["debuglens", "debuglens_api", "debuglens_mqtt_bridge"]
+known-first-party = ["debuglens", "debuglens_api", "debuglens_mqtt_bridge", "debuglens_simulator"]
 
 [tool.ruff.lint.flake8-tidy-imports]
 ban-relative-imports = "all"
@@ -136,7 +137,13 @@ files = ["scripts", "tests", "examples"]
 # -----------------------------------------------------------------------------
 [tool.pytest.ini_options]
 minversion = "9.0"
-testpaths = ["packages/python-sdk/tests", "apps/api/tests", "apps/mqtt-bridge/tests", "tests"]
+testpaths = [
+  "packages/python-sdk/tests",
+  "apps/api/tests",
+  "apps/mqtt-bridge/tests",
+  "apps/simulator/tests",
+  "tests",
+]
 # Shared test helpers, importable as `mqtt_testing` (a minimal MQTT broker for the
 # bridge) and `postgresql_testing` (a PostgreSQL server for the API).
 pythonpath = ["apps/mqtt-bridge/tests", "apps/api/tests"]

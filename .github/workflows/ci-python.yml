@@ -59,6 +59,9 @@ jobs:
       - name: MyPy (MQTT bridge)
         run: uv run --directory apps/mqtt-bridge mypy
 
+      - name: MyPy (simulator)
+        run: uv run --directory apps/simulator mypy
+
   test:
     name: Test (Python ${{ matrix.python-version }}, ${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -176,3 +179,6 @@ jobs:
 
       - name: Build the MQTT bridge package (sdist and wheel)
         run: uv build --package debuglens-mqtt-bridge --out-dir dist/mqtt-bridge
+
+      - name: Build the simulator package (sdist and wheel)
+        run: uv build --package debuglens-simulator --out-dir dist/simulator

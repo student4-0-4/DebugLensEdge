@@ -177,6 +177,12 @@ only when its acceptance criteria are met and documented.
   users with read-only file systems; `docker-compose.yml` with PostgreSQL,
   volumes, health checks, loopback-only ports, and an optional `mqtt` profile;
   `docs/docker.md`. Building and running them with Docker is not yet verified.
+- A device simulator, done: `debuglens-simulator` (`apps/simulator`) runs
+  seeded simulated devices with heartbeats, temperature, CPU and memory,
+  network outages with late delivery, application errors, logins and guessing
+  attacks, firmware updates, and abnormal readings, sent with the SDK; `story`
+  sends one incident that the example rules turn into three findings and three
+  hypotheses; `register` registers the devices on the API host.
 
 ## Cross-cutting work
 

@@ -12,6 +12,7 @@ members = [
     "debuglens",
     "debuglens-api",
     "debuglens-mqtt-bridge",
+    "debuglens-simulator",
 ]
 
 [manifest.dependency-groups]
@@ -384,6 +385,17 @@ requires-dist = [
     { name = "pydantic", specifier = ">=2.14.0,<3" },
     { name = "pydantic-settings", specifier = ">=2.16.0" },
 ]
+
+[[package]]
+name = "debuglens-simulator"
+version = "0.1.0"
+source = { editable = "apps/simulator" }
+dependencies = [
+    { name = "debuglens" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "debuglens", editable = "packages/python-sdk" }]
 
 [[package]]
 name = "docstring-parser"

@@ -297,6 +297,21 @@ are always listed here). Nothing has been released yet.
   base images by digest; `.env.docker.example` and `docs/docker.md` describe
   the setup, TLS through a reverse proxy, backups, and upgrades. Building and
   running them with Docker has not been verified for this release.
+- A device simulator, `debuglens-simulator` (`apps/simulator`, a new
+  workspace member that depends on the SDK only). `run` simulates 1 to 1000
+  devices (`--devices`, `--prefix`) every `--interval` seconds, for a
+  `--duration` or a number of `--ticks` or until Ctrl+C or SIGTERM (the
+  current interval finishes and buffered events get a final delivery
+  attempt), with the scenarios heartbeat, temperature, resources, network
+  (outages whose events arrive late), application, authentication (with
+  guessing attacks), firmware, and anomalies (`--scenarios`), seeded per
+  device (`--seed`); `--dry-run` prints the events as JSON lines. `story`
+  sends one incident (a stalled fan, overheating, and ten errors in one
+  trace) that the example rules turn into three findings and three
+  hypotheses; `register` registers the devices with `debuglens-api devices
+  add` on the API host and writes `simulator-tokens.toml` without showing
+  the tokens. Every simulated event carries `simulated = true`; plain HTTP is
+  allowed only to this machine.
 - `examples/otel/send_logs.py` sends a short MQTT outage through the official
   OpenTelemetry SDK and OTLP/HTTP exporter, and
   `examples/otel/export-logs-request.json` is a sample OTLP/JSON request;

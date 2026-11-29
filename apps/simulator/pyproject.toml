@@ -1,0 +1,80 @@
+[build-system]
+requires = ["hatchling>=1.27.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "debuglens-simulator"
+version = "0.1.0"
+description = "Simulated IoT devices that send events to DebugLens Edge, for demonstrations and tests."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+authors = [{ name = "DebugLens Edge contributors" }]
+classifiers = [
+  "Development Status :: 2 - Pre-Alpha",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Typing :: Typed",
+  # The simulator is a tool, not a library: guard against accidental uploads.
+  "Private :: Do Not Upload",
+]
+dependencies = [
+  # Simulated devices build, redact, and deliver their events with the SDK,
+  # exactly as real devices do.
+  "debuglens>=0.1.0",
+]
+
+[project.scripts]
+debuglens-simulator = "debuglens_simulator.cli:main"
+
+[tool.uv.sources]
+debuglens = { workspace = true }
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/debuglens_simulator"]
+
+[tool.hatch.build.targets.sdist]
+include = ["/src", "/tests"]
+
+# -----------------------------------------------------------------------------
+# Tool configuration
+# -----------------------------------------------------------------------------
+[tool.ruff]
+extend = "../../pyproject.toml"
+
+[tool.ruff.lint]
+# The simulator is a command-line tool: it prints what it does. Its seeded
+# pseudo-random generators make runs repeatable; they protect no secret.
+extend-per-file-ignores = { "src/debuglens_simulator/cli.py" = [
+  "T201",
+], "src/debuglens_simulator/devices.py" = [
+  "S311",
+], "src/debuglens_simulator/story.py" = [
+  "S311",
+] }
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"anthropic".msg = "The simulator has no AI code."
+"debuglens_api".msg = "Simulated devices reach the API over HTTP only, like real devices."
+"debuglens_mqtt_bridge".msg = "Simulated devices reach the API over HTTP only, like real devices."
+"fastapi".msg = "Simulated devices reach the API over HTTP only, like real devices."
+"psycopg".msg = "Simulated devices never touch the API's storage."
+"starlette".msg = "Simulated devices reach the API over HTTP only, like real devices."
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+warn_unreachable = true
+enable_error_code = [
+  "deprecated",
+  "ignore-without-code",
+  "possibly-undefined",
+  "redundant-expr",
+  "truthy-bool",
+]
+files = ["src", "tests"]

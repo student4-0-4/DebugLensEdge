@@ -24,6 +24,7 @@ today.
 | Web dashboard                 | `apps/dashboard/`      | Implemented: shell, navigation, live API connection state, operator sign-in, devices, stored events, rules, findings with their evidence, incidents with hypotheses, trace context, capsule export, optional AI analysis, and the audit log, with controls that follow the operator's role, empty states. |
 | Event contract v1.0           | `schemas/`             | Implemented: stable JSON Schema, kept in sync with the SDK by contract tests. |
 | MQTT bridge (`debuglens-mqtt-bridge`) | `apps/mqtt-bridge/` | Implemented: forwards v1 events from an MQTT broker to the API with per-device tokens, at least once (ADR-009). |
+| Simulator (`debuglens-simulator`) | `apps/simulator/` | Implemented: seeded simulated devices (heartbeats, temperature, CPU and memory, outages, errors, logins, firmware updates, abnormal readings) that send events with the SDK, and a deterministic incident story. A tool for demonstrations and tests; its events are marked `simulated`. |
 | Detection rules and findings  | `apps/api/` (`rules/`), `schemas/`, `examples/rules/` | Implemented: TOML rule files (rule format v1 with a JSON Schema), evaluated in the background against newly stored events; findings that reference their evidence; `debuglens-api rules check` (ADR-012). |
 | Anomaly detection             | `apps/api/` (`anomalies/`), `examples/rules/` | Implemented: `[[anomalies]]` tables in rule files; per-device baselines of a telemetry metric (rolling median and MAD, or EWMA) assessed in each step of rule evaluation; anomaly findings with numeric evidence, never more severe than warning (ADR-019). |
 | Correlation and hypotheses    | `apps/api/` (`correlation/`) | Implemented: findings grouped into incidents by device and time, and across devices by W3C trace context and parent events; deterministic root-cause hypotheses (declared relations, trace order, time order) that cite their evidence (ADR-013). |
@@ -118,6 +119,7 @@ flowchart LR
 apps/
   api/              FastAPI service (Python package debuglens_api)
   mqtt-bridge/      MQTT bridge service (Python package debuglens_mqtt_bridge)
+  simulator/        simulated IoT devices (Python package debuglens_simulator)
   dashboard/        React + TypeScript dashboard (Vite, Tailwind CSS)
 packages/
   python-sdk/       Standalone SDK (Python package debuglens)

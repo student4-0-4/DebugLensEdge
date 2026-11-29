@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 import zipfile
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -480,18 +481,103 @@ EXAMPLE_INCIDENT = (
 )
 
 
-def _wait_for_incident(port: int, token: str) -> dict[str, object]:
-    """The first incident once it holds two findings and two hypotheses."""
+def _wait_for_incident(
+    port: int, token: str, *, findings: int = 2, hypotheses: int = 2
+) -> dict[str, object]:
+    """The first incident once it holds this many findings and hypotheses."""
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline:
         _, body = _get_json(port, "/api/v1/incidents", token)
         page = body["incidents"]
         assert isinstance(page, list)
-        if page and (page[0]["finding_count"], page[0]["hypothesis_count"]) == (2, 2):
+        if page and (page[0]["finding_count"], page[0]["hypothesis_count"]) == (
+            findings,
+            hypotheses,
+        ):
             incident: dict[str, object] = page[0]
             return incident
         time.sleep(0.2)
-    pytest.fail("no incident with two findings and two hypotheses appeared")
+    pytest.fail(f"no incident with {findings} findings and {hypotheses} hypotheses appeared")
+
+
+def _simulator(*arguments: str, token: str | None = None) -> subprocess.CompletedProcess[str]:
+    environment = dict(os.environ)
+    if token is not None:
+        environment["DEBUGLENS_TOKEN"] = token
+    return subprocess.run(
+        [sys.executable, "-m", "debuglens_simulator", *arguments],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=180,
+        env=environment,
+    )
+
+
+def test_simulated_devices_register_run_and_tell_their_story(tmp_path: Path) -> None:
+    rules = tmp_path / "rules"
+    shutil.copytree(EXAMPLE_RULES, rules)
+    tokens = tmp_path / "simulator-tokens.toml"
+    registered = _simulator("register", "--devices", "2", "--tokens-file", str(tokens))
+    story_token = _register("gateway-01")
+    operator_token = _register("alice", "operators")
+
+    with _server(DEBUGLENS_API_RULES_DIR=str(rules)) as server:
+        ran = _simulator(
+            "run",
+            "--devices",
+            "2",
+            "--ticks",
+            "3",
+            "--interval",
+            "0.2",
+            "--api-url",
+            server.url,
+            "--tokens-file",
+            str(tokens),
+        )
+        told = _simulator("story", "--api-url", server.url, token=story_token)
+        incident = _wait_for_incident(server.port, operator_token, findings=3, hypotheses=3)
+        _, detail = _get_json(
+            server.port, f"/api/v1/incidents/{incident['incident_id']}", operator_token
+        )
+        _, devices = _get_json(server.port, "/api/v1/devices", operator_token)
+
+    assert registered.returncode == 0, registered.stderr
+    assert "Registered 2 devices; their tokens are in" in registered.stderr
+    assert ran.returncode == 0, ran.stderr
+    assert ran.stderr.splitlines()[-1] == (
+        "Stopped after 3 intervals: 30 events (0 warnings or worse), 30 delivered."
+    )
+    assert told.returncode == 0, told.stderr
+    assert "66 events over the last 30 minutes; delivered 66." in told.stderr
+    findings = detail["findings"]
+    assert isinstance(findings, list)
+    assert sorted((f["rule_id"], f["kind"], f["event_count"]) for f in findings) == [
+        ("health.error-burst", "rule", 10),
+        ("health.overheating", "rule", 2),
+        ("health.temperature-anomaly", "anomaly", 6),
+    ]
+    hypotheses = detail["hypotheses"]
+    assert isinstance(hypotheses, list)
+    assert [h["basis"] for h in hypotheses] == ["declared", "trace", "time"]
+    assert hypotheses[0]["relation"]["rule_id"] == "health.heat-causes-errors"
+    assert hypotheses[1]["cause_event"]["name"] == "fan.stalled"
+    listed = devices["devices"]
+    assert isinstance(listed, list)
+    counts = {device["device_id"]: device["event_count"] for device in listed}
+    assert counts == {"gateway-01": 66, "sim-node-01": 15, "sim-node-02": 15}
+    secret_tokens = [story_token, operator_token, *_tokens_in(tokens)]
+    for secret in secret_tokens:
+        assert secret not in server.output
+        assert secret not in registered.stdout + registered.stderr
+        assert secret not in ran.stdout + ran.stderr
+
+
+def _tokens_in(path: Path) -> list[str]:
+    document = tomllib.loads(path.read_text(encoding="utf-8"))
+    tokens: dict[str, str] = document["tokens"]
+    return list(tokens.values())
 
 
 def _get_bytes(port: int, path: str, token: str) -> tuple[int, bytes]:

@@ -14,6 +14,7 @@ intelligence platform. The repository is a monorepo:
 | `packages/python-sdk/` | Standalone SDK `debuglens`: reference implementation of the event contract | Python 3.11+, stdlib only, Hatchling     |
 | `apps/api/`            | API service `debuglens-api`, import `debuglens_api`     | FastAPI, Pydantic v2, pydantic-settings, SQLite (`sqlite3`) or PostgreSQL (psycopg 3, optional extra), optional AI providers (Ollama over the standard library; Anthropic SDK, optional extra), an OTLP/HTTP log receiver (standard library) |
 | `apps/mqtt-bridge/`    | MQTT bridge `debuglens-mqtt-bridge`, import `debuglens_mqtt_bridge` | paho-mqtt, pydantic-settings |
+| `apps/simulator/`      | Simulated IoT devices `debuglens-simulator`, import `debuglens_simulator` | Python 3.11+, the SDK only |
 | `apps/dashboard/`      | Web dashboard `@debuglens/dashboard`                    | React 19, TypeScript 6, Vite 8, Tailwind 4 |
 | `schemas/`             | Versioned JSON Schema contracts (event v1.0 is stable)  | JSON Schema 2020-12                      |
 | `docs/`                | Architecture, ADRs, contracts, security baseline        | Markdown, Mermaid                        |
@@ -55,7 +56,9 @@ structural changes.
   dependency; the API validates events with the SDK, never with its own copy of
   the rules); MQTT bridge → SDK, and → API over HTTP only (it never imports
   `debuglens_api` or touches storage; Ruff `banned-api` rules enforce this);
-  SDK → nothing.
+  simulator → SDK, and → API over HTTP only, like a device (Ruff `banned-api`
+  rules; its `register` command runs `debuglens-api devices add` on the API
+  host as a separate process); SDK → nothing.
 - Importing the SDK must not perform I/O or network access. Only
   `debuglens._buffer.FileBuffer` uses `sqlite3`, imported when a file buffer is
   created (ADR-017); `import debuglens` never loads it (tested).
@@ -194,6 +197,11 @@ uv run debuglens-api rules check examples/rules  # validate rule files (DEBUGLEN
 # MQTT bridge (needs DEBUGLENS_BRIDGE_TOKENS_FILE and an MQTT broker)
 uv run debuglens-mqtt-bridge
 
+# Simulated devices (apps/simulator/README.md)
+uv run debuglens-simulator register --devices 3   # on the API host; writes simulator-tokens.toml
+uv run debuglens-simulator run --devices 3        # until Ctrl+C; --dry-run sends nothing
+uv run debuglens-simulator story                  # one incident (DEBUGLENS_TOKEN of gateway-01)
+
 # Containers (docs/docker.md; .env from .env.docker.example)
 docker compose up --build --detach
 docker compose exec api debuglens-api operators add <name> --role admin
@@ -205,6 +213,7 @@ uv run mypy                                   # scripts/, tests/, examples/
 uv run --directory packages/python-sdk mypy
 uv run --directory apps/api mypy
 uv run --directory apps/mqtt-bridge mypy
+uv run --directory apps/simulator mypy
 uv run pytest                                 # PostgreSQL tests need DEBUGLENS_TEST_POSTGRESQL_BIN or _URL
 
 # Packages
@@ -212,6 +221,7 @@ uv build --package debuglens --out-dir dist/sdk
 python scripts/verify_sdk_wheel.py dist/sdk
 uv build --package debuglens-api --out-dir dist/api
 uv build --package debuglens-mqtt-bridge --out-dir dist/mqtt-bridge
+uv build --package debuglens-simulator --out-dir dist/simulator
 
 # Frontend checks
 pnpm format:check

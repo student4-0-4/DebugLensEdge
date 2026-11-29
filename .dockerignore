@@ -37,4 +37,5 @@ deploy/certs
 **/*.pfx
 mqtt-bridge-tokens.toml
 **/mqtt-bridge-tokens.toml
+**/simulator-tokens.toml
 RAPORT-PRZEKAZANIA.md

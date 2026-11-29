@@ -50,8 +50,9 @@ yarn-error.log*
 logs/
 # Default data directory of the API (SQLite database with devices and events).
 /data/
-# Device tokens of the MQTT bridge (secrets).
+# Device tokens of the MQTT bridge and the simulator (secrets).
 mqtt-bridge-tokens.toml
+simulator-tokens.toml
 
 # -----------------------------------------------------------------------------
 # Operating system and editor files
