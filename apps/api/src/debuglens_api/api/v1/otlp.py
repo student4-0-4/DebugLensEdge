@@ -28,6 +28,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.security import HTTPAuthorizationCredentials
 
 from debuglens import Event
+from debuglens_api.activity import Channel, IngestionActivity
 from debuglens_api.api.v1.dependencies import store_of, store_unavailable
 from debuglens_api.api.v1.events import (
     authenticated_device,
@@ -262,6 +263,13 @@ async def export_logs(
         return _status_response(answer, error)
 
     counts = Counter(outcomes)
+    activity: IngestionActivity = request.app.state.activity
+    activity.record(
+        Channel.OTLP,
+        device.device_id,
+        counts[StoreOutcome.STORED] + counts[StoreOutcome.DUPLICATE],
+        received_at,
+    )
     reasons = [item.reason for item in mapped if isinstance(item, RejectedRecord)]
     reasons += [_CONFLICT_REASON] * counts[StoreOutcome.CONFLICT]
     rejected = len(reasons)

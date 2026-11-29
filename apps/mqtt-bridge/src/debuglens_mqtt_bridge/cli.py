@@ -55,7 +55,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         tokens = load_device_tokens(settings.tokens_file)
         transports: dict[str, Transport] = {
             device_id: HttpTransport(
-                settings.api_url, token, allow_insecure_http=settings.api_allow_insecure_http
+                settings.api_url,
+                token,
+                allow_insecure_http=settings.api_allow_insecure_http,
+                # The API's integrations report tells the bridge's batches apart by it.
+                user_agent=f"debuglens-mqtt-bridge/{__version__}",
             )
             for device_id, token in tokens.items()
         }

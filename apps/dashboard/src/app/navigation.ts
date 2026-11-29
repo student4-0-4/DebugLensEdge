@@ -3,6 +3,7 @@ import {
   Cpu,
   LayoutDashboard,
   ListChecks,
+  Plug,
   ScrollText,
   Settings,
   ShieldAlert,
@@ -39,6 +40,7 @@ export const navigation: readonly NavigationSection[] = [
     title: 'Configure',
     items: [
       { to: '/rules', label: 'Rules', icon: ListChecks, end: false },
+      { to: '/integrations', label: 'Integrations', icon: Plug, end: false },
       { to: '/settings', label: 'Settings', icon: Settings, end: false },
     ],
   },

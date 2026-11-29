@@ -39,6 +39,7 @@ and Pydantic v2.
 | POST   | `/api/v1/incidents/{incident_id}/analyses` | responder | Requests an AI analysis, quoting the digest of the reviewed request; it runs in the background. Recorded in the audit log. |
 | GET    | `/api/v1/incidents/{incident_id}/analyses` | operator | The incident's AI analyses, newest first. |
 | GET    | `/api/v1/analyses/{analysis_id}` | operator | One AI analysis with the exact request that was sent and the raw answer. |
+| GET    | `/api/v1/integrations`     | operator | The state of the database, HTTP ingestion, the SDK, the MQTT bridge, OpenTelemetry, and AI analysis, from a check and the traffic accepted since the API started, never from configuration alone. |
 | GET    | `/api/v1/audit-log`        | admin    | The audit log, newest first, with filters and cursor pagination. |
 | GET    | `/api/openapi.json`        | none     | OpenAPI document (development default only).        |
 | GET    | `/api/docs`                | none     | Swagger UI (development default only; loads its assets from a CDN). |

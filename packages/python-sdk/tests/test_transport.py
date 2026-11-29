@@ -115,6 +115,21 @@ def test_batches_are_posted_with_the_device_token(api: FakeApi) -> None:
     assert all(result.status is DeliveryStatus.STORED for result in results)
 
 
+def test_the_sending_application_can_name_itself_first(api: FakeApi) -> None:
+    HttpTransport(api.base_url, TOKEN, user_agent="my-gateway/1.2").send(make_events(1))
+
+    [request] = api.requests
+    assert request.headers["User-Agent"] == (
+        f"my-gateway/1.2 debuglens-python/{debuglens.__version__}"
+    )
+
+
+@pytest.mark.parametrize("product", ["my gateway/1.2", "gateway", "a/b\r\nX-Evil: 1", "/1.0", ""])
+def test_a_product_that_is_not_one_is_refused(product: str) -> None:
+    with pytest.raises(ValueError, match="user_agent must be a product"):
+        HttpTransport("http://127.0.0.1:8000", TOKEN, user_agent=product)
+
+
 def test_per_event_outcomes_and_issues_are_reported(api: FakeApi) -> None:
     def mixed(_request: RecordedRequest) -> Response:
         body = {

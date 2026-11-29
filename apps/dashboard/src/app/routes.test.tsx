@@ -10,6 +10,7 @@ const pages = [
   { path: '/findings', heading: 'Findings' },
   { path: '/incidents', heading: 'Incidents' },
   { path: '/rules', heading: 'Rules' },
+  { path: '/integrations', heading: 'Integrations' },
   { path: '/settings', heading: 'Settings' },
 ] as const
 

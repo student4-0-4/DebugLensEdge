@@ -131,9 +131,10 @@ Read more in the [architecture overview](docs/architecture/overview.md), the
 | Correlation: incidents by device, time, and trace context, with deterministic root-cause hypotheses (declared relations, trace order, time order) | Implemented |
 | Incident Capsule: one incident as a ZIP file (JSON documents, events as stored, offline report, SHA-256 checksums), exported from the dashboard or the API | Implemented |
 | Optional AI analysis: a summary and a ranking of an incident's hypotheses by a local Ollama model or Claude, citing evidence, after an operator reviews the redacted request (`DEBUGLENS_API_AI_PROVIDER`, off by default) | Implemented |
+| Integration status: the state of the database, HTTP ingestion, the SDK, the MQTT bridge, OpenTelemetry, and AI analysis, from a check and the traffic the API accepted since it started, never from configuration alone (`GET /api/v1/integrations`, the dashboard's Integrations page) | Implemented |
 | Operator roles (viewer, responder, admin) and an append-only audit log of administration, deletions, capsule exports, AI analysis requests, and refusals (`debuglens-api audit list`, `GET /api/v1/audit-log`, the dashboard's Audit log page) | Implemented. **Every role reads all stored data, and the API has no built-in TLS: do not expose it beyond trusted networks without a TLS-terminating reverse proxy.** |
 
-The Devices, Events, Findings, Incidents, and Rules pages show stored data to
+The Devices, Events, Findings, Incidents, Rules, and Integrations pages show stored data to
 signed-in operators only, and say what an empty list does and does not mean (no
 incidents is not an all-clear). The Audit log page is for admins. The dashboard
 never displays sample or fabricated data.

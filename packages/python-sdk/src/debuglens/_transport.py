@@ -2,6 +2,7 @@
 
 import ipaddress
 import json
+import re
 import urllib.error
 import urllib.request
 from collections.abc import Sequence
@@ -21,6 +22,7 @@ INGEST_PATH: Final = "/api/v1/events"
 
 _MAX_RESPONSE_BYTES: Final = 4 * 1024 * 1024
 _USER_AGENT: Final = f"debuglens-python/{__version__}"
+_PRODUCT: Final = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,63}/[A-Za-z0-9][A-Za-z0-9._+-]{0,63}")
 _SERVER_ERROR: Final = 500
 _TOO_MANY_REQUESTS: Final = 429
 _REDIRECTION: Final = range(300, 400)
@@ -131,6 +133,9 @@ class HttpTransport:
         timeout: Seconds to wait for the API before giving up on a request.
         allow_insecure_http: Allow plain HTTP to non-loopback hosts, which
             exposes the token to anyone on the network path.
+        user_agent: A product that names the sending application, such as
+            ``my-gateway/1.2``; it goes in front of the SDK's own product
+            (``debuglens-python/<version>``) in the ``User-Agent`` header.
 
     Raises:
         ValueError: For an unusable URL or token, or plain HTTP to a remote
@@ -144,6 +149,7 @@ class HttpTransport:
         *,
         timeout: float = 10.0,
         allow_insecure_http: bool = False,
+        user_agent: str | None = None,
     ) -> None:
         parts = urlsplit(base_url)
         if parts.scheme not in {"http", "https"} or not parts.hostname:
@@ -159,6 +165,12 @@ class HttpTransport:
             raise ValueError("token must be a non-empty printable ASCII string without spaces")
         if timeout <= 0:
             raise ValueError("timeout must be positive")
+        if user_agent is not None and not _PRODUCT.fullmatch(user_agent):
+            raise ValueError(
+                "user_agent must be a product such as 'my-gateway/1.2': letters, digits, "
+                "and . _ + -, a slash, and a version"
+            )
+        self._user_agent = _USER_AGENT if user_agent is None else f"{user_agent} {_USER_AGENT}"
         self._url = base_url.rstrip("/") + INGEST_PATH
         self._token = token
         self._timeout = timeout
@@ -187,7 +199,7 @@ class HttpTransport:
                 "Content-Type": "application/json",
                 "Accept": "application/json",
                 "Authorization": f"Bearer {self._token}",
-                "User-Agent": _USER_AGENT,
+                "User-Agent": self._user_agent,
             },
         )
         try:

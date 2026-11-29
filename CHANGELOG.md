@@ -317,6 +317,20 @@ are always listed here). Nothing has been released yet.
   `examples/otel/export-logs-request.json` is a sample OTLP/JSON request;
   `docs/opentelemetry.md` explains exporters, the Collector, the mapping, and
   troubleshooting.
+- `GET /api/v1/integrations` and the dashboard's Integrations page: the state
+  (`connected`, `disconnected`, `configured`, `not_configured`, `disabled`, or
+  `unsupported`) of the database, HTTP ingestion, the SDK, the MQTT bridge,
+  OpenTelemetry logs, OpenTelemetry traces and metrics (unsupported), and AI
+  analysis, with the reason in words. A state comes from a database check made
+  for the request, from the ingestion traffic that the API process accepted
+  since it started (connected within 15 minutes; counted in memory per channel,
+  told apart by the `User-Agent`, which is neither logged nor stored), or from
+  the latest finished AI analysis, never from configuration alone; the AI
+  provider is never contacted for it.
+- SDK: `HttpTransport(..., user_agent="my-gateway/1.2")` names the sending
+  application in the `User-Agent` header before `debuglens-python/<version>`.
+  The MQTT bridge sends as `debuglens-mqtt-bridge/<version>` and the simulator
+  as `debuglens-simulator/<version>`.
 
 ### Changed
 

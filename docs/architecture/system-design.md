@@ -68,11 +68,13 @@ evidence, run analysis, and serve results to the dashboard.
 | `api/v1/rules.py`, `api/v1/findings.py` | `GET /api/v1/rules` (with the hypothesis rules), `GET /api/v1/findings` (filters, cursor pagination), and `GET /api/v1/findings/{finding_id}` (with evidence) for operators; read-only. |
 | `api/v1/incidents.py`      | `GET /api/v1/incidents` (filters, cursor pagination), `GET /api/v1/incidents/{incident_id}` (findings, hypotheses, cited events, trace context; merged incidents answer as the one they joined), and `GET /api/v1/incidents/{incident_id}/capsule` (the Incident Capsule, streamed from a spooled temporary file) for operators; read-only (ADR-013, ADR-014). |
 | `api/v1/analyses.py`       | `GET /api/v1/ai/provider`, `GET /api/v1/incidents/{incident_id}/analysis-request` (exactly what would be sent), `POST /api/v1/incidents/{incident_id}/analyses` (approved by the request's digest), and the analyses of an incident and one analysis, for operators (ADR-015). |
+| `api/v1/integrations.py`   | `GET /api/v1/integrations` for operators: each integration's state from a database check, the ingestion counters, and the latest finished AI analysis; it contacts no provider or other system. |
 | `api/v1/dependencies.py`   | Shared request dependencies: operator sign-in (`SignedInOperator`), `require_permission` (answers `403` and records the refusal), and storage access. |
 | `devices.py`               | Device use cases: register, rotate, revoke, delete, authenticate; device ids follow the event contract; each change carries its audit entry. |
 | `operators.py`             | Operator use cases: register with a role, rotate, revoke, set a role, authenticate (ADR-010, ADR-016); each change carries its audit entry. |
 | `access.py`                | The roles and what each permits: the only place that maps roles to permissions (ADR-016).   |
 | `audit.py`                 | Audit actors (operators, the host account of a command, retention) and how entries read as text and JSON. |
+| `activity.py`              | `IngestionActivity`: in-memory counters of the ingestion requests this process accepted, per channel (the SDK, the MQTT bridge, other HTTP clients, OTLP), told apart by the `User-Agent`, which is neither logged nor stored. |
 | `retention.py`             | Deletes expired events per kind, and expired audit entries, at startup and hourly, and records each run that deleted something (ADR-010, ADR-016). |
 | `rules/model.py`           | Rules, conditions, the event fields that rules can test, and how they match an event (ADR-012); hypothesis rules that declare which rules' findings can cause others (ADR-013). |
 | `rules/loader.py`          | Reads and validates rule files (TOML, rule format v1, `[[rules]]` and `[[hypotheses]]`) and reports every problem with its file and key. |
@@ -154,9 +156,9 @@ Starlette, uvicorn, `sqlite3`, or psycopg (Ruff `banned-api` rules in its
 the API over HTTP and never to storage or devices.
 
 **Today.** Application shell (sidebar, top bar with sign-in state, skip link),
-nine routes (Overview, Devices, Events, Findings, Incidents, an incident,
-Rules, Settings, Sign in) plus not-found and error pages, and a live API
-connection monitor.
+eleven routes (Overview, Devices, Events, Findings, Incidents, an incident,
+Rules, Integrations, Audit log, Settings, Sign in) plus not-found and error
+pages, and a live API connection monitor.
 Operators sign in with an operator token, which is checked with
 `GET /api/v1/operators/me` and kept in the tab's session storage only
 ([ADR-010](decisions/ADR-010-operator-access-and-retention.md)). The Devices
@@ -169,6 +171,10 @@ exports it as an Incident Capsule
 ([ADR-014](decisions/ADR-014-incident-capsule.md)) and
 shows its hypotheses in words with their cited evidence, its findings, and the
 events of its traces ([ADR-013](decisions/ADR-013-correlation-and-hypotheses.md)).
+The Integrations page shows the state of each integration from
+`GET /api/v1/integrations`, with the reason in words and the traffic counted
+since the API started; a state comes from a check or from observed traffic,
+never from configuration alone.
 These pages ask visitors who are not signed in to sign in, and a `401` signs
 the operator out. Empty lists say what they do and do not mean (an empty
 incident list is not an all-clear); the dashboard never displays fabricated

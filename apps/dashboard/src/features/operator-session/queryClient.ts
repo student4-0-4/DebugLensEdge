@@ -46,6 +46,9 @@ import {
   type IncidentFilters,
   type IncidentPage,
   type IncidentRecord,
+  type IntegrationReport,
+  type IntegrationState,
+  type IntegrationStatus,
   type OperatorPermission,
   type RankedHypothesis,
   type RuleCondition,
@@ -60,6 +63,7 @@ export const OPERATOR_PATH = '/api/v1/operators/me'
 export const DEVICES_PATH = '/api/v1/devices'
 export const EVENTS_PATH = '/api/v1/events'
 export const RULES_PATH = '/api/v1/rules'
+export const INTEGRATIONS_PATH = '/api/v1/integrations'
 export const FINDINGS_PATH = '/api/v1/findings'
 export const INCIDENTS_PATH = '/api/v1/incidents'
 export const AI_PROVIDER_PATH = '/api/v1/ai/provider'
@@ -497,6 +501,72 @@ function parseHypothesisRule(value: unknown): HypothesisRuleInfo | null {
     maxDelaySeconds: value.max_delay_seconds,
     sameDevice: value.same_device,
     source: value.source,
+  }
+}
+
+const INTEGRATION_STATES: readonly IntegrationState[] = [
+  'connected',
+  'disconnected',
+  'configured',
+  'not_configured',
+  'disabled',
+  'unsupported',
+]
+
+function isIntegrationState(value: unknown): value is IntegrationState {
+  return INTEGRATION_STATES.some((state) => state === value)
+}
+
+function isOptionalCount(value: unknown): value is number | null {
+  return value === null || isCount(value)
+}
+
+function parseIntegration(value: unknown): IntegrationStatus | null {
+  if (
+    !isRecord(value) ||
+    !isNonEmptyString(value.integration) ||
+    !isNonEmptyString(value.name) ||
+    !isIntegrationState(value.state) ||
+    !isNonEmptyString(value.summary) ||
+    !isOptionalString(value.last_activity_at) ||
+    !isOptionalCount(value.requests) ||
+    !isOptionalCount(value.events) ||
+    !isOptionalCount(value.devices)
+  ) {
+    return null
+  }
+  return {
+    integration: value.integration,
+    name: value.name,
+    state: value.state,
+    summary: value.summary,
+    lastActivityAt: value.last_activity_at,
+    requests: value.requests,
+    events: value.events,
+    devices: value.devices,
+  }
+}
+
+/** Payload of `GET /api/v1/integrations`. */
+export function parseIntegrations(value: unknown): IntegrationReport | null {
+  if (
+    !isRecord(value) ||
+    !isNonEmptyString(value.checked_at) ||
+    !isNonEmptyString(value.api_started_at) ||
+    !isCount(value.window_seconds) ||
+    !Array.isArray(value.integrations)
+  ) {
+    return null
+  }
+  const integrations = value.integrations.map(parseIntegration)
+  if (!integrations.every((integration) => integration !== null)) {
+    return null
+  }
+  return {
+    checkedAt: value.checked_at,
+    apiStartedAt: value.api_started_at,
+    windowSeconds: value.window_seconds,
+    integrations,
   }
 }
 

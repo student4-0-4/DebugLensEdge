@@ -178,6 +178,31 @@ export interface RuleList {
   readonly anomalyDetectors: readonly AnomalyDetectorInfo[]
 }
 
+/** An integration's state, from what the API observed (`GET /api/v1/integrations`). */
+export type IntegrationState =
+  'connected' | 'disconnected' | 'configured' | 'not_configured' | 'disabled' | 'unsupported'
+
+/** One integration and why it is in its state. */
+export interface IntegrationStatus {
+  readonly integration: string
+  readonly name: string
+  readonly state: IntegrationState
+  readonly summary: string
+  readonly lastActivityAt: string | null
+  /** For ingestion channels: accepted requests since the API started. */
+  readonly requests: number | null
+  readonly events: number | null
+  readonly devices: number | null
+}
+
+/** Payload of `GET /api/v1/integrations`. */
+export interface IntegrationReport {
+  readonly checkedAt: string
+  readonly apiStartedAt: string
+  readonly windowSeconds: number
+  readonly integrations: readonly IntegrationStatus[]
+}
+
 /** What produced a finding: a detection rule, or an anomaly detector (ADR-019). */
 export type FindingKind = 'rule' | 'anomaly'
 

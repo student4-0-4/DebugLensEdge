@@ -9,11 +9,13 @@ import { useOperatorSession } from './operatorSessionContext'
 interface RequireOperatorProps {
   /** What the page shows, for example "devices". */
   readonly what: string
+  /** Who may see it; by default "Stored <what> are shown to operators only." */
+  readonly explanation?: string | undefined
   readonly children: ReactNode
 }
 
 /** Renders `children` for a signed-in operator, and a sign-in prompt for everyone else. */
-export function RequireOperator({ what, children }: RequireOperatorProps) {
+export function RequireOperator({ what, explanation, children }: RequireOperatorProps) {
   const { session, expired } = useOperatorSession()
   const location = useLocation()
 
@@ -29,8 +31,8 @@ export function RequireOperator({ what, children }: RequireOperatorProps) {
         </p>
       ) : null}
       <p>
-        Stored {what} are shown to operators only. Ask for an operator token, issued on the API host
-        with <code>debuglens-api operators add &lt;name&gt;</code>.
+        {explanation ?? `Stored ${what} are shown to operators only.`} Ask for an operator token,
+        issued on the API host with <code>debuglens-api operators add &lt;name&gt;</code>.
       </p>
       <p className="pt-2">
         <Link

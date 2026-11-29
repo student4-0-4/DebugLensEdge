@@ -13,6 +13,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.telemetry import TelemetryConfig
 
 from debuglens_api import __version__
+from debuglens_api.activity import IngestionActivity
 from debuglens_api.ai.factory import open_provider
 from debuglens_api.ai.provider import AnalysisProvider
 from debuglens_api.ai.worker import SWITCHED_OFF, run_analyses
@@ -151,6 +152,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.ai_provider = None  # opened at startup
     app.state.analysis_wake = analysis_wake
     app.state.ingest_limiter = TokenBucketLimiter(per_minute=settings.ingest_rate_limit_per_minute)
+    app.state.activity = IngestionActivity(started_at=datetime.now(UTC))
     install_problem_handlers(app)
     _include_routers(app, settings)
 

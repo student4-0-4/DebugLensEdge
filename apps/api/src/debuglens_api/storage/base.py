@@ -1087,6 +1087,10 @@ class AnalysisStore(Protocol):
         """The incident's analyses, newest first."""
         ...
 
+    def latest_finished_analysis(self, provider: str, url: str) -> Analysis | None:
+        """The provider's latest analysis that was sent to it and has finished, if any."""
+        ...
+
     def get_analysis(self, analysis_id: str) -> AnalysisDetail | None:
         """The analysis with this id, with its request and the raw answer, if any."""
         ...

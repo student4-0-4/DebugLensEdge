@@ -137,6 +137,11 @@ structural changes.
   decides the device. Decoding stays bounded (`otlp/model.py`), the mapping's
   limits follow the event contract (`tests/test_otlp_contract.py`), and the
   decoders are tested against OpenTelemetry's official bindings.
+- The integration status (`api/v1/integrations.py`) reports only what the API
+  observed: a database check, the in-memory ingestion counters of `activity.py`,
+  and the latest finished AI analysis. It never contacts a provider or another
+  system, never claims `connected` from configuration alone, and reads the
+  `User-Agent` only to tell clients apart (never logged, stored, or returned).
 - Architectural changes need a new ADR in `docs/architecture/decisions/`.
 
 ## Security rules

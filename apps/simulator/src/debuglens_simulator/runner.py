@@ -17,6 +17,7 @@ from datetime import datetime
 from typing import Final, Protocol, TextIO
 
 from debuglens import Event, EventSender, HttpTransport, Severity
+from debuglens_simulator import __version__
 from debuglens_simulator.devices import Device, Scenario
 
 _SEVERITY_ORDER: Final = tuple(Severity)
@@ -55,7 +56,14 @@ class ApiSink:
                 HTTP only to this machine).
         """
         self._senders = {
-            device_id: EventSender(HttpTransport(base_url, token, timeout=timeout))
+            device_id: EventSender(
+                HttpTransport(
+                    base_url,
+                    token,
+                    timeout=timeout,
+                    user_agent=f"debuglens-simulator/{__version__}",
+                )
+            )
             for device_id, token in tokens.items()
         }
 

@@ -235,6 +235,13 @@ Call `flush()` yourself instead of `start()` if the program has its own loop.
 network you trust completely. Redirects are never followed. A complete
 example is [`examples/sdk/send_events.py`](../../examples/sdk/send_events.py).
 
+`HttpTransport(url, token, user_agent="my-gateway/1.2")` names the sending
+application in the `User-Agent` header before the SDK itself
+(`my-gateway/1.2 debuglens-python/0.1.0`). A product is a name and a version
+separated by `/`, without spaces or control characters; anything else raises
+`ValueError`. The API counts the batches of each kind of client for its
+Integrations page and does not log or store the header.
+
 The SDK logs delivery problems through the standard `logging` module under
 the `debuglens` logger, which stays silent unless the application configures
 logging.

@@ -36,7 +36,8 @@ sending members of a newer minor version.
   `GET /api/v1/events`, `GET /api/v1/rules`, `GET /api/v1/findings`,
   `GET /api/v1/findings/{finding_id}`, `GET /api/v1/incidents`,
   `GET /api/v1/incidents/{incident_id}`,
-  `GET /api/v1/incidents/{incident_id}/capsule`, the
+  `GET /api/v1/incidents/{incident_id}/capsule`,
+  `GET /api/v1/integrations`, the
   [AI analysis endpoints](#ai-analysis-of-incidents), and
   `GET /api/v1/audit-log`) require an operator token, and some of them a role
   that permits them (see [Operator endpoints](#operator-endpoints)). The health
@@ -769,6 +770,71 @@ Invoke-WebRequest -Uri "http://127.0.0.1:8000/api/v1/incidents/$env:INCIDENT_ID/
   -OutFile "debuglens-capsule-$env:INCIDENT_ID.zip"
 ```
 
+#### `GET /api/v1/integrations`
+
+`200 OK` with the state of each way that data reaches this installation. Every
+state rests on a check made for this request or on traffic that this API
+process accepted since it started, never on configuration alone:
+
+```json
+{
+  "checked_at": "2026-11-28T12:00:00Z",
+  "api_started_at": "2026-11-28T09:00:00Z",
+  "window_seconds": 900,
+  "integrations": [
+    {
+      "integration": "sdk",
+      "name": "DebugLens SDK",
+      "state": "connected",
+      "summary": "Batches from the DebugLens SDK arrived within the last 15 minutes.",
+      "last_activity_at": "2026-11-28T11:58:00Z",
+      "requests": 2,
+      "events": 5,
+      "devices": 1
+    }
+  ]
+}
+```
+
+| `state`          | Meaning                                                                  |
+| ---------------- | ------------------------------------------------------------------------ |
+| `connected`      | Working now: a check succeeded, or traffic arrived within the window.    |
+| `disconnected`   | Not working now: a check failed, or traffic arrived earlier but not since. |
+| `configured`     | Set up, but nothing has shown yet that it works.                         |
+| `not_configured` | Not set up, as far as the API can tell.                                  |
+| `disabled`       | Switched off in the API's settings.                                      |
+| `unsupported`    | Not available in this version.                                           |
+
+| `integration`                  | What it covers                                                              | How its state is decided |
+| ------------------------------ | --------------------------------------------------------------------------- | ------------------------ |
+| `database`                     | The SQLite or PostgreSQL database.                                          | `connected` if it answers a check made for this request, else `disconnected` (without the error, which goes to the API's log). |
+| `http_ingestion`               | `POST /api/v1/events`, from any client.                                     | From its traffic; with none, `configured` if an active device is registered, else `not_configured`. |
+| `sdk`                          | Batches that the DebugLens SDK sends itself.                                | As `http_ingestion`, counting the batches whose `User-Agent` names `debuglens-python/` and no MQTT bridge. |
+| `mqtt_bridge`                  | Batches forwarded by the MQTT bridge.                                       | From its traffic (`debuglens-mqtt-bridge/` in the `User-Agent`); with none, `not_configured`: the API sees a bridge only through what it forwards. |
+| `opentelemetry_logs`           | `POST /api/v1/otlp/v1/logs`.                                                | `disabled` when `DEBUGLENS_API_OTLP_ENABLED=false`; else as `http_ingestion`, counting OTLP exports. |
+| `opentelemetry_traces_metrics` | OpenTelemetry traces and metrics, and OTLP/gRPC.                            | Always `unsupported`. |
+| `ai_analysis`                  | The configured AI provider ([AI analysis](#ai-analysis-of-incidents)).      | `disabled` without a provider; `configured` before any analysis with it finished; `connected` if the provider answered the latest finished analysis, else `disconnected` with the reason. The provider is never contacted to fill this report. |
+
+Traffic makes a channel `connected` when an accepted request arrived within
+the last `window_seconds` (15 minutes), and `disconnected` when one arrived
+since the API started but none within the window. `requests` counts accepted
+requests, `events` the stored and duplicate events in them, and `devices` the
+devices that sent them (at most 10,000 are told apart); they are `null` for
+integrations that are not ingestion channels. The counts live in the API
+process's memory only: a restart starts them again, and several API processes
+count separately. The `User-Agent` header is read only to tell the SDK, the
+bridge, and other clients apart; it is never logged, stored, or returned.
+Every signed-in operator may read the report, and each read is logged as
+`integrations listed` with the operator's name. Later versions may add
+integrations, so clients show each by its `name`; the states above are fixed
+for `/api/v1`.
+
+```powershell
+Invoke-RestMethod -Uri 'http://127.0.0.1:8000/api/v1/integrations' `
+  -Headers @{ Authorization = "Bearer $env:DEBUGLENS_OPERATOR_TOKEN" } |
+  Select-Object -ExpandProperty integrations | Format-Table integration, state, summary
+```
+
 ### AI analysis of incidents
 
 Optional and off unless `DEBUGLENS_API_AI_PROVIDER` is set
@@ -1302,7 +1368,7 @@ private.
 | `new_event_id` | 0.1.0 | New UUIDv7. |
 | `Redactor`, `RedactionRule`, `REDACTED`, `DEFAULT_REDACTION_RULES`, `DEFAULT_SENSITIVE_KEYS`, `IPV4_ADDRESS_RULE` | 0.1.0 | Deterministic redaction. |
 | `MAX_BATCH_EVENTS`, `MAX_BATCH_BYTES`, `encode_batch`, `decode_batch` | 0.1.0 | The batch format of `POST /api/v1/events` (100 events, 1,048,576 bytes). |
-| `HttpTransport` | 0.1.0 | Sends one batch; HTTPS required except to loopback; never follows redirects. |
+| `HttpTransport` | 0.1.0 | Sends one batch; HTTPS required except to loopback; never follows redirects; an optional `user_agent` product (such as `my-gateway/1.2`) names the sending application before the SDK in the `User-Agent` header. |
 | `EventSender`, `FlushReport` | 0.1.0 | Bounded buffer, batching, retries with backoff honoring `Retry-After`, default redaction, optional background thread. |
 | `Transport` | 0.1.0 | Protocol for other transports (for example in tests). |
 | `MemoryBuffer`, `FileBuffer`, `FileBufferError` | 0.1.0 | Where an `EventSender` keeps waiting events: in memory (the default), or in a SQLite file that survives restarts (ADR-017). |

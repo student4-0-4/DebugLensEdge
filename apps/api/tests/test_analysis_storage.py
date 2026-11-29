@@ -382,3 +382,45 @@ def test_retention_keeps_analyses_whose_events_are_kept(backend: Store) -> None:
     backend.delete_events_received_before(EventKind.LOG, NOW - timedelta(days=1))
 
     assert backend.get_analysis(analysis.analysis_id) is not None
+
+
+def test_the_latest_finished_analysis_of_a_provider_is_found(backend: Store) -> None:
+    incident_id, _ = one_incident(backend)
+    url = "http://127.0.0.1:11434/api/chat"
+    assert backend.latest_finished_analysis("ollama", url) is None
+
+    first = new_analysis(incident_id)
+    backend.add_analysis(first)
+    assert backend.claim_analysis(LATER) is not None
+    backend.finish_analysis(first.analysis_id, LATER, finished())
+    second = new_analysis(incident_id)
+    backend.add_analysis(second)
+    assert backend.latest_finished_analysis("ollama", url) is not None  # one still pending
+    assert backend.claim_analysis(LATER) is not None
+    failed = AnalysisOutcome(
+        status=AnalysisStatus.FAILED,
+        completed_at=LATER + timedelta(minutes=5),
+        error="The provider could not be reached.",
+    )
+    backend.finish_analysis(second.analysis_id, LATER, failed)
+    backend.add_analysis(new_analysis(incident_id))  # pending: not finished
+
+    latest = backend.latest_finished_analysis("ollama", url)
+
+    assert latest is not None
+    assert (latest.analysis_id, latest.status, latest.answered_by) == (
+        second.analysis_id,
+        AnalysisStatus.FAILED,
+        None,
+    )
+    assert backend.latest_finished_analysis("anthropic", url) is None
+    assert backend.latest_finished_analysis("ollama", "http://other:11434/api/chat") is None
+
+
+def test_analyses_failed_before_they_were_sent_do_not_count(backend: Store) -> None:
+    incident_id, _ = one_incident(backend)
+    backend.add_analysis(new_analysis(incident_id))
+
+    assert backend.fail_waiting_analyses("AI analysis was switched off.", LATER) == 1
+
+    assert backend.latest_finished_analysis("ollama", "http://127.0.0.1:11434/api/chat") is None

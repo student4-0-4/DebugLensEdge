@@ -183,6 +183,11 @@ only when its acceptance criteria are met and documented.
   attacks, firmware updates, and abnormal readings, sent with the SDK; `story`
   sends one incident that the example rules turn into three findings and three
   hypotheses; `register` registers the devices on the API host.
+- Integration status, done: `GET /api/v1/integrations` and the dashboard's
+  Integrations page report the database, HTTP ingestion, the SDK, the MQTT
+  bridge, OpenTelemetry, and AI analysis as connected, disconnected,
+  configured, not configured, disabled, or unsupported, from checks and
+  observed traffic, never from configuration alone.
 
 ## Cross-cutting work
 

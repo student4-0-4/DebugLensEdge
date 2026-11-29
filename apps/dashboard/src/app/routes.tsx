@@ -7,6 +7,7 @@ import { EventsPage } from '../pages/EventsPage'
 import { FindingsPage } from '../pages/FindingsPage'
 import { IncidentPage } from '../pages/IncidentPage'
 import { IncidentsPage } from '../pages/IncidentsPage'
+import { IntegrationsPage } from '../pages/IntegrationsPage'
 import { NotFoundPage } from '../pages/NotFoundPage'
 import { OverviewPage } from '../pages/OverviewPage'
 import { RouteErrorPage } from '../pages/RouteErrorPage'
@@ -35,6 +36,7 @@ export const routes: RouteObject[] = [
           { path: 'incidents', element: <IncidentsPage /> },
           { path: 'incidents/:incidentId', element: <IncidentPage /> },
           { path: 'rules', element: <RulesPage /> },
+          { path: 'integrations', element: <IntegrationsPage /> },
           { path: 'audit-log', element: <AuditLogPage /> },
           { path: 'settings', element: <SettingsPage /> },
           { path: 'sign-in', element: <SignInPage /> },

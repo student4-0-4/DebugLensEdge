@@ -398,6 +398,15 @@ _ANALYSES_OF_INCIDENT: Final = """
            answered_by, result, error
     FROM analyses WHERE incident_id = ? ORDER BY analysis_id DESC LIMIT ?
 """
+_LATEST_FINISHED_ANALYSIS: Final = """
+    SELECT analysis_id, incident_id, status, provider, model, url, requested_by, requested_at,
+           incident_updated_at, request_sha256, request_bytes, started_at, completed_at,
+           answered_by, result, error
+    FROM analyses
+    WHERE provider = ? AND url = ? AND status IN ('completed', 'failed')
+      AND started_at IS NOT NULL AND completed_at IS NOT NULL
+    ORDER BY completed_at DESC, analysis_id DESC LIMIT 1
+"""
 _GET_ANALYSIS: Final = """
     SELECT analysis_id, incident_id, status, provider, model, url, requested_by, requested_at,
            incident_updated_at, request_sha256, request_bytes, started_at, completed_at,
@@ -1165,6 +1174,12 @@ class SqliteStore:
         with self._locked() as db:
             rows = db.execute(_ANALYSES_OF_INCIDENT, (incident_id, limit)).fetchall()
         return [_analysis(row) for row in rows]
+
+    def latest_finished_analysis(self, provider: str, url: str) -> Analysis | None:
+        """The provider's latest analysis that was sent to it and has finished, if any."""
+        with self._locked() as db:
+            row = db.execute(_LATEST_FINISHED_ANALYSIS, (provider, url)).fetchone()
+        return None if row is None else _analysis(row)
 
     def get_analysis(self, analysis_id: str) -> AnalysisDetail | None:
         """The analysis with this id, with its request and the raw answer, if any."""

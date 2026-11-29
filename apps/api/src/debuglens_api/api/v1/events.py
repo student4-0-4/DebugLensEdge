@@ -34,6 +34,7 @@ from debuglens import (
     ValidationIssue,
     decode_batch,
 )
+from debuglens_api.activity import IngestionActivity, channel_of
 from debuglens_api.api.v1.dependencies import (
     OPERATOR_RESPONSES,
     SignedInOperator,
@@ -385,6 +386,13 @@ async def ingest_events(
         rejected=counts[DeliveryStatus.REJECTED],
         conflict=counts[DeliveryStatus.CONFLICT],
         results=results,
+    )
+    activity: IngestionActivity = request.app.state.activity
+    activity.record(
+        channel_of(request.headers.get("user-agent", "")),
+        device.device_id,
+        report.stored + report.duplicate,
+        datetime.now(UTC),
     )
     logger.info(
         "events ingested",

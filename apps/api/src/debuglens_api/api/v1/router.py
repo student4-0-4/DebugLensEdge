@@ -10,6 +10,7 @@ from debuglens_api.api.v1 import (
     findings,
     health,
     incidents,
+    integrations,
     operators,
     rules,
 )
@@ -24,3 +25,4 @@ router.include_router(findings.router)
 router.include_router(incidents.router)
 router.include_router(analyses.router)
 router.include_router(audit_log.router)
+router.include_router(integrations.router)
