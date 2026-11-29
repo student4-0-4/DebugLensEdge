@@ -2,15 +2,20 @@
 
 | Document                                                       | Purpose                                                         |
 | -------------------------------------------------------------- | --------------------------------------------------------------- |
+| [User guide](user-guide.md)                                    | Start here to use DebugLens Edge: quick start, operators, devices, events, incidents, capsules. |
+| [Windows guide](windows.md)                                    | Installing and running on Windows: tools, PowerShell, antivirus, ports. |
+| [Troubleshooting](troubleshooting.md)                          | Common problems and their causes. |
 | [Architecture overview](architecture/overview.md)              | Start here: principles, component map, implementation status.   |
 | [System design](architecture/system-design.md)                 | Responsibilities, module boundaries, security boundaries.       |
 | [Data flow](architecture/data-flow.md)                         | Today's flows and the evidence pipeline.                        |
 | [Architecture decisions](architecture/decisions/)              | ADR-001 to ADR-019: why the system is shaped this way.          |
 | [API and event contracts](api/contracts.md)                    | HTTP API v1, event contract v1.0, SDK public API.               |
 | [Security baseline](security/baseline.md)                      | Implemented controls, known gaps, rules for contributors.       |
+| [Release security review](security/release-review.md)          | Checks before the first release, and the accepted risks. |
 | [OpenTelemetry guide](opentelemetry.md)                        | Sending OpenTelemetry logs to DebugLens over OTLP/HTTP.         |
 | [Docker guide](docker.md)                                      | Running the API, dashboard, and MQTT bridge with Docker Compose. |
-| [Development guide](development.md)                            | Setup, commands, troubleshooting (PowerShell and POSIX shells). |
+| [Development guide](development.md)                            | Setup, commands, and tests (PowerShell and POSIX shells). |
+| [Releasing](releasing.md)                                      | Versions, release checks, packages, SBOMs, and publishing. |
 
 Architecture decision records:
 

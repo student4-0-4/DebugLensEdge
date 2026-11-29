@@ -31,6 +31,11 @@ optional and never required.
 > undelivered events in a file, so that they survive restarts of the device's
 > process.
 > See [Current status](#current-status) and the [roadmap](ROADMAP.md).
+>
+> **New here?** The [user guide](docs/user-guide.md) goes from installation to a
+> first incident in about ten minutes, with PowerShell commands that were run
+> before the release; see also the [Windows guide](docs/windows.md) and
+> [troubleshooting](docs/troubleshooting.md).
 
 ## The problem
 

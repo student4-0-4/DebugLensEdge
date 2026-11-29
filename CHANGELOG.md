@@ -353,6 +353,16 @@ are always listed here). Nothing has been released yet.
   health endpoints, the dashboard, and its API proxy. The detect-secrets hook
   runs in pre-commit too, and `scripts/update_secrets_baseline.py` refreshes the
   baseline with "/" in paths on every operating system.
+- Documentation for users: `docs/user-guide.md` (quick start with the
+  simulator, operators and roles, devices, sending events with the SDK, plain
+  HTTP, MQTT, and OpenTelemetry, rules, the dashboard, the API from
+  PowerShell, Incident Capsules, AI analysis, the audit log, integrations,
+  retention, backups, upgrades, a security checklist, and known limitations;
+  its PowerShell commands were run against a real API on Windows PowerShell
+  5.1, except those it marks), `docs/windows.md`, `docs/troubleshooting.md`
+  (moved out of the development guide and extended), and `docs/releasing.md`
+  (versions, release checks, builds, CycloneDX SBOMs with `cyclonedx-py` and
+  `pnpm sbom`, and publishing steps).
 - `docs/security/release-review.md`: the security review before the first
   release (dependency audits, secrets in the history and the files, static
   analysis, logs, AI providers, the dashboard), with the accepted risks.

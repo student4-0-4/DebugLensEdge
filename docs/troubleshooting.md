@@ -1,0 +1,210 @@
+# Troubleshooting
+
+Problems that come up when installing, running, and using DebugLens Edge, with
+their usual causes. Commands are for PowerShell and run from the repository
+root. If a problem is not listed here, the API's log (the window where
+`uv run debuglens-api` runs) usually names the cause; it never contains
+tokens or event content, so it can be shared when asking for help
+([SUPPORT.md](../SUPPORT.md)).
+
+## Installing and building
+
+**`invalid peer certificate: UnknownIssuer` from uv.** A proxy or antivirus
+product is intercepting HTTPS with its own root certificate. Let uv use the
+operating system's trust store: set `UV_SYSTEM_CERTS=true` (or pass
+`--system-certs`). Node.js needs `NODE_EXTRA_CA_CERTS` pointing at the same
+root certificate.
+
+**pnpm refuses to install a version.** pnpm is configured to reject versions
+published very recently (`minimumReleaseAgeStrict`). Request a version range
+that allows an older release, or wait. Exceptions must be added deliberately to
+`pnpm-workspace.yaml` and reviewed.
+
+**PowerShell blocks `pnpm` (`running scripts is disabled on this system`).**
+Allow signed scripts for your user once with
+`Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`, or call `pnpm.cmd`.
+
+**`Port 5173 is already in use`.** The dev server refuses to move to another
+port, because the API's CORS allowlist only knows port 5173. Stop the other
+process, or run the dashboard on another port and add that origin to
+`DEBUGLENS_API_CORS_ALLOWED_ORIGINS`.
+
+**Which port is in use, and by what?**
+
+```powershell
+Get-NetTCPConnection -LocalPort 8000 -State Listen | Select-Object LocalAddress, LocalPort, OwningProcess
+Get-Process -Id (Get-NetTCPConnection -LocalPort 8000 -State Listen).OwningProcess
+```
+
+## Starting the API
+
+**`Invalid DebugLens API configuration` at startup.** The message names each
+invalid `DEBUGLENS_API_*` variable; `.env.example` documents the accepted
+values.
+
+**The API does not start: `cannot open the database` or `schema version`.**
+The data directory must be writable (`DEBUGLENS_API_DATA_DIR`). A database
+created by a newer version of `debuglens-api` is refused rather than changed:
+upgrade, or point `DEBUGLENS_API_DATA_DIR` at another directory.
+
+**The API does not start: `cannot use the PostgreSQL database`.** The rest of
+the message is libpq's or the server's reason (possibly in the server's
+language). Check that the server is reachable from the API host, that the
+database exists, and the password (`DEBUGLENS_API_POSTGRESQL_PASSWORD` or a
+password file). For a server on another machine, libpq verifies its
+certificate: name the CA file with `sslrootcert=` in the URL. `PostgreSQL
+support is not installed` means the `postgresql` extra is missing
+(`pip install "debuglens-api[postgresql]"`).
+
+**The API does not start: `Invalid detection rules`.** A rule file in
+`DEBUGLENS_API_RULES_DIR` is invalid; the message names each file and key.
+`uv run debuglens-api rules check` lists the same problems without starting the
+server. The rule format is specified in
+[docs/api/contracts.md](api/contracts.md#detection-rule-format-v1).
+
+## Sending events
+
+**Events are answered with `401`.** The token is wrong, was rotated, or the
+device was revoked: `uv run debuglens-api devices list` shows the device's
+status, and `devices rotate <device-id>` issues a new token. The device
+commands and the server must use the same data directory, so run both from the
+repository root (or set the same `DEBUGLENS_API_DATA_DIR`).
+
+**Events are answered with `413`, `415`, `422`, or `429`.** `413`: the body is
+larger than 1 MiB; send smaller batches (the SDK limits its batches by count and
+bytes). `415`: the `Content-Type` is not `application/json`. `422`: the body is
+not a batch of 1 to 100 events; `errors` names each problem. `429`: the device
+sent more than its rate limit (`DEBUGLENS_API_INGEST_RATE_LIMIT_PER_MINUTE`);
+wait for the seconds in `Retry-After`, as the SDK does. An event that is larger
+than 64 KiB or otherwise invalid is `rejected` inside a `200` answer, with the
+reasons; `POST /api/v1/events/validate` checks one event without storing it.
+
+**An event is answered with `conflict`.** Another event with the same
+`event_id` but different content is already stored. Event ids must be unique
+per event and reused only when the same event is sent again.
+
+## Findings and incidents
+
+**A rule matches but no finding appears.** Findings appear a few seconds after
+their events are stored, and rules apply only to events stored after the API
+loaded them. A rule with a `threshold` needs that many matching events from one
+device within `window_seconds`, by the events' `occurred_at`; disabled rules
+(`enabled = false`) are listed but not evaluated.
+
+**Findings of two devices are not in one incident.** Findings of different
+devices are grouped only when their evidence shares a W3C trace id
+(`correlation.trace_id`) or a parent event (`correlation.parent_event_id`),
+never by time alone. Findings of one device share an incident when their
+activity is at most `DEBUGLENS_API_CORRELATION_WINDOW_SECONDS` apart. A
+declared relation (`[[hypotheses]]`) becomes a hypothesis only when both
+findings are in one incident, in the right order, and within its
+`max_delay_seconds`.
+
+## The dashboard
+
+**The dashboard shows _Disconnected_ while the API is running.** Check the
+browser console for a CORS error. The dashboard's origin (shown in the
+Overview panel) must be listed in `DEBUGLENS_API_CORS_ALLOWED_ORIGINS`, and
+`DEBUGLENS_API_ENVIRONMENT` must be `development` for the default allowlist to
+apply.
+
+**The dashboard signs out or refuses the token.** Operator tokens start with
+`dlo_` (device tokens do not work there). `uv run debuglens-api operators list`
+shows whether the operator was revoked; `operators rotate <name>` issues a new
+token.
+
+**The dashboard has no "Export capsule" button, or says a role does not permit
+something.** The operator's role does not permit it: `operators list` shows the
+role, and `operators set-role <name> responder` (or `admin`) changes it. Sign
+in again afterwards: the dashboard reads the role at sign-in. Refused requests
+are in `uv run debuglens-api audit list --outcome denied`.
+
+## The Integrations page
+
+**HTTP ingestion or the SDK shows _Configured_ although devices send events.**
+Traffic is counted by the running API process since it started: after a
+restart, an integration stays _Configured_ until the next batch arrives. With
+several API processes, each one counts only its own traffic.
+
+**The MQTT bridge shows _Not configured_ although it runs.** The API sees the
+bridge only through the events it forwards (they name the bridge in their
+`User-Agent`): a bridge with nothing to forward looks the same as no bridge.
+The bridge's own log says whether it is connected to the broker.
+
+**AI analysis shows _Disconnected_.** The latest analysis that finished did not
+get an answer from the provider; the summary on the page gives the reason. The
+API never contacts the provider to fill this page, so the state changes only
+when the next analysis finishes.
+
+## Incident Capsules
+
+**`capsule verify` says that a file does not match its digest.** The file was
+changed or damaged after the export: ask for the capsule again, through a
+channel you trust. Do not open the changed capsule's `report.html` in a browser
+that holds sessions you care about.
+
+**`capsule verify` refuses the ZIP file** (`not a readable ZIP file`, `holds an
+entry that is not part of a capsule`, `the capsule misses ...`, `is larger
+than ...`). The file is not a capsule as DebugLens exports it, or it was
+repacked: for example, extracting a capsule and zipping it again adds or
+renames entries. Check the original download.
+
+**The export fails with `503`.** The audit entry of the export could not be
+written, so the capsule was not handed out; check the database (the API's log
+names the error).
+
+## AI analysis
+
+**The API does not start: `The ... provider is not installed` or a setting is
+invalid.** `ollama` needs `DEBUGLENS_API_AI_MODEL`; `anthropic` needs
+`DEBUGLENS_API_AI_ANTHROPIC_API_KEY` and the optional `anthropic` extra
+(`uv sync --all-packages` installs it in a repository checkout). A provider URL
+on another machine must use HTTPS unless `DEBUGLENS_API_AI_ALLOW_INSECURE=true`.
+
+**An analysis fails with `could not be reached`.** The provider's server is not
+running or not reachable from the API host: start Ollama (`ollama serve`), or
+check the URL and the network. **`does not offer the model`**: pull the model
+(`ollama pull <model>`) or name one the provider offers. **`rejected the API
+key`** or **`rate limit`**: check the key and the account at the provider.
+
+**The request is refused because the incident changed.** The incident changed
+after the request was reviewed (new findings or hypotheses). Review the new
+request and approve that one: only the exact reviewed request is sent.
+
+## The simulator
+
+**`register` refuses: `the token file simulator-tokens.toml already exists`.**
+The devices are probably registered already: run `debuglens-simulator run` with
+the existing file, or choose another file with `--tokens-file`. Delete the file
+only if you also delete or rotate its devices.
+
+**`story` asks for `DEBUGLENS_TOKEN`.** The story is told by `gateway-01`:
+register it with `uv run debuglens-api devices add gateway-01` and put its
+token in `$env:DEBUGLENS_TOKEN` (or pass `--tokens-file`).
+
+**No incident appears after the story.** The API needs the example rules:
+start it with `DEBUGLENS_API_RULES_DIR=examples/rules`.
+
+## End-to-end tests
+
+**`browserType.launch: Executable doesn't exist`.** The tests use the installed
+Microsoft Edge unless `DEBUGLENS_E2E_BROWSER=chromium`. Without Edge, install
+Playwright's Chromium once
+(`pnpm --filter @debuglens/dashboard exec playwright install chromium`) and set
+`$env:DEBUGLENS_E2E_BROWSER = 'chromium'`.
+
+**A server of the tests does not start, or a port is in use.** The tests start
+their own API on port 8787 and dashboard on 5187, and never reuse running
+servers. Stop what uses the port, or set `DEBUGLENS_E2E_API_PORT` and
+`DEBUGLENS_E2E_DASHBOARD_PORT`. `uv sync --all-packages` must have run, because
+the API starts with `uv run --no-sync`.
+
+## Docker
+
+**`docker compose` says `set POSTGRES_PASSWORD in .env`.** Copy
+`.env.docker.example` to `.env` and set a password; the
+[Docker guide](docker.md) explains every setting.
+
+**The dashboard container answers, but its pages say the API is unreachable.**
+The dashboard forwards `/api/` to the `api` service; `docker compose ps` shows
+whether the API is healthy, and `docker compose logs api` why not.
