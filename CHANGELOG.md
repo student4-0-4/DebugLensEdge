@@ -365,6 +365,13 @@ are always listed here). Nothing has been released yet.
   `pnpm sbom`, and publishing steps).
 - `docs/releases/0.1.0.md`: draft release notes for 0.1.0, with what was and
   was not verified before the release.
+- `pnpm test:coverage`: the dashboard's unit tests with V8 coverage of `src`
+  and an HTML report in `apps/dashboard/coverage` (`@vitest/coverage-v8`, a
+  development dependency pinned to Vitest's version).
+- The MQTT bridge guide asks for a broker user of the bridge's own, because
+  some brokers keep sessions only for authenticated clients (amqtt drops an
+  anonymous client's session, and its queued messages, when it disconnects);
+  it also records the check against amqtt 0.12.2 made before 0.1.0.
 - `docs/security/release-review.md`: the security review before the first
   release (dependency audits, secrets in the history and the files, static
   analysis, logs, AI providers, the dashboard), with the accepted risks.

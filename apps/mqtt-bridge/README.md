@@ -34,6 +34,13 @@ refuses (`401`).
   publish to its own topic, or it could send events in another device's name.
   With Mosquitto, for example, give every device its device id as MQTT username
   and use the ACL line `pattern write debuglens/v1/%u/events`.
+- **Give the bridge a user of its own at the broker**
+  (`DEBUGLENS_BRIDGE_MQTT_USERNAME` and `DEBUGLENS_BRIDGE_MQTT_PASSWORD`) that
+  may read `debuglens/v1/+/events`, as `deploy/mosquitto/acl` does for the
+  Compose setup. The broker keeps messages for the bridge's
+  persistent session while the bridge is down, but some brokers keep sessions
+  only for authenticated clients: amqtt, for example, drops the session of an
+  anonymous client as soon as it disconnects, and with it the queued messages.
 - **Protect the token file** like a password file (`chmod 600` on POSIX
   systems; the bridge warns otherwise).
 - TLS is used for every broker that is not on this machine. Plain HTTP to an
@@ -103,6 +110,16 @@ uv run --directory apps/mqtt-bridge mypy
 
 The tests run the bridge against a minimal MQTT 3.1.1 broker that is part of
 the test suite (`tests/conftest.py`), so no broker needs to be installed.
+
+Before 0.1.0, the bridge was also run against an independent broker, amqtt
+0.12.2, and a real API, with the bridge and a publisher logged in as users of
+their own. It forwarded events published with QoS 1; dropped invalid messages,
+messages of devices without a token, and events whose device id differs from
+the topic; delivered the events published while the API was down once the API
+was back; and, after a restart, received the messages that the broker kept for
+its persistent session. Every event was stored once, and neither the tokens nor
+the broker password appeared in its log. Mosquitto, which the Compose setup
+uses, was not run.
 
 ## License
 

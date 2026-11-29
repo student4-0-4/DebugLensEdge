@@ -233,6 +233,8 @@ pnpm check            # all of the above, in order
 
 The root scripts run the same script in every workspace package. Inside
 `apps/dashboard`, `pnpm test:watch` runs Vitest in watch mode.
+`pnpm test:coverage` runs the unit tests with V8 coverage of `src` and writes
+an HTML report to `apps/dashboard/coverage` (ignored by Git).
 
 ### End-to-end tests
 

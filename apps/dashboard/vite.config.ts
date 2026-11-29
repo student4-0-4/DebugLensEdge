@@ -50,5 +50,12 @@ export default defineConfig({
     restoreMocks: true,
     unstubGlobals: true,
     unstubEnvs: true,
+    // pnpm test:coverage; the HTML report lands in coverage/ (ignored by Git).
+    coverage: {
+      provider: 'v8',
+      include: ['src/**/*.{ts,tsx}'],
+      exclude: ['src/**/*.test.{ts,tsx}', 'src/test/**', 'src/main.tsx', 'src/env.d.ts'],
+      reporter: ['text-summary', 'html'],
+    },
   },
 })
