@@ -194,7 +194,13 @@ def test_redirects_are_never_followed(api: FakeApi) -> None:
 
 
 @pytest.mark.parametrize(
-    "body", [b"not json", b'{"results": []}', b'{"results": [{"status": "x"}]}']
+    "body",
+    [
+        b"not json",
+        b'{"results": []}',
+        b'{"results": [{"status": "x"}]}',
+        b"[" * 30_000 + b"]" * 30_000,  # nested too deeply for any Python's JSON parser
+    ],
 )
 def test_unexpected_responses_keep_events_for_an_operator(api: FakeApi, body: bytes) -> None:
     api.respond = lambda _request: (200, {}, body)

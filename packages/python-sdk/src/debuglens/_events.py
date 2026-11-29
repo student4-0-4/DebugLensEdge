@@ -994,6 +994,38 @@ def _invalid(message: str) -> EventValidationError:
     return EventValidationError([ValidationIssue("", message)])
 
 
+MAX_JSON_DEPTH: Final = 64
+"""Arrays and objects nested deeper than this are refused before parsing.
+
+A valid event nests three levels below its root, and a batch adds two. The
+check does not rely on Python's JSON parser running out of recursion depth,
+which happens at different depths in different Python versions (3.14 parses
+far deeper documents than 3.13).
+"""
+
+# JSON strings (skipped whole) and brackets. The quantifiers are possessive, so
+# an unterminated string cannot make the scan backtrack.
+_JSON_STRUCTURE: Final = re.compile(r'"(?:[^"\\]++|\\.)*+"|[\[\]{}]', re.DOTALL)
+
+
+def is_nested_too_deeply(text: str, max_depth: int = MAX_JSON_DEPTH) -> bool:
+    """Whether arrays and objects in ``text`` nest deeper than ``max_depth``.
+
+    Brackets inside JSON strings do not count. The scan is linear in the
+    length of ``text`` and works on any text, valid JSON or not.
+    """
+    depth = 0
+    for match in _JSON_STRUCTURE.finditer(text):
+        token = match.group()
+        if token in {"[", "{"}:
+            depth += 1
+            if depth > max_depth:
+                return True
+        elif token in {"]", "}"}:
+            depth -= 1
+    return False
+
+
 def decode_untrusted_json(data: str | bytes | bytearray, *, limit: int) -> object:
     """Decode untrusted JSON text of at most ``limit`` bytes (shared with batches).
 
@@ -1014,6 +1046,8 @@ def decode_untrusted_json(data: str | bytes | bytearray, *, limit: int) -> objec
         text = raw.decode("utf-8")
     except UnicodeDecodeError:
         raise _invalid("must be UTF-8 encoded") from None
+    if is_nested_too_deeply(text):
+        raise _invalid("is not valid JSON, or is nested too deeply")
     try:
         document: object = json.loads(
             text, object_pairs_hook=_unique_members, parse_constant=_reject_constant

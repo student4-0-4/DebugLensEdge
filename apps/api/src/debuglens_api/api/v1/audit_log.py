@@ -19,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from debuglens_api.access import Permission
 from debuglens_api.api.v1.dependencies import (
     FORBIDDEN_RESPONSE,
+    MAX_CURSOR_CHARS,
     OPERATOR_RESPONSES,
     SignedInOperator,
     require_permission,
@@ -131,9 +132,11 @@ def encode_cursor(sequence: int) -> str:
 
 def decode_cursor(value: str) -> int | None:
     """The sequence number a cursor encodes, or None if it is not one of ours."""
+    if len(value) > MAX_CURSOR_CHARS:
+        return None
     try:
         data: object = json.loads(base64.urlsafe_b64decode(value + "=" * (-len(value) % 4)))
-    except (ValueError, UnicodeError):
+    except (ValueError, UnicodeError, RecursionError):
         return None
     if not isinstance(data, list) or len(data) != 1:
         return None

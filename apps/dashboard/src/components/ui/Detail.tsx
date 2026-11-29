@@ -12,7 +12,8 @@ export function Detail({ term, value, mono = false }: DetailProps) {
   return (
     <div className="min-w-0">
       <dt className="text-xs font-medium tracking-wider text-fg-subtle uppercase">{term}</dt>
-      <dd className={cx('mt-1 text-sm break-words text-fg', mono && 'font-mono')}>{value}</dd>
+      {/* wrap-anywhere also lets long values (URLs) shrink the column they sit in. */}
+      <dd className={cx('mt-1 text-sm wrap-anywhere text-fg', mono && 'font-mono')}>{value}</dd>
     </div>
   )
 }

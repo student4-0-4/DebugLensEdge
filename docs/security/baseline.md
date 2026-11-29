@@ -65,8 +65,9 @@ DebugLens Edge is a **defensive** tool. These commitments hold in every phase:
     the records of a resource whose `device.id` names another device;
   - refuses bodies over 4 MiB before and after decompression (decompression
     stops at the limit, so a small compressed body cannot expand into a large
-    one), more than 1,000 records or 300,000 attributes and values, and values
-    nested more than 32 levels deep;
+    one), more than 1,000 records or 300,000 attributes and values, values
+    nested more than 32 levels deep, and OTLP/JSON nested more than 144 levels
+    deep (checked before parsing);
   - reads Protobuf and JSON with the standard library: nothing in a request is
     executed or deserialized into objects other than plain values, and a
     malformed request fails as a whole (tested against truncated and
@@ -183,7 +184,10 @@ DebugLens Edge is a **defensive** tool. These commitments hold in every phase:
 
 - `Event.from_json` rejects input over 64 KiB before decoding, requires strict
   UTF-8, and rejects duplicate member names (which different parsers resolve
-  differently), `NaN`/`Infinity`, and nesting that would exhaust the parser.
+  differently), `NaN`/`Infinity`, and arrays and objects nested more than 64
+  levels deep. The nesting is checked before parsing by a linear scan, so the
+  outcome does not depend on how deep the Python version's JSON parser can
+  recurse (Python 3.14 parses far deeper documents than 3.13; tested).
   `decode_batch` applies the same rules to batches of up to 1 MiB.
 - Unknown members are rejected at every level; every string has a length
   limit; text may not contain U+0000 or unpaired surrogates.

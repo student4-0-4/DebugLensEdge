@@ -141,7 +141,7 @@ class OllamaProvider:
         detail = ""
         try:
             data: object = json.loads(error.read(_MAX_ERROR_BYTES))
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             data = None
         finally:
             error.close()
@@ -162,7 +162,7 @@ def _timeout(timeout: float) -> str:
 def _reply(raw: bytes) -> ProviderReply:
     try:
         data: object = json.loads(raw)
-    except ValueError:
+    except (ValueError, RecursionError):  # Python before 3.14 runs out of depth sooner
         raise ProviderError("Ollama's reply is not JSON.") from None
     if not isinstance(data, dict):
         raise ProviderError("Ollama's reply is not a JSON object.")

@@ -21,6 +21,7 @@ from debuglens import Severity
 from debuglens_api.anomalies.model import Direction, Method
 from debuglens_api.anomalies.statistics import parse_assessment
 from debuglens_api.api.v1.dependencies import (
+    MAX_CURSOR_CHARS,
     OPERATOR_RESPONSES,
     SignedInOperator,
     store_of,
@@ -191,9 +192,11 @@ def encode_cursor(finding_id: str) -> str:
 
 def decode_cursor(value: str) -> str | None:
     """The finding id a cursor encodes, or None if it is not one of ours."""
+    if len(value) > MAX_CURSOR_CHARS:
+        return None
     try:
         data: object = json.loads(base64.urlsafe_b64decode(value + "=" * (-len(value) % 4)))
-    except (ValueError, UnicodeError):
+    except (ValueError, UnicodeError, RecursionError):
         return None
     if not isinstance(data, list) or len(data) != 1:
         return None

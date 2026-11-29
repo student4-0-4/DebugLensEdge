@@ -246,7 +246,7 @@ def _unexpected(reason: str) -> DeliveryError:
 def _parse_results(payload: bytes, events: Sequence[Event]) -> list[DeliveryResult]:
     try:
         document: object = json.loads(payload)
-    except ValueError:
+    except (ValueError, RecursionError):  # Python before 3.14 runs out of depth sooner
         raise _unexpected("not JSON") from None
     results = document.get("results") if isinstance(document, dict) else None
     if not isinstance(results, list) or len(results) != len(events):

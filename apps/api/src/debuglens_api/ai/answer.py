@@ -301,7 +301,7 @@ def check_answer(text: str, labels: Mapping[str, Mapping[str, object]]) -> Check
         raise AnswerError("The answer is too long to be read.")
     try:
         data: object = json.loads(text)
-    except ValueError:
+    except (ValueError, RecursionError):  # Python before 3.14 runs out of depth sooner
         raise AnswerError("The answer is not JSON.") from None
     if not isinstance(data, dict):
         raise AnswerError("The answer is not a JSON object.")

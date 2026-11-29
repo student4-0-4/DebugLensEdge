@@ -277,7 +277,9 @@ attribute names another device are rejected.
 **Request:** an `ExportLogsServiceRequest`
 (`opentelemetry/proto/collector/logs/v1/logs_service.proto`), at most
 4,194,304 bytes before and after decompression, with at most 1,000 log records
-and 300,000 attributes and values, nested at most 32 levels deep:
+and 300,000 attributes and values, nested at most 32 levels deep. OTLP/JSON
+documents whose arrays and objects nest more than 144 levels deep are refused
+before they are parsed; that leaves room for values nested 32 levels deep:
 
 | `Content-Type`           | Encoding                                                                                   |
 | ------------------------ | ------------------------------------------------------------------------------------------ |
@@ -478,7 +480,8 @@ was accepted. Pass `next_cursor` as `cursor` to get the next, older page; it is
 
 Unknown parameters, timestamps without an offset, and cursors that this API
 did not issue are answered with `422` and an `errors` list (for example
-`{"path": "/query/cursor", ...}`).
+`{"path": "/query/cursor", ...}`). Cursors longer than 256 characters are
+never this API's and are refused without being decoded.
 
 ```bash
 curl -s "http://127.0.0.1:8000/api/v1/events?kind=log&min_severity=warning" \
@@ -1347,6 +1350,10 @@ These rules are normative too; JSON Schema cannot express them:
 5. Strings are valid Unicode (no unpaired surrogates) and never contain
    U+0000.
 6. `null` is never a valid value: optional members are omitted.
+7. Arrays and objects nest at most **64 levels** deep (a valid event needs
+   three below its root, a batch two more). Deeper documents are refused before
+   they are parsed, with the same message on every Python version: "is not
+   valid JSON, or is nested too deeply".
 
 ### Privacy and safety rules
 

@@ -36,6 +36,7 @@ from debuglens import (
 )
 from debuglens_api.activity import IngestionActivity, channel_of
 from debuglens_api.api.v1.dependencies import (
+    MAX_CURSOR_CHARS,
     OPERATOR_RESPONSES,
     SignedInOperator,
     store_of,
@@ -476,9 +477,11 @@ def encode_cursor(position: EventPosition) -> str:
 
 def decode_cursor(value: str) -> EventPosition | None:
     """The position a cursor encodes, or None if it is not one of ours."""
+    if len(value) > MAX_CURSOR_CHARS:
+        return None
     try:
         data: object = json.loads(base64.urlsafe_b64decode(value + "=" * (-len(value) % 4)))
-    except (ValueError, UnicodeError):
+    except (ValueError, UnicodeError, RecursionError):
         return None
     if not isinstance(data, list) or len(data) != 2:  # noqa: PLR2004 - [time, event id]
         return None

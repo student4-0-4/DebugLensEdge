@@ -28,6 +28,9 @@ UNAUTHORIZED: Final = 401
 FORBIDDEN: Final = 403
 UNAVAILABLE: Final = 503
 
+MAX_CURSOR_CHARS: Final = 256
+"""Longest pagination cursor that is decoded; the cursors this API issues are far shorter."""
+
 FORBIDDEN_RESPONSE: Final[dict[int | str, dict[str, Any]]] = {
     FORBIDDEN: {
         "model": Problem,

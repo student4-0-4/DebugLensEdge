@@ -17,7 +17,9 @@ from debuglens import (
     Severity,
     Source,
     TelemetryPayload,
+    decode_batch,
 )
+from debuglens._events import MAX_JSON_DEPTH, is_nested_too_deeply
 
 EVENT_ID = UUID("0193f0c2-7d10-7c3e-8a55-6b7c8d9e0f12")
 OCCURRED_AT = datetime(2026, 11, 24, 10, 16, 2, 4000, tzinfo=timezone(timedelta(hours=1)))
@@ -215,3 +217,33 @@ def test_non_object_documents_are_rejected(document: object) -> None:
 def test_hostile_input_is_rejected_before_validation(raw: str | bytes, message: str) -> None:
     with pytest.raises(EventValidationError, match=message):
         Event.from_json(raw)
+
+
+def test_nesting_is_limited_the_same_on_every_python_version() -> None:
+    # Python 3.14 parses documents nested far deeper than 3.13 can; the limit
+    # is checked before parsing, so the outcome does not depend on the version.
+    at_limit = "[" * MAX_JSON_DEPTH + "]" * MAX_JSON_DEPTH
+    beyond = "[" * (MAX_JSON_DEPTH + 1) + "]" * (MAX_JSON_DEPTH + 1)
+
+    with pytest.raises(EventValidationError) as at_limit_error:
+        Event.from_json(at_limit)
+    with pytest.raises(EventValidationError, match="nested too deeply"):
+        Event.from_json(beyond)
+    with pytest.raises(EventValidationError, match="nested too deeply"):
+        decode_batch('{"events": ' + beyond + "}")
+
+    assert "nested too deeply" not in str(at_limit_error.value)  # parsed, then not an event
+
+
+def test_brackets_in_strings_do_not_count_as_nesting() -> None:
+    event = Event(
+        name="app.message",
+        source=Source(device_id="node-1"),
+        payload=LogPayload(message="[" * 1_000 + "{" * 1_000),
+    )
+
+    assert Event.from_json(event.to_json()) == event
+    # The object and nine arrays: ten levels, whatever the string holds.
+    assert not is_nested_too_deeply('{"a": "\\"[[[[", "b": ' + "[" * 9 + "]" * 9 + "}", 10)
+    assert is_nested_too_deeply('{"a": "\\"[[[[", "b": ' + "[" * 10 + "]" * 10 + "}", 10)
+    assert is_nested_too_deeply('"unterminated ' + "[" * 11, 10)  # not JSON anyway

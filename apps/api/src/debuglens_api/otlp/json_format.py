@@ -19,6 +19,7 @@ from collections.abc import Callable, Mapping
 from typing import Final, NoReturn, TypeVar
 
 from debuglens_api.otlp.model import (
+    MAX_DEPTH,
     SPAN_ID_BYTES,
     TRACE_ID_BYTES,
     AnyValue,
@@ -34,6 +35,20 @@ from debuglens_api.otlp.model import (
 )
 
 MEDIA_TYPE: Final = "application/json"
+
+MAX_JSON_DEPTH: Final = 4 * MAX_DEPTH + 16
+"""Deepest nesting of JSON arrays and objects that is parsed at all.
+
+A value nests up to four JSON levels per value level (a key-value list) inside
+at most nine levels of the request's own structure, so values nested a little
+deeper than ``MAX_DEPTH`` still reach the decoder, which names them precisely.
+Checking before parsing makes the outcome independent of how deep Python's JSON
+parser can recurse, which differs between Python versions.
+"""
+
+# JSON strings (skipped whole) and brackets, as in the SDK's event decoding. The
+# quantifiers are possessive, so an unterminated string cannot make it backtrack.
+_JSON_STRUCTURE: Final = re.compile(r'"(?:[^"\\]++|\\.)*+"|[\[\]{}]', re.DOTALL)
 
 _UINT32_MAX: Final = 0xFFFF_FFFF
 _UINT64_MAX: Final = 0xFFFF_FFFF_FFFF_FFFF
@@ -91,6 +106,8 @@ def decode_logs_request(data: bytes, budget: Budget | None = None) -> LogsReques
         text = data.decode("utf-8")
     except UnicodeDecodeError:
         raise OtlpDecodeError("the body is not valid UTF-8") from None
+    if _nested_too_deeply(text):
+        raise OtlpDecodeError("the body is not valid JSON, or is nested too deeply")
     try:
         document = json.loads(text, parse_constant=_reject_constant)
     except (ValueError, RecursionError):
@@ -365,6 +382,20 @@ def _identifier(item: JsonObject, camel: str, snake: str, path: str, size: int) 
 
 def _reject_constant(name: str) -> NoReturn:
     raise ValueError(f"{name} is not valid JSON")
+
+
+def _nested_too_deeply(text: str) -> bool:
+    """Whether arrays and objects nest deeper than :data:`MAX_JSON_DEPTH`."""
+    depth = 0
+    for match in _JSON_STRUCTURE.finditer(text):
+        token = match.group()
+        if token in {"[", "{"}:
+            depth += 1
+            if depth > MAX_JSON_DEPTH:
+                return True
+        elif token in {"]", "}"}:
+            depth -= 1
+    return False
 
 
 def _string_value(value: object, path: str) -> AnyValue:

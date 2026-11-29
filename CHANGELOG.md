@@ -350,9 +350,11 @@ are always listed here). Nothing has been released yet.
   against the reviewed findings in `.secrets.baseline`, and runs CodeQL for
   Python, TypeScript, and the workflows, on every push and weekly.
   `CI (containers)` builds the images, starts the Compose stack, and checks the
-  health endpoints, the dashboard, and its API proxy. The detect-secrets hook
-  runs in pre-commit too, and `scripts/update_secrets_baseline.py` refreshes the
-  baseline with "/" in paths on every operating system.
+  health endpoints, the dashboard, and its API proxy. In pre-commit,
+  `scripts/update_secrets_baseline.py --check` runs detect-secrets without
+  rewriting the baseline (detect-secrets' own hook writes Windows paths into
+  it); without `--check`, the script refreshes the baseline with "/" in paths
+  on every operating system.
 - Documentation for users: `docs/user-guide.md` (quick start with the
   simulator, operators and roles, devices, sending events with the SDK, plain
   HTTP, MQTT, and OpenTelemetry, rules, the dashboard, the API from
@@ -386,6 +388,23 @@ are always listed here). Nothing has been released yet.
   unreachable API, and every page on a phone and a desktop. Locally they use
   the installed Microsoft Edge; the new `CI (end-to-end)` workflow runs them
   with Playwright's Chromium.
+
+### Fixed
+
+- On Python 3.14, documents nested tens of thousands of levels deep were
+  parsed instead of refused, because Python's JSON parser no longer runs out of
+  recursion depth there (the `CI (Python)` workflow's first run on 3.14 found
+  it). The SDK now refuses events and batches whose arrays and objects nest
+  more than 64 levels deep, and the OTLP/JSON decoder those nested more than
+  144 levels deep, before parsing and with the same message on every Python
+  version.
+- Pagination cursors longer than 256 characters are refused without being
+  decoded; before, a deeply nested cursor could answer `500` on Python 3.13
+  and older instead of `422`. The SDK's transport and the AI providers' replies
+  treat JSON that is nested too deeply as malformed on every Python version.
+- The Settings page no longer scrolls sideways on phones: long values such as
+  the API's URL wrap, and the panels may shrink to the screen (the end-to-end
+  tests' first run in CI, on Chromium on Linux, found it).
 
 ### Changed
 

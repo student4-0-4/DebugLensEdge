@@ -28,7 +28,7 @@ export function SettingsPage() {
           {apiConfig.configurationWarning}
         </div>
       ) : null}
-      <div className="grid gap-6 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <Panel title="Dashboard" description="Build information of this dashboard.">
           <dl className="space-y-4">
             <Detail term="Version" value={__DASHBOARD_VERSION__} mono />

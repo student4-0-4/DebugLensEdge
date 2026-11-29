@@ -64,12 +64,17 @@ repos:
       - id: zizmor
 
   # New secrets fail; .secrets.baseline lists the reviewed findings (test fixtures,
-  # digests, and ids). CONTRIBUTING.md explains how to review a new one.
-  - repo: https://github.com/Yelp/detect-secrets
-    rev: 01886c8a910c64595c47f186ca1ffc0b77fa5458 # frozen: v1.5.0
+  # digests, and ids). CONTRIBUTING.md explains how to review a new one. The
+  # script runs detect-secrets 1.5.0 and never rewrites the baseline, unlike
+  # detect-secrets' own hook, which writes Windows paths into it.
+  - repo: local
     hooks:
-      - id: detect-secrets
-        args: [--baseline, .secrets.baseline]
+      - id: secrets-baseline
+        name: Secrets (detect-secrets against .secrets.baseline)
+        language: system
+        entry: python scripts/update_secrets_baseline.py --check
+        pass_filenames: false
+        always_run: true
 
   # Frontend checks use the workspace's own toolchain (run `pnpm install` first).
   - repo: local

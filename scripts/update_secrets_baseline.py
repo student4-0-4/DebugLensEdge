@@ -2,6 +2,7 @@
 
     python scripts/update_secrets_baseline.py              # lists new findings
     python scripts/update_secrets_baseline.py --reviewed   # after reviewing them
+    python scripts/update_secrets_baseline.py --check      # the pre-commit hook
 
 Scans the tracked files with detect-secrets (through ``uvx``), writes the
 baseline with ``/`` in paths on every operating system, keeps the review of
@@ -9,6 +10,11 @@ findings that were reviewed before, and lists the new findings. Review each
 one before committing: a test fixture or a digest may stay in the baseline; a
 real secret must be removed from the code and revoked, never added. Then run
 the script again with ``--reviewed`` to record that every finding was reviewed.
+
+With ``--check``, the script writes nothing and fails (exit code 1) when a
+finding has not been reviewed. detect-secrets' own pre-commit hook is not used:
+it rewrites the baseline when findings move to other lines, and on Windows it
+writes backslashes into the paths, which breaks the check on other systems.
 """
 
 import json
@@ -86,6 +92,16 @@ def reviewed_findings() -> set[Finding]:
 def main(argv: list[str]) -> int:
     """Refresh the baseline; list the findings that need a review."""
     report, new = normalized(scan(), reviewed_findings(), accept="--reviewed" in argv)
+    if "--check" in argv:
+        if not new:
+            return 0
+        sys.stdout.write(
+            f"Possible secrets that {BASELINE.name} does not list as reviewed. Remove and "
+            "revoke real secrets; for test fixtures and digests, run "
+            "'python scripts/update_secrets_baseline.py' and review its list:\n"
+        )
+        sys.stdout.writelines(f"  {line}\n" for line in new)
+        return 1
     BASELINE.write_bytes((json.dumps(report, indent=2) + "\n").encode("utf-8"))
     if not new:
         sys.stdout.write(f"{BASELINE.name} is up to date; every finding was reviewed.\n")
