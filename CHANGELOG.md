@@ -363,6 +363,8 @@ are always listed here). Nothing has been released yet.
   (moved out of the development guide and extended), and `docs/releasing.md`
   (versions, release checks, builds, CycloneDX SBOMs with `cyclonedx-py` and
   `pnpm sbom`, and publishing steps).
+- `docs/releases/0.1.0.md`: draft release notes for 0.1.0, with what was and
+  was not verified before the release.
 - `docs/security/release-review.md`: the security review before the first
   release (dependency audits, secrets in the history and the files, static
   analysis, logs, AI providers, the dashboard), with the accepted risks.

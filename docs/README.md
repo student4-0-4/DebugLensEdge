@@ -16,6 +16,7 @@
 | [Docker guide](docker.md)                                      | Running the API, dashboard, and MQTT bridge with Docker Compose. |
 | [Development guide](development.md)                            | Setup, commands, and tests (PowerShell and POSIX shells). |
 | [Releasing](releasing.md)                                      | Versions, release checks, packages, SBOMs, and publishing. |
+| [Release notes 0.1.0](releases/0.1.0.md)                       | What 0.1.0 contains and how it was verified (draft). |
 
 Architecture decision records:
 

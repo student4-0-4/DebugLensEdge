@@ -188,6 +188,21 @@ only when its acceptance criteria are met and documented.
   bridge, OpenTelemetry, and AI analysis as connected, disconnected,
   configured, not configured, disabled, or unsupported, from checks and
   observed traffic, never from configuration alone.
+- End-to-end tests, done: Playwright drives the dashboard against the real API
+  (a fresh installation, the incident workflow to an exported capsule, roles,
+  invalid and revoked tokens, session storage, an unreachable API, phones and
+  desktops); locally on Microsoft Edge, in CI on Chromium.
+- Security review and CI, done: dependency audits, a secrets scan against a
+  reviewed baseline, CodeQL, and a workflow that builds the container images and
+  starts the Compose stack; `debuglens-api capsule verify` checks handed-over
+  capsules; `docs/security/release-review.md` records the review. The new
+  workflows have not run on GitHub yet.
+- Documentation for users, done: a user guide whose PowerShell commands were
+  run before the release, a Windows guide, troubleshooting, and the release
+  process with SBOMs.
+- Still open before 0.1.0 is released: the first runs of the CI workflows on
+  GitHub (including building and running the container images, which could not
+  be done locally), and the publication steps in `docs/releasing.md`.
 
 ## Cross-cutting work
 
