@@ -344,6 +344,18 @@ are always listed here). Nothing has been released yet.
   request, the request is the reviewed one, only the configured key is used,
   and the key appears in no log. Both AI tests now also check the integration
   status (configured before the analysis, connected after it).
+- CI: the `Security` workflow audits the locked dependencies (pip-audit with the
+  OSV database for every Python package; `pnpm audit`, failing on high and
+  critical advisories), scans the tracked files for secrets with detect-secrets
+  against the reviewed findings in `.secrets.baseline`, and runs CodeQL for
+  Python, TypeScript, and the workflows, on every push and weekly.
+  `CI (containers)` builds the images, starts the Compose stack, and checks the
+  health endpoints, the dashboard, and its API proxy. The detect-secrets hook
+  runs in pre-commit too, and `scripts/update_secrets_baseline.py` refreshes the
+  baseline with "/" in paths on every operating system.
+- `docs/security/release-review.md`: the security review before the first
+  release (dependency audits, secrets in the history and the files, static
+  analysis, logs, AI providers, the dashboard), with the accepted risks.
 - End-to-end tests with Playwright (`pnpm test:e2e`, `apps/dashboard/e2e`): the
   real API on SQLite in a throwaway directory and the dashboard's dev server, on
   ports of their own; devices and operators registered with `debuglens-api`;

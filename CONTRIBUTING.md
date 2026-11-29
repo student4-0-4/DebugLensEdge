@@ -66,7 +66,11 @@ Chromium.
 - Do not add dependencies without a clear need; explain the need in the pull
   request. The SDK must keep zero runtime dependencies (ADR-002).
 - Never commit secrets or real configuration. Document new settings in
-  `.env.example`.
+  `.env.example`. The detect-secrets hook and the `Security` workflow refuse
+  findings that are not in `.secrets.baseline`. If a finding is a test fixture
+  or a digest, run `python scripts/update_secrets_baseline.py`, review the
+  findings it lists, and run it again with `--reviewed`. A real secret is
+  never added to the baseline: remove it and revoke it.
 - Respect the [security baseline](docs/security/baseline.md): no network
   scanning, no device commands, no automatic remediation, no telemetry, no
   execution of imported content.

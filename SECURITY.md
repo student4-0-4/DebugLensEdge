@@ -35,8 +35,8 @@ the vulnerability**, and wait for a response.
 
 ### What to include
 
-- The affected component (SDK, API, dashboard, CI configuration) and version or
-  commit.
+- The affected component (SDK, API, MQTT bridge, simulator, dashboard,
+  container images, CI configuration) and version or commit.
 - A description of the issue and its impact.
 - Steps to reproduce, ideally a minimal proof of concept.
 - Any known mitigations or workarounds.
@@ -54,7 +54,8 @@ guarantees:
 
 ## Scope
 
-In scope: the code, configuration, and CI workflows in this repository.
+In scope: the code, configuration, container images, Compose file, and CI
+workflows in this repository.
 
 Out of scope:
 
@@ -78,7 +79,9 @@ before disclosing it.
 ## Security design
 
 The implemented security controls, known gaps, and rules for contributors are
-documented in the [security baseline](docs/security/baseline.md).
+documented in the [security baseline](docs/security/baseline.md). The checks
+made before the first release, and the risks accepted then, are recorded in the
+[release security review](docs/security/release-review.md).
 
 ## Maintainer checklist
 
@@ -87,5 +90,8 @@ Repository administrators should keep these GitHub settings enabled:
 - Private vulnerability reporting (Settings, Code security).
 - Secret scanning with push protection.
 - Dependabot alerts and security updates.
-- Branch protection on the default branch, requiring the `CI (Python)` and
-  `CI (frontend)` workflows to pass.
+- Code scanning, which receives the CodeQL results of the `Security`
+  workflow.
+- Branch protection on the default branch, requiring the `CI (Python)`,
+  `CI (frontend)`, `CI (end-to-end)`, `CI (containers)`, and `Security`
+  workflows to pass.

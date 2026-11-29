@@ -1,0 +1,56 @@
+name: CI (containers)
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  compose:
+    name: Build the images and start the Compose stack
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # A throwaway password for this run's database, as .env.docker.example asks.
+      - name: Write the Compose settings
+        run: |
+          umask 077
+          printf 'POSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 24)" > .env
+
+      - name: Validate the Compose file
+        run: docker compose --profile mqtt config --quiet
+
+      - name: Build the images (API, dashboard, MQTT bridge)
+        run: docker compose --profile mqtt build
+
+      - name: Start the API, the dashboard, and PostgreSQL
+        run: docker compose up --detach --wait --wait-timeout 180
+
+      - name: Check the API, the dashboard, and the dashboard's API proxy
+        run: |
+          curl --fail --silent --show-error http://127.0.0.1:8000/api/v1/health/ready
+          curl --fail --silent --show-error --output /dev/null http://127.0.0.1:8080/
+          curl --fail --silent --show-error http://127.0.0.1:8080/api/v1/health/live
+
+      - name: Run the API's command in its container
+        run: docker compose exec -T api debuglens-api devices list
+
+      - name: Show the logs
+        if: ${{ failure() }}
+        run: docker compose logs --no-color
+
+      - name: Stop the stack and delete its volumes
+        if: ${{ always() }}
+        run: docker compose down --volumes

@@ -277,8 +277,9 @@ pre-commit run --all-files    # run them once on the whole repository
 ```
 
 The hooks check whitespace, YAML, TOML, and JSON syntax, private keys, large
-files, Ruff, GitHub workflow and Dependabot schemas, and GitHub Actions
-security (zizmor). Frontend formatting and linting run through local hooks that
+files, Ruff, GitHub workflow and Dependabot schemas, GitHub Actions security
+(zizmor), and new secrets (detect-secrets, against the reviewed findings in
+`.secrets.baseline`; `python scripts/update_secrets_baseline.py` refreshes it). Frontend formatting and linting run through local hooks that
 use the workspace's own `pnpm` installation.
 
 ## Configuration reference

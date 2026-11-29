@@ -1,0 +1,128 @@
+name: Security
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    # Weekly, for advisories published after the last push.
+    - cron: "17 5 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Use the interpreter installed by actions/setup-python; never download one.
+  UV_PYTHON_DOWNLOADS: never
+  FORCE_COLOR: "1"
+
+jobs:
+  dependencies:
+    name: Known vulnerabilities in dependencies
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.13.9"
+
+      # Every locked package: all workspace members, extras, and development groups.
+      - name: Python packages (pip-audit, OSV database)
+        run: |
+          uv export --all-packages --all-extras --all-groups --format requirements-txt \
+            --no-emit-workspace --no-hashes --frozen -o "$RUNNER_TEMP/requirements.txt"
+          uvx pip-audit@2.10.1 -r "$RUNNER_TEMP/requirements.txt" --no-deps --disable-pip \
+            --vulnerability-service osv --progress-spinner off
+
+      # Installs the pnpm version pinned in the "packageManager" field of package.json.
+      - name: Set up pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+
+      # High and critical advisories fail; docs/security/release-review.md lists
+      # the moderate ones that were reviewed and accepted.
+      - name: Frontend packages (pnpm audit)
+        run: pnpm audit --audit-level high
+
+  secrets:
+    name: Secrets in tracked files
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.13.9"
+
+      # Findings that are not in .secrets.baseline (reviewed test fixtures and
+      # digests) fail the job. Exit code 3 only means that reviewed findings moved
+      # to other lines. GitHub's secret scanning covers the history.
+      - name: detect-secrets
+        run: | # pragma: allowlist secret (the block names the baseline, not a secret)
+          mapfile -d '' files < <(git ls-files -z)
+          status=0
+          uvx --from detect-secrets==1.5.0 detect-secrets-hook --baseline .secrets.baseline \
+            "${files[@]}" || status=$?
+          if [ "$status" -eq 3 ]; then
+            echo "::notice::Reviewed findings moved; refresh .secrets.baseline (CONTRIBUTING.md)."
+          elif [ "$status" -ne 0 ]; then
+            exit "$status"
+          fi
+
+  codeql:
+    name: CodeQL (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [python, javascript-typescript, actions]
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+          queries: security-extended
+
+      - name: Analyze
+        uses: github/codeql-action/analyze@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+        with:
+          category: /language:${{ matrix.language }}
