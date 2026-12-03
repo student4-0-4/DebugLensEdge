@@ -295,7 +295,8 @@ async def get_finding(
         raise store_unavailable(error) from error
     if finding is None:
         raise HTTPException(_NOT_FOUND, "There is no finding with this id.")
-    logger.info("finding read", extra={"operator": operator.name, "finding_id": finding_id})
+    # The stored id, not the path parameter: nothing a client sends reaches the log.
+    logger.info("finding read", extra={"operator": operator.name, "finding_id": finding.finding_id})
     items = []
     for stored in evidence:
         document = json.loads(stored.document)

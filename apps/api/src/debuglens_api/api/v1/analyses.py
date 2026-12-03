@@ -563,7 +563,11 @@ async def get_analysis(
         raise store_unavailable(error) from error
     if detail is None:
         raise HTTPException(_NOT_FOUND, "There is no analysis with this id.")
-    logger.info("AI analysis read", extra={"operator": operator.name, "analysis_id": analysis_id})
+    # The stored id, not the path parameter: nothing a client sends reaches the log.
+    logger.info(
+        "AI analysis read",
+        extra={"operator": operator.name, "analysis_id": detail.analysis.analysis_id},
+    )
     body: object = json.loads(detail.request)
     labels: object = json.loads(detail.labels)
     return AnalysisDetail.model_validate(

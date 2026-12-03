@@ -402,6 +402,9 @@ are always listed here). Nothing has been released yet.
   decoded; before, a deeply nested cursor could answer `500` on Python 3.13
   and older instead of `422`. The SDK's transport and the AI providers' replies
   treat JSON that is nested too deeply as malformed on every Python version.
+- Reading a finding or an AI analysis logs the stored record's id instead of
+  the path parameter, so nothing a client sends reaches the log (CodeQL's
+  `py/log-injection`; the ids were validated before, so no log could be forged).
 - The Settings page no longer scrolls sideways on phones: long values such as
   the API's URL wrap, and the panels may shrink to the screen (the end-to-end
   tests' first run in CI, on Chromium on Linux, found it).
