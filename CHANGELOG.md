@@ -391,6 +391,10 @@ are always listed here). Nothing has been released yet.
 
 ### Fixed
 
+- `cross-spawn` 7.1.2 replaces 7.0.6 in `pnpm-lock.yaml`: a critical advisory
+  (GHSA-ghv9-86vm-4v8m, command injection on Windows when spawning batch files)
+  affects the 7.0 line, which ESLint and other development tools used. Nothing
+  in the built dashboard contains it.
 - On Python 3.14, documents nested tens of thousands of levels deep were
   parsed instead of refused, because Python's JSON parser no longer runs out of
   recursion depth there (the `CI (Python)` workflow's first run on 3.14 found

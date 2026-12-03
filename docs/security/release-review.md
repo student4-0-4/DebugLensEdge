@@ -19,7 +19,7 @@ images and the Compose file, the CI workflows, and the Git history.
 | Check | How | Result |
 | ----- | --- | ------ |
 | Known vulnerabilities in Python dependencies | `pip-audit` against the OSV database, for every package locked in `uv.lock`: all workspace members, extras, and development groups (61 packages) | None found |
-| Known vulnerabilities in frontend dependencies | `pnpm audit` (the GitHub advisory database, through the npm registry) | One moderate advisory in a development-only dependency, accepted (below) |
+| Known vulnerabilities in frontend dependencies | `pnpm audit` (the GitHub advisory database, through the npm registry) | One moderate advisory in a development-only dependency, accepted (below). Repeated on 2026-12-03, after the `Security` workflow failed: a critical advisory published since, in `cross-spawn` ([GHSA-ghv9-86vm-4v8m](https://github.com/advisories/GHSA-ghv9-86vm-4v8m), command injection on Windows when spawning batch files), reached through ESLint and other development tools; fixed by locking `cross-spawn` 7.1.2, which ESLint's range allows. A second moderate advisory in the same `minimatch`, accepted (below) |
 | Secrets in the Git history | Every added line searched for DebugLens tokens, Anthropic, AWS, GitHub, and Slack keys, private keys, and passwords in URLs; every file ever added checked for `.env` files, databases, token files, and keys | Only test fixtures, canary values, and the documented templates `.env.example` and `.env.docker.example` |
 | Secrets in tracked files | detect-secrets 1.5.0 over every tracked file | 42 findings, each reviewed: test fixtures of the redaction and configuration tests, hexadecimal ids and digests, commit SHAs of pinned hooks, and example cursors. They are recorded in `.secrets.baseline`; new findings fail the pre-commit hook and CI |
 | Static analysis | Ruff with the flake8-bandit rules (`S`), MyPy (strict), ESLint (type-aware, with accessibility rules), and zizmor for the GitHub workflows | Clean. CodeQL (`security-extended` queries for Python, TypeScript, and the workflows) runs in the `Security` workflow on GitHub only |
@@ -30,14 +30,18 @@ images and the Compose file, the CI workflows, and the Git history.
 
 ## Accepted risks
 
-- **minimatch, moderate ([GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249)).**
-  Crafted glob patterns can make `minimatch` 7 to 11.0.0 slow. The dashboard's
-  development dependency `eslint-plugin-jsx-a11y-x` (0.2.0, its latest
-  release) requires `minimatch` 10; the fix is in 11.0.1, outside that range.
-  ESLint matches only patterns from this repository's own configuration, and
-  the built dashboard does not contain the package. Update the plugin when a
-  release supports `minimatch` 11. The `Security` workflow fails on high and
-  critical advisories only, so this one does not block it.
+- **minimatch, two moderate advisories
+  ([GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249),
+  [GHSA-c859-jr93-m5j4](https://github.com/advisories/GHSA-c859-jr93-m5j4)).**
+  Crafted glob patterns can make `minimatch` 7 to 11.0.0 slow, and its
+  `escape()` can return a pattern that matches more or less than the literal
+  text (fixed in 11.0.8). The dashboard's development dependency
+  `eslint-plugin-jsx-a11y-x` 0.2.0 requires `minimatch` 10. ESLint matches only
+  patterns from this repository's own configuration, and the built dashboard
+  does not contain the package. Release 0.2.1 of the plugin (2026-12-02) no
+  longer depends on `minimatch`; adopt it once it is a week old, as Dependabot's
+  cooldown does. The `Security` workflow fails on high and critical advisories
+  only, so these do not block it.
 - **Container images not run.** Docker was not available when the images and
   the Compose file were written. Build and run them before relying on them
   ([docs/docker.md](../docker.md)); the `CI (containers)` workflow builds the
