@@ -96,7 +96,8 @@ evidence, run analysis, and serve results to the dashboard.
 | `storage/sqlite.py`        | `SqliteStore`: the SQLite adapter (the default), with schema migrations and idempotent event writes. |
 | `storage/postgresql.py`    | `PostgresqlStore`: the PostgreSQL adapter (optional `postgresql` extra): the same behavior, a connection pool, migrations under an advisory lock, verified TLS for remote servers (ADR-011). |
 | `storage/factory.py`       | Opens the store that the settings select, and describes where it keeps its data.            |
-| `cli.py`, `__main__.py`    | `debuglens-api` command: runs uvicorn with the app factory (after checking the rule files), manages devices (`devices add`, `list`, `rotate`, `revoke`, `delete`) and operators (`operators add --role`, `list`, `set-role`, `rotate`, `revoke`), shows the audit log (`audit list`, a table or JSON lines), and validates rule files (`rules check`). |
+| `port_check.py`            | Checks, before uvicorn starts, that the server can bind its address and port, and explains a port in use, a reserved or privileged port, or a host that cannot be resolved. |
+| `cli.py`, `__main__.py`    | `debuglens-api` command: runs uvicorn with the app factory (after checking the rule files and the port), manages devices (`devices add`, `list`, `rotate`, `revoke`, `delete`) and operators (`operators add --role`, `list`, `set-role`, `rotate`, `revoke`), shows the audit log (`audit list`, a table or JSON lines), and validates rule files (`rules check`). |
 
 **Planned internal layering.** As capabilities arrive, the service will be
 organized in layers with dependencies pointing inward:

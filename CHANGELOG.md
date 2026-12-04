@@ -391,6 +391,13 @@ are always listed here). Nothing has been released yet.
 
 ### Fixed
 
+- A port that another program already used stopped the API only after
+  uvicorn had logged `Application startup complete`, with an error such as
+  `[Errno 98] ... address already in use` and exit code 3. `debuglens-api` now
+  checks before it starts the server, binding the address the way the server
+  will: it says which port is in use, how to find the program that uses it on
+  Linux, macOS, or Windows, and how to choose another port, and exits with
+  code 1.
 - `cross-spawn` 7.1.2 replaces 7.0.6 in `pnpm-lock.yaml`: a critical advisory
   (GHSA-ghv9-86vm-4v8m, command injection on Windows when spawning batch files)
   affects the 7.0 line, which ESLint and other development tools used. Nothing

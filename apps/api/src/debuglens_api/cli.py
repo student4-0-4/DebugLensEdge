@@ -41,6 +41,7 @@ from debuglens_api.operators import (
     set_operator_role,
     validate_operator_name,
 )
+from debuglens_api.port_check import listen_problem
 from debuglens_api.rules.loader import RuleError, load_rules
 from debuglens_api.rules.model import RuleSet
 from debuglens_api.storage.base import (
@@ -340,9 +341,10 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     Returns:
         The process exit code: ``0`` on success, ``1`` when a command fails, a
-        deletion is not confirmed, or ``rules check`` finds problems, ``2``
-        when arguments, the configuration, or (for the server) the rule files
-        are invalid.
+        deletion is not confirmed, ``rules check`` finds problems, or the
+        server cannot listen on its port (for example, because the port is in
+        use), ``2`` when arguments, the configuration, or (for the server) the
+        rule files are invalid.
     """
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -383,6 +385,10 @@ def _serve(parser: argparse.ArgumentParser, args: argparse.Namespace, settings: 
     except ProviderConfigurationError as error:
         sys.stderr.write(f"error: {error}\n")
         return 2
+    problem = listen_problem(host, port)  # uvicorn would bind only after the startup
+    if problem is not None:
+        sys.stderr.write(f"error: the API cannot start: {problem}\n")
+        return 1
 
     configure_logging(level=settings.log_level, log_format=settings.log_format)
     logger.info(

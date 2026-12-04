@@ -1,5 +1,6 @@
 """The ``debuglens-api`` command-line entry point."""
 
+import socket
 import subprocess
 import sys
 from typing import Any
@@ -9,6 +10,7 @@ import uvicorn
 from uvicorn.importer import import_from_string
 
 import debuglens_api
+from debuglens_api import cli
 from debuglens_api.app import create_app
 from debuglens_api.cli import APP_FACTORY, main
 
@@ -21,6 +23,9 @@ def uvicorn_calls(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, dict[str, 
         calls.append((app, kwargs))
 
     monkeypatch.setattr(uvicorn, "run", fake_run)
+    # The server is not started, so its port need not be free on this machine;
+    # test_port_check.py and the tests below check the port check itself.
+    monkeypatch.setattr(cli, "listen_problem", lambda *_: None)
     return calls
 
 
@@ -82,6 +87,38 @@ def test_out_of_range_ports_are_refused(uvicorn_calls: list[tuple[str, dict[str,
         main(["--port", "70000"])
 
     assert uvicorn_calls == []
+
+
+def test_a_port_in_use_stops_the_server_before_it_starts(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    started: list[str] = []
+    monkeypatch.setattr(uvicorn, "run", lambda app, **_: started.append(app))
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        port = int(listener.getsockname()[1])
+        code = main(["--port", str(port)])
+
+    assert code == 1
+    assert started == []
+    err = capsys.readouterr().err
+    assert err.startswith(
+        f"error: the API cannot start: port {port} on 127.0.0.1 is already in use"
+    )
+    assert "--port or DEBUGLENS_API_PORT" in err
+
+
+def test_a_free_port_lets_the_server_start(monkeypatch: pytest.MonkeyPatch) -> None:
+    started: list[str] = []
+    monkeypatch.setattr(uvicorn, "run", lambda app, **_: started.append(app))
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = int(probe.getsockname()[1])
+
+    assert main(["--port", str(port)]) == 0
+    assert started == [APP_FACTORY]
 
 
 def test_app_factory_import_string_resolves() -> None:

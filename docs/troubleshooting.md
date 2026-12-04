@@ -42,6 +42,19 @@ Get-Process -Id (Get-NetTCPConnection -LocalPort 8000 -State Listen).OwningProce
 invalid `DEBUGLENS_API_*` variable; `.env.example` documents the accepted
 values.
 
+**`error: the API cannot start: port 8000 on 127.0.0.1 is already in use`.**
+Another program listens on the port, often an API started earlier in another
+terminal or a container. The message names the command that finds it:
+`ss -ltnp 'sport = :8000'` on Linux, `lsof -nP -iTCP:8000 -sTCP:LISTEN` on
+macOS, `Get-NetTCPConnection -LocalPort 8000 -State Listen` on Windows. Stop
+that program, or start the API on another port with `--port 8001` or
+`DEBUGLENS_API_PORT=8001` (the dashboard's dev server then needs
+`VITE_DEBUGLENS_API_BASE_URL=http://127.0.0.1:8001`). The command exits with
+code 1 before the server starts. `Windows refuses port ...` means that Windows
+reserved the port (`netsh interface ipv4 show excludedportrange protocol=tcp`
+lists the reserved ranges) or that another program uses it exclusively;
+`permission denied for port ...` on Linux and macOS means a port below 1024.
+
 **The API does not start: `cannot open the database` or `schema version`.**
 The data directory must be writable (`DEBUGLENS_API_DATA_DIR`). A database
 created by a newer version of `debuglens-api` is refused rather than changed:
