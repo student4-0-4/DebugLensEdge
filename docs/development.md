@@ -323,5 +323,6 @@ $env:DEBUGLENS_API_LOG_FORMAT = 'console'; uv run debuglens-api             # Wi
 ## Troubleshooting
 
 The [troubleshooting guide](troubleshooting.md) covers installing, starting
-the API, sending events, rules and incidents, the dashboard, capsules, AI
-analysis, the simulator, the end-to-end tests, and Docker.
+the API, sending events, Mosquitto on Fedora, rules and incidents, the
+dashboard, capsules, AI analysis, the simulator, the end-to-end tests, and
+Docker.

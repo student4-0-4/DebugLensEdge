@@ -403,6 +403,11 @@ are always listed here). Nothing has been released yet.
   `ss` and `lsof` to find what uses a port); commands that are the same in both
   shells are shown once. The user guide's bash blocks were run in Git Bash on
   Windows, not on Linux or macOS.
+- The troubleshooting guide has a section on Mosquitto on Fedora: a failing
+  `systemctl start mosquitto` (`journalctl -xeu mosquitto`, file permissions
+  and SELinux labels), port 1883 in use, and a minimal configuration with an
+  anonymous listener on the loopback interface, marked as for local tests
+  only. It was not tested: no Fedora or Mosquitto was available.
 - The simulator's guide, the user guide, and the troubleshooting guide say what
   to do when `gateway-01` or the simulated devices are registered already:
   `devices rotate` issues a new token (the message of `devices add` names it),

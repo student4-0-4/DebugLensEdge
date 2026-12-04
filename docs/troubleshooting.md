@@ -119,6 +119,66 @@ reasons; `POST /api/v1/events/validate` checks one event without storing it.
 `event_id` but different content is already stored. Event ids must be unique
 per event and reused only when the same event is sent again.
 
+## Mosquitto on Fedora
+
+The [MQTT bridge](../apps/mqtt-bridge/README.md) needs a broker. These notes
+are for Mosquitto from Fedora's packages (`sudo dnf install mosquitto`) run by
+systemd. **Not tested here:** they were written on Windows, without Fedora or
+Mosquitto; check each step on your machine.
+
+**`sudo systemctl start mosquitto` fails** (`Job for mosquitto.service failed
+because the control process exited with error code`). systemd keeps the
+broker's own message in the journal:
+
+```bash
+sudo journalctl -xeu mosquitto
+```
+
+The usual causes: an error in `/etc/mosquitto/mosquitto.conf` (the message
+names the line); a password, ACL, or certificate file that the `mosquitto`
+user cannot read, or that SELinux refuses because it was moved in from another
+directory (`sudo restorecon -Rv /etc/mosquitto` restores the labels); or a
+port in use.
+
+**Port 1883 is in use** (`Address already in use` in the journal). Another
+broker listens on it, often a container (the Compose file's `mqtt` profile
+publishes port 1883 on the loopback interface) or a Mosquitto started by hand:
+
+```bash
+sudo ss -ltnp 'sport = :1883'
+```
+
+Stop the other broker, or give this one another port (`listener 1884` in its
+configuration) and point the bridge at it with `DEBUGLENS_BRIDGE_MQTT_PORT=1884`.
+
+**A minimal configuration for local tests.** Mosquitto 2 refuses clients
+without a user name as soon as a listener is configured. On a development
+machine, a listener on the loopback interface may accept anonymous clients.
+**For local tests only:** never use this on a broker that other machines can
+reach. A real broker needs a user for each device and for the bridge, an ACL,
+and TLS: see the bridge's
+[security requirements](../apps/mqtt-bridge/README.md#security-requirements)
+and `deploy/mosquitto/`.
+
+```conf
+# mosquitto-dev.conf: for local tests only
+listener 1883 127.0.0.1
+allow_anonymous true
+```
+
+Run it in a terminal of its own, without systemd (`Ctrl+C` stops it):
+
+```bash
+mosquitto -c mosquitto-dev.conf -v
+```
+
+For the service instead, put the same two lines into
+`/etc/mosquitto/mosquitto.conf` (keep a copy of the original) and run
+`sudo systemctl restart mosquitto`. The bridge then needs no broker settings:
+its defaults are `127.0.0.1`, port 1883, and no TLS for a broker on this
+machine. `mosquitto_sub -h 127.0.0.1 -t 'debuglens/v1/#' -v` shows what devices
+publish.
+
 ## Findings and incidents
 
 **A rule matches but no finding appears.** Findings appear a few seconds after
