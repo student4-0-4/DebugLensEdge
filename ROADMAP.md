@@ -200,6 +200,14 @@ only when its acceptance criteria are met and documented.
 - Documentation for users, done: a user guide whose PowerShell commands were
   run before the release, a Windows guide, troubleshooting, and the release
   process with SBOMs.
+- Linux onboarding after the first run on Fedora, done: `debuglens-api` checks
+  its port before the server starts and warns about `DEBUGLENS_API_*` variables
+  that are not settings; the dashboard explains an empty incident list, and the
+  integration status says what to do next (`next_step`); bash next to the
+  PowerShell commands, Mosquitto on Fedora in the troubleshooting guide, a
+  deployment guide for a Linux server with systemd and a TLS proxy (not tested
+  on Linux), and a README that explains the purpose and every installation
+  option on Windows and Linux.
 - Still open before 0.1.0 is released: the first runs of the CI workflows on
   GitHub (including building and running the container images, which could not
   be done locally), and the publication steps in `docs/releasing.md`.

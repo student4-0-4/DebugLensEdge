@@ -10,7 +10,7 @@ This document is the entry point to the architecture documentation. It
 describes the target architecture and states precisely which parts exist
 today.
 
-> **Current phase: Phase 10, restart-safe SDK buffer (complete).** Only
+> **Current phase: Phase 11, release readiness (in progress).** Only
 > the components marked _Implemented_ below exist. Everything else is a
 > documented plan and may change. See the [roadmap](../../ROADMAP.md).
 

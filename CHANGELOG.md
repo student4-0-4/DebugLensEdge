@@ -473,6 +473,12 @@ are always listed here). Nothing has been released yet.
 
 ### Changed
 
+- The README explains what DebugLens Edge is for, with an example incident,
+  and how to install it on Windows and on Linux: the tools, the first run in
+  PowerShell and bash, and a table of every optional part (rules, simulator,
+  SDK, MQTT with Mosquitto, OpenTelemetry, PostgreSQL, Ollama, Claude,
+  retention, Docker, a Linux server) with how to switch it on and its guide.
+  The architecture overview names Phase 11 as the current phase.
 - Event contract v1 (from the draft): attribute values can no longer be `null`;
   `correlation` must not be empty; all-zero W3C trace and span ids are
   invalid; timestamps reject out-of-range times and leap seconds; text must not

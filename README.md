@@ -2,70 +2,58 @@
 
 **Open-source, local-first IoT diagnostics and security intelligence.**
 
-DebugLens Edge (working title) helps developers and operators understand what
-is going wrong on IoT devices and why, by correlating telemetry, application
-logs, and security-relevant events into **evidence-backed incident
-hypotheses**. It runs entirely on infrastructure you control. AI assistance is
-optional and never required.
+DebugLens Edge collects what your IoT devices report (sensor readings,
+application logs, and security events such as failed logins), finds the
+problems in it with rules that you can read, groups related problems into
+**incidents**, and explains each incident with **hypotheses that cite their
+evidence**. It runs on your own computer or server; nothing is sent anywhere
+unless you configure it. AI assistance is optional and never required.
 
-> **Project status: Phase 11, release readiness (in progress).**
-> DebugLens Edge collects events from registered devices, over HTTP or through
-> an MQTT broker, and log records from applications that use OpenTelemetry
-> (OTLP/HTTP), stores them in SQLite or PostgreSQL on infrastructure you
-> control, turns them into findings with detection rules that you write and with
-> statistical anomaly detectors that learn each device's normal readings, groups
-> related findings into incidents with deterministic root-cause hypotheses that
-> cite their evidence, shows devices, events, rules, findings, and incidents to
-> signed-in operators, and exports an incident as an Incident Capsule: a ZIP
-> file with its evidence and a report for offline review. It provides a stable
-> event contract (v1.0), a Python SDK that builds, validates, redacts, and
-> delivers events, an API that authenticates devices and operators, stores each
-> event once, evaluates rule files and correlates findings locally, and deletes
-> expired events when configured, an MQTT bridge, and a dashboard. Optionally,
-> and only when an operator asks after reviewing what is sent, a local Ollama
-> model or Claude summarizes an incident and ranks its hypotheses, citing the
-> evidence; AI analysis is off unless configured. Operators have roles: viewers
-> read, responders also export capsules and request AI analyses, and admins also
-> read the audit log, which records administration, deletions, what left the
-> installation, and requests refused for a role. On request, the SDK keeps
-> undelivered events in a file, so that they survive restarts of the device's
-> process.
-> See [Current status](#current-status) and the [roadmap](ROADMAP.md).
->
-> **New here?** The [user guide](docs/user-guide.md) goes from installation to a
-> first incident in about ten minutes, with PowerShell commands that were run
-> before the release; see also the [Windows guide](docs/windows.md) and
-> [troubleshooting](docs/troubleshooting.md).
+> **Project status: Phase 11, release readiness (in progress).** Nothing has
+> been released yet and the packages are not on PyPI: you install DebugLens
+> Edge from this repository. Windows is where it was developed and tested; the
+> Linux instructions follow the first run on Fedora, and parts of them that
+> could not be run are marked as not tested. See [Current status](#current-status)
+> and the [roadmap](ROADMAP.md).
 
-## The problem
+## What it is for
 
-When an IoT device misbehaves, the evidence is scattered: sensor readings in
-one place, application logs in another, authentication failures and network
-anomalies somewhere else, often on devices with intermittent connectivity.
-Diagnosing an incident means correlating these sources by hand, under time
-pressure, and the conclusions are rarely traceable to evidence.
+When an IoT device misbehaves, the evidence is scattered: readings in one
+place, application logs in another, authentication failures somewhere else,
+often from devices with unreliable connections. Finding the cause means
+correlating these by hand, and the conclusion is rarely traceable to the
+evidence. Many tools need a cloud service, look at one kind of signal only, or
+state conclusions without showing why.
 
-Existing tools tend to require a cloud service (sending sensitive operational
-data to a third party), cover only one kind of signal, or present conclusions
-without the evidence behind them.
+DebugLens Edge does this instead:
 
-## The approach
+1. **Devices send events** to its API: with the Python SDK, through an MQTT
+   broker and the MQTT bridge, or as OpenTelemetry logs. Each device has its own
+   token.
+2. **Detection rules** (TOML files you write or copy from the examples) and
+   **anomaly detectors** (which learn each device's normal readings) turn
+   matching events into **findings**, each with the events behind it.
+3. **Correlation** groups findings of one device that happen close together,
+   and findings of several devices that share a trace, into **incidents**, with
+   root-cause **hypotheses** such as "overheating may cause application
+   errors" that cite the findings and events they rest on.
+4. **Operators** investigate in the **web dashboard**, export an incident as an
+   **Incident Capsule** (a ZIP file with the evidence and an offline report) to
+   share it, and may ask a local or remote AI model for a second opinion, after
+   reviewing exactly what would be sent.
 
-- **Evidence-based diagnostics.** Telemetry, logs, and security events share one
-  versioned event model so they can be correlated. Every hypothesis cites the
-  events it is derived from.
-- **SDK first.** A standalone, dependency-free Python SDK is the core of the
-  platform and useful on its own.
-- **Local-first and private.** Everything runs on your gateway, server, or
-  workstation. Nothing leaves the installation unless you configure it to.
-- **Optional AI.** Deterministic rules and correlation work without AI. An
-  AI provider (a local Ollama model, or Claude) can summarize an incident and
-  rank its hypotheses, citing evidence. It is off by default, sees only a
-  redacted brief that an operator reviews first, and only advises.
-- **Defensive only.** DebugLens Edge observes. It does not scan networks, send
-  commands to devices, or change systems automatically.
+For example: a gateway's fan stalls, its temperature climbs to 92 °C, and its
+application starts failing. With the example rules, DebugLens Edge records
+three findings (overheating, a burst of errors, and an unusual temperature),
+groups them into one incident, and proposes three hypotheses, each with the
+readings and log records it is based on. The simulator tells exactly this story, so you can see it without hardware.
 
-## Architecture
+What it does not do: it never scans networks, probes devices, sends commands to
+devices, or changes anything automatically. An empty incident list is not an
+all-clear: only the loaded rules are checked. The dashboard never shows sample
+or invented data.
+
+## How it works
 
 ```mermaid
 flowchart LR
@@ -83,166 +71,208 @@ flowchart LR
     dashboard["Web dashboard<br/>(React)"] -- "HTTP /api/v1" --> api
 ```
 
-| Component       | Path                   | Description                                                              |
+| Component       | Path                   | What it is                                                               |
 | --------------- | ---------------------- | ------------------------------------------------------------------------ |
-| Python SDK      | `packages/python-sdk/` | Standalone package `debuglens`: event model, validation, JSON, redaction, buffered delivery with retries, optionally across restarts. Zero runtime dependencies, typed. |
-| API service     | `apps/api/`            | FastAPI service `debuglens-api`: health and readiness, authenticated event ingestion into SQLite or PostgreSQL, OpenTelemetry log ingestion over OTLP/HTTP, detection rules that turn stored events into findings, correlation of findings into incidents with root-cause hypotheses, Incident Capsule export, a read-only query API for operators, retention, device, operator, and rule-check commands, problem details, configuration, logging. |
-| MQTT bridge     | `apps/mqtt-bridge/`    | Service `debuglens-mqtt-bridge`: forwards v1 events from an MQTT broker to the API with each device's token, at least once. |
-| Simulator       | `apps/simulator/`      | Tool `debuglens-simulator`: seeded simulated devices that send telemetry, logs, and security events with the SDK, and a story that produces one realistic incident. |
-| Dashboard       | `apps/dashboard/`      | React + TypeScript dashboard: live API connection state, operator sign-in, devices, stored events, rules, findings with their evidence, and incidents with hypotheses, trace context, and capsule export. |
-| Contracts       | `schemas/`, `docs/api/` | Versioned HTTP API, event contract v1.0, rule format v1, and Incident Capsule format v1. |
+| API             | `apps/api/`            | `debuglens-api`: receives and stores events, evaluates rules and anomaly detectors, correlates incidents, exports capsules, serves the dashboard's data to signed-in operators, and manages devices and operators from the command line. |
+| Dashboard       | `apps/dashboard/`      | The web interface: devices, events, rules, findings, incidents with hypotheses, capsules, AI analysis, integrations, and the audit log. |
+| Python SDK      | `packages/python-sdk/` | `debuglens`: builds, validates, redacts, and delivers events from your devices' Python code, with buffering and retries. No dependencies. |
+| MQTT bridge     | `apps/mqtt-bridge/`    | `debuglens-mqtt-bridge`: forwards events that devices publish to an MQTT broker. |
+| Simulator       | `apps/simulator/`      | `debuglens-simulator`: simulated devices and an incident story, for trying DebugLens Edge and for demonstrations. |
+| Contracts       | `schemas/`, `docs/api/` | The versioned HTTP API, event format v1.0, rule format v1, and Incident Capsule format v1. |
 
-Read more in the [architecture overview](docs/architecture/overview.md), the
-[system design](docs/architecture/system-design.md), the
-[data flow](docs/architecture/data-flow.md), and the
-[architecture decision records](docs/architecture/decisions/).
-
-## Technology stack
-
-| Area       | Technologies                                                                          |
-| ---------- | ------------------------------------------------------------------------------------- |
-| SDK        | Python 3.11+, standard library only, Hatchling                                        |
-| API        | Python 3.11+, FastAPI, Pydantic v2, pydantic-settings, uvicorn, SQLite; optionally PostgreSQL (psycopg 3) |
-| MQTT bridge | Python 3.11+, paho-mqtt, pydantic-settings                                           |
-| Dashboard  | React 19, TypeScript 6 (strict), Vite 8, React Router 8, Tailwind CSS 4, lucide-react |
-| Quality    | Ruff, MyPy (strict), Pytest; ESLint 10, Prettier, Vitest, Testing Library             |
-| Tooling    | uv (Python workspace), pnpm (frontend workspace), GitHub Actions, Dependabot, pre-commit |
-
-## Current status
-
-| Capability                                   | Status                          |
-| -------------------------------------------- | ------------------------------- |
-| Event contract v1.0 (JSON Schema, normative rules, examples) | Implemented (stable) |
-| SDK event model: build, validate, serialize, parse, redact events | Implemented |
-| API liveness endpoint `GET /api/v1/health/live` | Implemented                  |
-| API event validation `POST /api/v1/events/validate` (stores nothing) | Implemented |
-| Event ingestion `POST /api/v1/events`: batches, once per event id, per-event results | Implemented |
-| Device registration and per-device tokens (`debuglens-api devices`), per-device rate limits | Implemented |
-| Local event storage (SQLite)                 | Implemented                     |
-| SDK delivery: `HttpTransport`, `EventSender` (buffer, retries, redaction) | Implemented |
-| SDK file buffer: undelivered events kept in a SQLite file across restarts and crashes (`FileBuffer`, opt-in) | Implemented |
-| Device simulator `debuglens-simulator` (seeded scenarios, many devices, graceful stop, an incident story); see [apps/simulator](apps/simulator/README.md) | Implemented |
-| OpenTelemetry log ingestion `POST /api/v1/otlp/v1/logs` (OTLP/HTTP, Protobuf or JSON, device tokens); see the [OpenTelemetry guide](docs/opentelemetry.md) | Implemented (logs only; no gRPC, traces, or metrics) |
-| RFC 9457 problem details, configuration, CORS allowlist, structured logging | Implemented |
-| Dashboard shell, navigation, live API connection state | Implemented             |
-| MQTT bridge `debuglens-mqtt-bridge` (v1 events, per-device tokens, at-least-once) | Implemented |
-| Operator tokens (`debuglens-api operators`) and the read-only query API (`/api/v1/devices`, `/api/v1/events`) | Implemented |
-| Devices and stored events in the dashboard, after operator sign-in | Implemented |
-| Readiness probe `GET /api/v1/health/ready` (database) | Implemented            |
-| Retention per event kind (off unless configured), `debuglens-api devices delete` | Implemented |
-| PostgreSQL storage instead of SQLite (`DEBUGLENS_API_POSTGRESQL_URL`, optional extra `debuglens-api[postgresql]`) | Implemented |
-| Detection rules: TOML rule files, findings with evidence, `debuglens-api rules check` | Implemented |
-| Statistical anomaly detection: per-device baselines of a telemetry metric (rolling median and MAD, or EWMA), anomaly findings with their numbers and an explanation, never more severe than warning | Implemented |
-| Correlation: incidents by device, time, and trace context, with deterministic root-cause hypotheses (declared relations, trace order, time order) | Implemented |
-| Incident Capsule: one incident as a ZIP file (JSON documents, events as stored, offline report, SHA-256 checksums), exported from the dashboard or the API | Implemented |
-| Optional AI analysis: a summary and a ranking of an incident's hypotheses by a local Ollama model or Claude, citing evidence, after an operator reviews the redacted request (`DEBUGLENS_API_AI_PROVIDER`, off by default) | Implemented |
-| Integration status: the state of the database, HTTP ingestion, the SDK, the MQTT bridge, OpenTelemetry, and AI analysis, from a check and the traffic the API accepted since it started, never from configuration alone (`GET /api/v1/integrations`, the dashboard's Integrations page) | Implemented |
-| Operator roles (viewer, responder, admin) and an append-only audit log of administration, deletions, capsule exports, AI analysis requests, and refusals (`debuglens-api audit list`, `GET /api/v1/audit-log`, the dashboard's Audit log page) | Implemented. **Every role reads all stored data, and the API has no built-in TLS: do not expose it beyond trusted networks without a TLS-terminating reverse proxy.** |
-
-The Devices, Events, Findings, Incidents, Rules, and Integrations pages show stored data to
-signed-in operators only, and say what an empty list does and does not mean (no
-incidents is not an all-clear). The Audit log page is for admins. The dashboard
-never displays sample or fabricated data.
+The [architecture overview](docs/architecture/overview.md) explains the design
+and links the architecture decision records.
 
 ## Installation
 
-Prerequisites: Git, [uv](https://docs.astral.sh/uv/) 0.13+, Python 3.11+ (uv
-can install it), Node.js 24 LTS (22.22.2+ also works), and pnpm 12.23
-(`corepack enable` or `npm install --global pnpm@12.23.0`).
+You install DebugLens Edge from this repository with two package managers:
+[uv](https://docs.astral.sh/uv/) for the Python parts and pnpm for the
+dashboard. The commands are the same on Windows and Linux except where both
+versions are shown.
+
+### 1. Install the tools
+
+| Tool | Version | Needed for |
+| ---- | ------- | ---------- |
+| Git | any recent | getting the code |
+| uv | 0.13 or newer | the API, the SDK, the bridge, the simulator (uv installs Python 3.11+ by itself) |
+| Node.js | 24 LTS (22.22.2 or newer works) | the dashboard |
+| pnpm | 12.23 | the dashboard |
+
+**Windows** (PowerShell; the [Windows guide](docs/windows.md) has details,
+including antivirus products that inspect HTTPS):
+
+```powershell
+winget install --id Git.Git -e
+winget install --id astral-sh.uv -e
+winget install --id OpenJS.NodeJS.LTS -e
+# then, in a new PowerShell window:
+npm install --global pnpm@12.23.0
+```
+
+**Linux** (bash; for Fedora, not tested here; on Debian or Ubuntu use `apt`
+instead of `dnf`). Install uv with the installer from
+[uv's documentation](https://docs.astral.sh/uv/getting-started/installation/),
+and Node.js from your distribution if it offers version 22.22.2 or newer, else
+from [nodejs.org](https://nodejs.org/):
 
 ```bash
+sudo dnf install git nodejs npm
+sudo npm install --global pnpm@12.23.0
+git --version; uv --version; node --version; pnpm --version
+```
+
+### 2. Get DebugLens Edge
+
+```shell
 git clone https://github.com/student4-0-4/DebugLensEdge.git debuglens-edge
 cd debuglens-edge
 uv sync --all-packages
 pnpm install
 ```
 
-The SDK is not on PyPI yet. To use it in another project, build and install
-the wheel:
+`uv sync --all-packages` creates `.venv` with the API, the SDK, the MQTT bridge,
+the simulator, the optional PostgreSQL and Claude support, and the development
+tools; `pnpm install` installs the dashboard's packages. If uv reports
+`invalid peer certificate: UnknownIssuer`, an antivirus product or proxy
+inspects HTTPS: set `UV_SYSTEM_CERTS=true` ([troubleshooting](docs/troubleshooting.md)).
+
+### 3. First run: from nothing to an incident
+
+Use three terminals in the repository folder. **Terminal 1** starts the API
+with the example detection rules:
+
+```powershell
+# PowerShell (Windows)
+$env:DEBUGLENS_API_RULES_DIR = 'examples/rules'
+uv run debuglens-api
+```
 
 ```bash
-uv build --package debuglens --out-dir dist/sdk
-python -m pip install dist/sdk/debuglens-0.1.0-py3-none-any.whl
-python -c "import debuglens; print(debuglens.__version__)"
+# bash (Linux, macOS)
+export DEBUGLENS_API_RULES_DIR=examples/rules
+uv run debuglens-api
 ```
 
-Building an event with the SDK:
+The API listens on `http://127.0.0.1:8000`, on this machine only, and keeps its
+data in the `data` folder. If port 8000 is taken, it says which command shows
+the program that uses it.
 
-```python
-from debuglens import Event, Redactor, Source, TelemetryPayload
+**Terminal 2** creates the first administrator and prints the token once:
+copy it.
 
-event = Event(
-    name="sensor.temperature",
-    source=Source(device_id="greenhouse-node-07"),
-    payload=TelemetryPayload(metric="temperature", value=21.7, unit="Cel"),
-)
-print(Redactor().redact(event).to_json())
+```shell
+uv run debuglens-api operators add alice --role admin
 ```
 
-To send events, register the device on the API host
-(`uv run debuglens-api devices add greenhouse-node-07` prints its token once)
-and deliver them with the SDK:
+**Terminal 3** starts the dashboard; open <http://localhost:5173>, choose
+**Sign in**, and paste the token:
 
-```python
-from debuglens import EventSender, HttpTransport
-
-sender = EventSender(HttpTransport("http://127.0.0.1:8000", token))
-sender.submit(event)  # redacted, buffered, sent in batches with retries
-sender.close()  # final delivery attempt
+```shell
+pnpm dev
 ```
 
-See the [SDK guide](packages/python-sdk/README.md),
-[`examples/sdk/create_events.py`](examples/sdk/create_events.py), and
-[`examples/sdk/send_events.py`](examples/sdk/send_events.py).
+Back in **terminal 2**, let a simulated gateway tell its incident:
 
-### With Docker Compose
-
-`docker-compose.yml` runs the API on PostgreSQL with the dashboard in front
-(and optionally an MQTT broker with the bridge), on this machine's loopback
-interface:
+```powershell
+# PowerShell (Windows)
+$env:DEBUGLENS_TOKEN = uv run debuglens-api devices add gateway-01
+uv run debuglens-simulator story
+```
 
 ```bash
-cp .env.docker.example .env     # then set POSTGRES_PASSWORD in .env
-docker compose up --build --detach
-docker compose exec api debuglens-api operators add alice --role admin
+# bash (Linux, macOS)
+export DEBUGLENS_TOKEN="$(uv run debuglens-api devices add gateway-01)"
+uv run debuglens-simulator story
 ```
 
-The [Docker guide](docs/docker.md) covers settings, the MQTT profile, TLS,
-backups, and upgrades. Building the images and running the Compose file have
-not been verified with Docker for this release yet (see the guide).
+Within a few seconds the dashboard's **Incidents** page shows one incident with
+three findings and three hypotheses. The [user guide](docs/user-guide.md)
+continues from here: operators and roles, devices, sending your own events,
+rules, capsules, AI analysis, the audit log, retention, and backups.
+
+### 4. Optional parts
+
+Everything below is optional; DebugLens Edge works without it. Settings are
+environment variables (`$env:NAME = 'value'` in PowerShell, `export NAME=value`
+in bash) or lines in a `.env` file in the repository folder; `.env.example`
+documents every one.
+
+| Part | What it adds | How to switch it on | Guide |
+| ---- | ------------ | ------------------- | ----- |
+| Detection rules of your own | Findings for your devices' events | Copy `examples/rules` to a folder, edit it, check it with `uv run debuglens-api rules check <folder>`, and set `DEBUGLENS_API_RULES_DIR` | [Rule format](docs/api/contracts.md#detection-rule-format-v1), [examples](examples/README.md) |
+| Simulated devices | Readings, logs, logins, and problems from many devices | `uv run debuglens-simulator register --devices 3`, then `uv run debuglens-simulator run --devices 3` | [Simulator](apps/simulator/README.md) |
+| Your own devices with the SDK | Events from Python code on the device | Register the device (`uv run debuglens-api devices add <device-id>`), then send with `debuglens.EventSender`; for another project, build the wheel (`uv build --package debuglens --out-dir dist/sdk`) | [SDK guide](packages/python-sdk/README.md) |
+| MQTT devices | Events that devices publish to an MQTT broker | Run a broker (Mosquitto: the installer from [mosquitto.org](https://mosquitto.org/download/) on Windows, `sudo dnf install mosquitto` on Fedora; neither tested here), write the devices' tokens into a token file, and run `uv run debuglens-mqtt-bridge` with `DEBUGLENS_BRIDGE_TOKENS_FILE` | [MQTT bridge](apps/mqtt-bridge/README.md), [Mosquitto on Fedora](docs/troubleshooting.md#mosquitto-on-fedora) |
+| OpenTelemetry logs | Log records from applications that use OpenTelemetry, without the SDK | On by default: point the application's OTLP/HTTP log exporter at `/api/v1/otlp/v1/logs` with a device token | [OpenTelemetry guide](docs/opentelemetry.md) |
+| PostgreSQL | A PostgreSQL database instead of the SQLite file | Set `DEBUGLENS_API_POSTGRESQL_URL` and `DEBUGLENS_API_POSTGRESQL_PASSWORD` (support is installed by `uv sync --all-packages`) | [API guide](apps/api/README.md#using-postgresql) |
+| AI analysis with Ollama (local) | A summary of an incident and a ranking of its hypotheses by a model on your machine | Install [Ollama](https://ollama.com), download a model yourself (`ollama pull llama3.2`, several gigabytes), and set `DEBUGLENS_API_AI_PROVIDER=ollama` and `DEBUGLENS_API_AI_MODEL=llama3.2` | [User guide](docs/user-guide.md#ai-analysis-optional) |
+| AI analysis with Claude (remote) | The same analysis by Anthropic's Claude; the redacted brief leaves your installation | Only if your organization allows it: set `DEBUGLENS_API_AI_PROVIDER=anthropic` and `DEBUGLENS_API_AI_ANTHROPIC_API_KEY` | [User guide](docs/user-guide.md#ai-analysis-optional) |
+| Retention | Deleting old events per kind | `DEBUGLENS_API_RETENTION_DAYS_TELEMETRY` (also `_LOG`, `_SECURITY`) | [User guide](docs/user-guide.md#retention-backups-and-upgrades) |
+| Docker Compose | The API on PostgreSQL with the dashboard, optionally a broker and the bridge, in containers | `docker compose up --build --detach` after copying `.env.docker.example` to `.env` (not yet verified with Docker) | [Docker guide](docs/docker.md) |
+| A Linux server | The API and the bridge as systemd services, behind Caddy or nginx with TLS | See the guide (not tested here: written without a Linux machine) | [Deployment guide](docs/deployment.md) |
+
+AI analysis is off unless you set a provider. Nothing is sent to a provider
+until an operator has reviewed the exact request on the incident's page and
+approved it, and the answer is advice that never changes anything.
+
+### Before other machines connect
+
+The API speaks plain HTTP and listens on `127.0.0.1` by default. Before
+devices or browsers on other machines connect, put a reverse proxy that
+terminates TLS in front of it ([deployment guide](docs/deployment.md#tls-with-a-reverse-proxy)),
+and keep the device and operator tokens secret: each is shown once and stored
+only as a hash. The [user guide's security checklist](docs/user-guide.md#security-checklist)
+lists the rest.
+
+## Current status
+
+Implemented, with tests:
+
+- Event contract v1.0 (stable) and the Python SDK: building, validating,
+  redacting, and delivering events with buffering and retries, optionally kept
+  in a file across restarts.
+- The API: authenticated ingestion over HTTP with per-device rate limits,
+  OpenTelemetry logs over OTLP/HTTP, SQLite or PostgreSQL storage, detection
+  rules, statistical anomaly detection, correlation into incidents with
+  hypotheses, Incident Capsules, optional AI analysis (Ollama or Claude),
+  operators with three roles (viewer, responder, admin), an append-only audit
+  log, retention, and the integration status.
+- The MQTT bridge, the simulator, and the dashboard with every page above.
+- On startup, the API checks that its port is free and warns about
+  `DEBUGLENS_API_*` variables it does not know (usually misspellings).
+
+Known limitations, among others: no built-in TLS; roles do not limit which
+devices an operator sees; devices and operators are managed on the API host
+only; OpenTelemetry traces, metrics, and OTLP/gRPC are not received; capsules
+are not signed; data is not copied from SQLite to PostgreSQL. The
+[user guide](docs/user-guide.md#known-limitations) lists them all.
+
+## Documentation
+
+| Guide | For |
+| ----- | --- |
+| [User guide](docs/user-guide.md) | Everyday use, from the first run to backups, in PowerShell and bash |
+| [Windows guide](docs/windows.md) | Tools, antivirus products, ports, and folders on Windows |
+| [Troubleshooting](docs/troubleshooting.md) | Common problems and their causes, including Mosquitto on Fedora |
+| [Deployment guide](docs/deployment.md) | A Linux server with systemd and a TLS proxy |
+| [Docker guide](docs/docker.md) | Containers with Docker Compose |
+| [API guide](apps/api/README.md) and [contracts](docs/api/contracts.md) | Every endpoint, setting, and format |
+| [Development guide](docs/development.md) | Running the checks and the tests |
 
 ## Development
 
-Run the API and the dashboard in two terminals:
-
-```bash
-uv run debuglens-api     # http://127.0.0.1:8000
-pnpm dev                 # http://localhost:5173
-```
-
-Devices that publish to an MQTT broker reach the API through the bridge
-(`uv run debuglens-mqtt-bridge`, see the [bridge README](apps/mqtt-bridge/README.md)).
-To see stored devices and events in the dashboard, create an operator token
-with `uv run debuglens-api operators add <name>` and paste it on the dashboard's
-sign-in page. New operators are viewers; add `--role responder` to let them
-export capsules and request AI analyses, or `--role admin` to also let them read
-the audit log (`debuglens-api operators set-role` changes it later). The API keeps its data in a SQLite file under `data/`; to use a
-PostgreSQL database instead, set `DEBUGLENS_API_POSTGRESQL_URL` (see the
-[API README](apps/api/README.md)). To get findings and incidents, copy rule
-files from [`examples/rules/`](examples/rules/) into a directory, check them
-with `uv run debuglens-api rules check <directory>`, and point
-`DEBUGLENS_API_RULES_DIR` at it; [`examples/README.md`](examples/README.md)
-shows how to try them with the example scripts.
-
 Run the quality checks (one command per line, so they work in PowerShell and
-POSIX shells alike):
+bash alike):
 
-```bash
+```shell
 uv run ruff check .
 uv run ruff format --check .
 uv run mypy
 uv run --directory packages/python-sdk mypy
 uv run --directory apps/api mypy
+uv run --directory apps/mqtt-bridge mypy
+uv run --directory apps/simulator mypy
 uv run pytest
 pnpm check               # Prettier, ESLint, TypeScript, Vitest, production build
 pnpm test:e2e            # Playwright: the dashboard against the real API (installed Edge)
@@ -250,29 +280,16 @@ pnpm test:e2e            # Playwright: the dashboard against the real API (insta
 
 The PostgreSQL storage tests need a PostgreSQL server and are skipped without
 one. The [development guide](docs/development.md) explains how to run them, and
-covers every command, the configuration variables (all optional, documented in
-[`.env.example`](.env.example)), and troubleshooting.
+covers every command and the technology stack (Python 3.11+, FastAPI,
+Pydantic, SQLite or PostgreSQL; React 19, TypeScript 6, Vite 8, Tailwind 4).
 
 ## Roadmap
 
-1. **Foundation** (done): architecture, repository, SDK package, API and
-   dashboard skeletons, CI.
-2. **Core library and event model** (done): event contract v1.0, SDK event
-   model with validation and redaction, API event validation.
-3. **Ingestion** (done): authenticated batch ingestion, per-device tokens and
-   rate limits, SQLite storage, SDK delivery; **3b. MQTT bridge** (done).
-4. **Operator access and retention** (done): operator tokens, query API,
-   readiness, retention, devices and events in the dashboard; **4b.
-   PostgreSQL** (done): optional PostgreSQL storage.
-5. **Detection rules** (done), 6. **Correlation and incident hypotheses**
-   (done), 7. **Incident Capsule** (done), 8. **Optional AI analysis** (done),
-   9. **Operator roles and audit log** (done), 10. **Restart-safe SDK buffer**
-   (done).
-11. **Release readiness** (in progress): OpenTelemetry log ingestion (done),
-    statistical anomaly detection (done), container images and Docker Compose
-    (written; not yet verified with Docker), a device simulator (done).
-
-Details and non-goals are in [ROADMAP.md](ROADMAP.md).
+Phases 1 to 10 are done: the SDK and event model, ingestion, the MQTT bridge,
+operator access, PostgreSQL, detection rules, correlation, Incident Capsules,
+optional AI analysis, operator roles and the audit log, and the restart-safe
+SDK buffer. Phase 11, release readiness, is in progress. Details and non-goals
+are in [ROADMAP.md](ROADMAP.md).
 
 ## Contributing
 
