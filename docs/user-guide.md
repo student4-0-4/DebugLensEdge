@@ -248,8 +248,10 @@ verifies its TLS certificate. Data in SQLite is not copied to PostgreSQL.
 
 **The API has no built-in TLS.** It listens on this machine only by default.
 To reach it from other machines, put a reverse proxy that terminates TLS in
-front of it, as the [Docker guide](docker.md#tls-and-access-from-other-machines)
-describes.
+front of it: the [deployment guide](deployment.md#tls-with-a-reverse-proxy)
+shows Caddy and nginx on a Linux server, and the
+[Docker guide](docker.md#tls-and-access-from-other-machines) the same for
+containers.
 
 ## Operators and roles
 

@@ -416,6 +416,13 @@ are always listed here). Nothing has been released yet.
   connected. It is a new response field, compatible within `/api/v1`, and the
   states keep their meaning. The dashboard's Integrations page shows it on each
   card that is not connected.
+- `docs/deployment.md`: running DebugLens Edge on a Linux server without
+  containers, with the API on `127.0.0.1` and TLS at a reverse proxy: an
+  installation with `uv sync --all-packages --frozen --no-dev` and the
+  dashboard's build, Caddy and nginx configurations that serve the dashboard
+  with its security headers and forward `/api/`, and SELinux and firewalld
+  steps for Fedora. The proxy configurations are marked as not tested: no
+  Linux, Caddy, or nginx was available.
 - The troubleshooting guide has a section on Mosquitto on Fedora: a failing
   `systemctl start mosquitto` (`journalctl -xeu mosquitto`, file permissions
   and SELinux labels), port 1883 in use, and a minimal configuration with an

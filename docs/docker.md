@@ -157,7 +157,9 @@ The API and the broker speak plain protocols, so their ports are published on
 `127.0.0.1` only. Before devices or browsers on other machines connect, put a
 reverse proxy that terminates TLS in front, and publish only the proxy. A
 minimal [Caddy](https://caddyserver.com/) configuration, as an example that
-has not been tested with this release:
+has not been tested with this release (the
+[deployment guide](deployment.md#tls-with-a-reverse-proxy) shows a fuller
+Caddy and nginx configuration for a server without containers):
 
 ```text
 debuglens.example.internal {

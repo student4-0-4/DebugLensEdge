@@ -59,7 +59,8 @@ export OTEL_SERVICE_NAME=telemetry-uplink
 exporters append `/v1/logs` to it. The service name becomes the events'
 component. Replace `127.0.0.1` with the API's address when the device is
 another machine, and put a TLS-terminating reverse proxy in front of the API
-before it leaves a trusted network (the API speaks plain HTTP).
+before it leaves a trusted network (the API speaks plain HTTP; see the
+[deployment guide](deployment.md#tls-with-a-reverse-proxy)).
 
 Do not set the `device.id` resource attribute to anything but the device's
 DebugLens id: records of a resource that names another device are rejected.
