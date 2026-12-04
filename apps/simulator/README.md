@@ -39,6 +39,15 @@ The simulator is part of the development environment (`uv sync
 uv run debuglens-simulator register --devices 3
 ```
 
+`register` adds devices that do not exist yet. When they do, for example
+because the token file was deleted, it stops at the first one with the API's
+message (`device 'sim-node-01' is already registered; use 'debuglens-api
+devices rotate sim-node-01' to issue a new token`). Register other devices
+with `--prefix`, or delete the old ones first with `uv run debuglens-api
+devices delete sim-node-01 --yes` (which permanently deletes their events and
+findings too). `devices rotate` issues a new token for one existing device; it
+prints the token but does not write the token file.
+
 Then, with the API running, start the devices; stop them with Ctrl+C, which
 lets the current interval finish and delivers what is still buffered:
 
@@ -74,6 +83,16 @@ then fails ten times, all in one trace, over the half hour that ends now:
 ```powershell
 $env:DEBUGLENS_TOKEN = uv run debuglens-api devices add gateway-01
 uv run debuglens-simulator story
+```
+
+`gateway-01` is registered only once. To tell the story again, for example
+in a new shell, issue it a new token instead: `devices add` refuses a device
+that exists and names the command (`device 'gateway-01' is already registered;
+use 'debuglens-api devices rotate gateway-01' to issue a new token`). The old
+token stops working.
+
+```powershell
+$env:DEBUGLENS_TOKEN = uv run debuglens-api devices rotate gateway-01
 ```
 
 With the example rules loaded (`DEBUGLENS_API_RULES_DIR=examples/rules`), the

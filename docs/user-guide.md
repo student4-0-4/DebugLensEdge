@@ -122,7 +122,10 @@ uv run debuglens-simulator story
 ```
 
 The first line registers `gateway-01` and keeps its token in
-`$env:DEBUGLENS_TOKEN` without showing it. Within a few seconds the example
+`$env:DEBUGLENS_TOKEN` without showing it. If `gateway-01` is registered
+already, from an earlier run, the command refuses and names
+`devices rotate gateway-01`: run `uv run debuglens-api devices rotate
+gateway-01` in its place to issue a new token. Within a few seconds the example
 rules record three findings (overheating, a burst of errors, and an unusual
 temperature), and correlation groups them into one incident with three
 hypotheses. Open **Incidents** in the dashboard, then the incident: it explains

@@ -206,6 +206,14 @@ The devices are probably registered already: run `debuglens-simulator run` with
 the existing file, or choose another file with `--tokens-file`. Delete the file
 only if you also delete or rotate its devices.
 
+**`device 'gateway-01' is already registered; use 'debuglens-api devices
+rotate gateway-01' to issue a new token`.** `devices add` registers a device
+once; the story's device usually exists from an earlier run. Issue a new token
+with `uv run debuglens-api devices rotate gateway-01` (the old one stops
+working). `register` stops with the same message when its devices exist:
+register others with `--prefix`, or delete the old ones with
+`devices delete <device-id> --yes`, which also deletes their events.
+
 **`story` asks for `DEBUGLENS_TOKEN`.** The story is told by `gateway-01`:
 register it with `uv run debuglens-api devices add gateway-01` and put its
 token in `$env:DEBUGLENS_TOKEN` (or pass `--tokens-file`).

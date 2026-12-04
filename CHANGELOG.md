@@ -396,6 +396,10 @@ are always listed here). Nothing has been released yet.
   `DEBUGLENS_API_URL`, read by the simulator and the examples, is not reported.
   The log record "detection rules not configured" and `rules check` without a
   directory say how to load the example rules (`examples/rules`).
+- The simulator's guide, the user guide, and the troubleshooting guide say what
+  to do when `gateway-01` or the simulated devices are registered already:
+  `devices rotate` issues a new token (the message of `devices add` names it),
+  `--prefix` registers other devices.
 
 ### Fixed
 
