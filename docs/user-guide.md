@@ -405,7 +405,9 @@ API contract.
 
 Empty lists say what they do and do not mean: no incidents does not mean that
 the devices are healthy, only that the loaded rules found nothing in the events
-that devices sent. The dashboard never shows sample data.
+that devices sent. An empty Incidents page also says when the API runs without
+detection rules (or with none enabled), and how the simulator's story produces
+an example incident. The dashboard never shows sample data.
 
 ## Using the API from PowerShell or bash
 

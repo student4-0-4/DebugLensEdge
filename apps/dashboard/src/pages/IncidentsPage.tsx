@@ -16,6 +16,8 @@ import {
   incidentsPath,
   parseDevices,
   parseIncidentPage,
+  parseRules,
+  RULES_PATH,
 } from '../features/operator-session/queryClient'
 import { RequireOperator } from '../features/operator-session/RequireOperator'
 import {
@@ -23,6 +25,7 @@ import {
   type IncidentFilters,
   type IncidentPage,
   type IncidentRecord,
+  type RuleList,
 } from '../features/operator-session/types'
 import { useOperatorRequest } from '../features/operator-session/useOperatorRequest'
 import { formatDateTime } from '../lib/format'
@@ -50,6 +53,7 @@ function IncidentBrowser() {
   const devices = useOperatorRequest(DEVICES_PATH, parseDevices, reloadKey)
   const path = incidentsPath(filters)
   const firstPage = useOperatorRequest(path, parseIncidentPage, reloadKey)
+  const rules = useOperatorRequest(RULES_PATH, parseRules, reloadKey)
 
   return (
     <div className="space-y-6">
@@ -77,6 +81,7 @@ function IncidentBrowser() {
             key={`${path}#${String(reloadKey)}`}
             firstPage={firstPage.data}
             filters={filters}
+            rules={rules.status === 'ready' ? rules.data : null}
           />
         ) : null}
       </Panel>
@@ -156,10 +161,12 @@ function FilterBar({ filters, deviceIds, onChange, onRefresh, refreshing }: Filt
 interface IncidentListProps {
   readonly firstPage: IncidentPage
   readonly filters: IncidentFilters
+  /** The loaded detection rules; `null` while they load or when they cannot be read. */
+  readonly rules: RuleList | null
 }
 
 /** The first page plus every page loaded with "Load more"; remounted when the filters change. */
-function IncidentList({ firstPage, filters }: IncidentListProps) {
+function IncidentList({ firstPage, filters, rules }: IncidentListProps) {
   const { session, fetchFn, expire } = useOperatorSession()
   const [later, setLater] = useState<readonly IncidentRecord[]>([])
   const [cursor, setCursor] = useState(firstPage.nextCursor)
@@ -189,19 +196,8 @@ function IncidentList({ firstPage, filters }: IncidentListProps) {
   }
 
   if (incidents.length === 0) {
-    return (
-      <div className="space-y-2 text-sm text-fg-muted">
-        <p>
-          No incidents match these filters. Incidents appear when the detection rules record
-          findings.
-        </p>
-        <p>
-          The absence of incidents here does <strong className="font-semibold text-fg">not</strong>{' '}
-          mean that your devices are healthy or secure: only the loaded rules are checked, on the
-          events that devices send.
-        </p>
-      </div>
-    )
+    const filtered = filters.deviceId !== undefined || filters.minSeverity !== undefined
+    return <NoIncidents rules={rules} filtered={filtered} />
   }
   return (
     <div className="space-y-4">
@@ -229,6 +225,60 @@ function IncidentList({ firstPage, filters }: IncidentListProps) {
         >
           {loading ? 'Loading…' : 'Load more'}
         </Button>
+      )}
+    </div>
+  )
+}
+
+interface NoIncidentsProps {
+  readonly rules: RuleList | null
+  readonly filtered: boolean
+}
+
+/** Why the list is empty, as far as the loaded rules tell, and how to see an example. */
+function NoIncidents({ rules, filtered }: NoIncidentsProps) {
+  const active =
+    rules === null
+      ? null
+      : rules.rules.filter((rule) => rule.enabled).length +
+        rules.anomalyDetectors.filter((detector) => detector.enabled).length
+  const rulesLink = (
+    <Link to="/rules" className="text-accent underline-offset-2 hover:underline">
+      Rules
+    </Link>
+  )
+  return (
+    <div className="space-y-2 text-sm text-fg-muted">
+      <p>
+        No incidents match these filters. Incidents appear when the detection rules record findings.
+      </p>
+      {rules !== null && !rules.configured ? (
+        <p>
+          <strong className="font-semibold text-fg">No detection rules are loaded</strong>, so the
+          API records no findings and no incidents. Start the API with{' '}
+          <code>DEBUGLENS_API_RULES_DIR</code> set to a directory of rule files, for example{' '}
+          <code>examples/rules</code>; the {rulesLink} page shows what is loaded.
+        </p>
+      ) : null}
+      {rules?.configured === true && active === 0 ? (
+        <p>
+          <strong className="font-semibold text-fg">
+            No detection rule or anomaly detector is enabled
+          </strong>
+          , so no findings are recorded. The {rulesLink} page lists the loaded rules.
+        </p>
+      ) : null}
+      <p>
+        The absence of incidents here does <strong className="font-semibold text-fg">not</strong>{' '}
+        mean that your devices are healthy or secure: only the loaded rules are checked, on the
+        events that devices send.
+      </p>
+      {filtered ? null : (
+        <p>
+          To see an example incident, let the simulator tell its story:{' '}
+          <code>uv run debuglens-simulator story</code> in the repository, with the example rules
+          loaded. The simulator&apos;s README explains the device token it needs.
+        </p>
       )}
     </div>
   )

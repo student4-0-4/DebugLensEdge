@@ -403,6 +403,12 @@ are always listed here). Nothing has been released yet.
   `ss` and `lsof` to find what uses a port); commands that are the same in both
   shells are shown once. The user guide's bash blocks were run in Git Bash on
   Windows, not on Linux or macOS.
+- The dashboard's Incidents page, when it has no incidents to show, says when
+  the API runs without detection rules (`rules_configured` of
+  `GET /api/v1/rules` is false) and how to load them (`DEBUGLENS_API_RULES_DIR`,
+  for example `examples/rules`), or that no rule or anomaly detector is
+  enabled; without filters it also names `debuglens-simulator story` for an
+  example incident. The HTTP contract is unchanged.
 - The troubleshooting guide has a section on Mosquitto on Fedora: a failing
   `systemctl start mosquitto` (`journalctl -xeu mosquitto`, file permissions
   and SELinux labels), port 1883 in use, and a minimal configuration with an

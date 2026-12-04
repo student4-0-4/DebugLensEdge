@@ -153,11 +153,29 @@ function capsuleResponse(): Response {
   })
 }
 
+const ENABLED_RULE = {
+  rule_id: 'health.overheating',
+  title: 'Overheating',
+  description: null,
+  severity: 'error',
+  enabled: true,
+  threshold: 1,
+  window_seconds: 60,
+  source: 'health.toml',
+  conditions: [{ field: 'name', operator: 'equals', value: 'sensor.temperature' }],
+  finding_count: 0,
+  last_finding_at: null,
+}
+
+const LOADED_RULES = { rules_configured: true, rules: [ENABLED_RULE], hypothesis_rules: [] }
+
 function incidentsApi(
   firstPage: unknown = { incidents: [incident(1), incident(2)], next_cursor: 'page-2' },
   capsule: () => Response = capsuleResponse,
+  rules: unknown = LOADED_RULES,
 ) {
   return routeFetch({
+    '/api/v1/rules': () => jsonResponse(rules),
     '/api/v1/devices': () => jsonResponse(DEVICES),
     '/api/v1/incidents': (url) => {
       if (url.searchParams.get('cursor') === 'page-2') {
@@ -237,6 +255,65 @@ describe('incidents', () => {
     )
   })
 
+  it('says when no detection rules are loaded', async () => {
+    const apiFetch = incidentsApi({ incidents: [], next_cursor: null }, capsuleResponse, {
+      rules_configured: false,
+      rules: [],
+      hypothesis_rules: [],
+    })
+    renderApp({ path: '/incidents', apiFetch, session: TEST_SESSION })
+
+    const message = await screen.findByText(/No detection rules are loaded/)
+    const paragraph = message.parentElement
+    expect(paragraph).toHaveTextContent(
+      'No detection rules are loaded, so the API records no findings and no incidents. Start the API with DEBUGLENS_API_RULES_DIR set to a directory of rule files, for example examples/rules; the Rules page shows what is loaded.',
+    )
+    expect(within(paragraph ?? document.body).getByRole('link', { name: 'Rules' })).toHaveAttribute(
+      'href',
+      '/rules',
+    )
+    expect(screen.getByText(/The absence of incidents here/)).toHaveTextContent(
+      'does not mean that your devices are healthy or secure',
+    )
+  })
+
+  it('says when no rule is enabled', async () => {
+    const apiFetch = incidentsApi({ incidents: [], next_cursor: null }, capsuleResponse, {
+      rules_configured: true,
+      rules: [{ ...ENABLED_RULE, enabled: false }],
+      hypothesis_rules: [],
+      anomaly_detectors: [],
+    })
+    renderApp({ path: '/incidents', apiFetch, session: TEST_SESSION })
+
+    expect(
+      await screen.findByText(/No detection rule or anomaly detector is enabled/),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/No detection rules are loaded/)).not.toBeInTheDocument()
+  })
+
+  it('says nothing about the rules when they are loaded and enabled', async () => {
+    const apiFetch = incidentsApi({ incidents: [], next_cursor: null })
+    renderApp({ path: '/incidents', apiFetch, session: TEST_SESSION })
+
+    await screen.findByText(/No incidents match these filters/)
+    await waitFor(() => {
+      expect(requestedUrls(apiFetch).some((url) => url.endsWith('/api/v1/rules'))).toBe(true)
+    })
+    expect(screen.queryByText(/No detection rules are loaded/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/is enabled/)).not.toBeInTheDocument()
+  })
+
+  it('suggests the simulator story for an empty list without filters', async () => {
+    const apiFetch = incidentsApi({ incidents: [], next_cursor: null })
+    renderApp({ path: '/incidents', apiFetch, session: TEST_SESSION })
+
+    const hint = await screen.findByText(/To see an example incident/)
+    expect(hint).toHaveTextContent(
+      'To see an example incident, let the simulator tell its story: uv run debuglens-simulator story in the repository, with the example rules loaded.',
+    )
+  })
+
   it('filters by device', async () => {
     const apiFetch = incidentsApi()
     const { user } = renderApp({ path: '/incidents', apiFetch, session: TEST_SESSION })
@@ -250,6 +327,7 @@ describe('incidents', () => {
 
     expect(await screen.findByText(/No incidents match these filters/)).toBeInTheDocument()
     expect(requestedUrls(apiFetch).some((url) => url.includes('device_id=gateway-01'))).toBe(true)
+    expect(screen.queryByText(/To see an example incident/)).not.toBeInTheDocument()
   })
 
   it('opens an incident with its hypotheses in words', async () => {
