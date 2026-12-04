@@ -423,6 +423,13 @@ are always listed here). Nothing has been released yet.
   with its security headers and forward `/api/`, and SELinux and firewalld
   steps for Fedora. The proxy configurations are marked as not tested: no
   Linux, Caddy, or nginx was available.
+- The deployment guide's systemd units for the API and the MQTT bridge: an
+  account for each, settings in `/etc/debuglens/*.env` readable only by root
+  and the service, `StateDirectory` for the API's data, sandboxing
+  (`ProtectSystem=strict`, `NoNewPrivileges`, and more), and restarts on
+  failure that stop at exit code 2 (invalid settings); management commands
+  run as the service's account through `systemd-run`. Not tested: no systemd
+  was available.
 - The troubleshooting guide has a section on Mosquitto on Fedora: a failing
   `systemctl start mosquitto` (`journalctl -xeu mosquitto`, file permissions
   and SELinux labels), port 1883 in use, and a minimal configuration with an

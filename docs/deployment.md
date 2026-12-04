@@ -58,6 +58,184 @@ pnpm build
 
 The build talks to the API on its own origin, which the proxy below provides.
 
+## Running the API and the bridge with systemd
+
+Each service runs under an account of its own that may write only what it
+needs: the API its data directory, the bridge nothing. Their settings live in
+files under `/etc/debuglens/` that only root and the service can read, because
+they may hold passwords.
+
+### Accounts, settings, and rules
+
+Create the accounts and the settings directory (not tested here):
+
+```bash
+sudo useradd --system --no-create-home --shell /usr/sbin/nologin debuglens
+sudo useradd --system --no-create-home --shell /usr/sbin/nologin debuglens-bridge
+sudo install -d -m 0755 /etc/debuglens
+sudo cp -r /opt/debuglens/app/examples/rules /etc/debuglens/rules
+sudo install -m 0640 -o root -g debuglens /dev/null /etc/debuglens/api.env
+sudo install -m 0640 -o root -g debuglens-bridge /dev/null /etc/debuglens/bridge.env
+sudo install -m 0640 -o root -g debuglens-bridge /dev/null /etc/debuglens/mqtt-bridge-tokens.toml
+```
+
+Copy your own rule files instead of the examples when you have them, and check
+them with `/opt/debuglens/app/.venv/bin/debuglens-api rules check
+/etc/debuglens/rules`. Then write the API's settings into
+`/etc/debuglens/api.env` (not tested here; `.env.example` lists every setting):
+
+```ini
+DEBUGLENS_API_ENVIRONMENT=production
+DEBUGLENS_API_HOST=127.0.0.1
+DEBUGLENS_API_PORT=8000
+DEBUGLENS_API_DATA_DIR=/var/lib/debuglens
+DEBUGLENS_API_RULES_DIR=/etc/debuglens/rules
+DEBUGLENS_API_LOG_FORMAT=json
+```
+
+For PostgreSQL, add `DEBUGLENS_API_POSTGRESQL_URL` (without the password) and
+`DEBUGLENS_API_POSTGRESQL_PASSWORD`; for AI analysis, the `DEBUGLENS_API_AI_*`
+settings of the [user guide](user-guide.md#ai-analysis-optional). The API warns
+in its log about `DEBUGLENS_API_*` names that are not settings, so check the
+log after the first start.
+
+The bridge's settings go into `/etc/debuglens/bridge.env`, and the device
+tokens into `/etc/debuglens/mqtt-bridge-tokens.toml` as the
+[MQTT bridge guide](../apps/mqtt-bridge/README.md#running) shows (not tested
+here):
+
+```ini
+DEBUGLENS_BRIDGE_TOKENS_FILE=/etc/debuglens/mqtt-bridge-tokens.toml
+DEBUGLENS_BRIDGE_API_URL=http://127.0.0.1:8000
+DEBUGLENS_BRIDGE_MQTT_HOST=127.0.0.1
+DEBUGLENS_BRIDGE_MQTT_USERNAME=debuglens-bridge
+DEBUGLENS_BRIDGE_MQTT_PASSWORD=<the bridge's broker password>
+DEBUGLENS_BRIDGE_LOG_FORMAT=json
+```
+
+systemd reads these files as they are: one `NAME=value` per line, no `export`,
+and quotes only around a whole value.
+
+### The API's unit
+
+`/etc/systemd/system/debuglens-api.service` (not tested here):
+
+```ini
+[Unit]
+Description=DebugLens Edge API
+Documentation=https://github.com/student4-0-4/DebugLensEdge/blob/main/docs/deployment.md
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=exec
+User=debuglens
+Group=debuglens
+EnvironmentFile=/etc/debuglens/api.env
+ExecStart=/opt/debuglens/app/.venv/bin/debuglens-api
+StateDirectory=debuglens
+StateDirectoryMode=0750
+WorkingDirectory=/var/lib/debuglens
+UMask=0077
+Restart=on-failure
+RestartSec=5s
+# Exit code 2: invalid settings or rule files; restarting cannot help.
+RestartPreventExitStatus=2
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target
+```
+
+`StateDirectory` creates `/var/lib/debuglens` for the `debuglens` account, and
+`ProtectSystem=strict` leaves it the only directory the API may write. With a
+PostgreSQL server on the same machine, add `postgresql.service` to `Wants=` and
+`After=`. The exit codes decide the restarts: `debuglens-api` exits with 2 for
+invalid settings or rule files, which a restart does not fix, and with 1 when
+its port is in use, which a later restart may fix.
+
+### The bridge's unit
+
+`/etc/systemd/system/debuglens-mqtt-bridge.service` (not tested here):
+
+```ini
+[Unit]
+Description=DebugLens Edge MQTT bridge
+Documentation=https://github.com/student4-0-4/DebugLensEdge/blob/main/apps/mqtt-bridge/README.md
+Wants=network-online.target
+After=network-online.target debuglens-api.service mosquitto.service
+
+[Service]
+Type=exec
+User=debuglens-bridge
+Group=debuglens-bridge
+EnvironmentFile=/etc/debuglens/bridge.env
+ExecStart=/opt/debuglens/app/.venv/bin/debuglens-mqtt-bridge
+UMask=0077
+Restart=on-failure
+RestartSec=5s
+# Exit code 2: invalid settings or token file; restarting cannot help.
+RestartPreventExitStatus=2
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target
+```
+
+The bridge stops cleanly on SIGTERM, which `systemctl stop` sends, and reads
+its token file only at startup: restart it after changing the file. `After=`
+only orders the start; the bridge waits for the broker and the API by itself.
+
+### Starting, logs, and commands
+
+Check the units, start them, and follow their logs (not tested here):
+
+```bash
+sudo systemd-analyze verify /etc/systemd/system/debuglens-api.service /etc/systemd/system/debuglens-mqtt-bridge.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now debuglens-api.service
+sudo systemctl enable --now debuglens-mqtt-bridge.service
+systemctl status debuglens-api.service
+sudo journalctl -u debuglens-api.service -f
+```
+
+The management commands must use the same settings and data as the service, so
+run them as its account with its settings file, for example to add the first
+administrator (not tested here):
+
+```bash
+sudo systemd-run --pipe --wait --quiet -p User=debuglens -p EnvironmentFile=/etc/debuglens/api.env /opt/debuglens/app/.venv/bin/debuglens-api operators add alice --role admin
+```
+
+The command prints the operator's token once. The audit log records the
+account that ran the command, here `debuglens`. Devices
+(`devices add <device-id>`) and the audit log (`audit list`) work the same way.
+
+To upgrade, stop the services, update the checkout (`git pull`), run the `uv
+sync` and dashboard build commands of [Install](#install) again, and start the
+services. Back up `/var/lib/debuglens` first, while the API is stopped: the
+database and its `-wal` and `-shm` files belong together.
+
 ## TLS with a reverse proxy
 
 The proxy listens on port 443, forwards `/api/` to `127.0.0.1:8000`, and
