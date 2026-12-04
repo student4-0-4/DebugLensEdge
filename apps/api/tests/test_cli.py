@@ -1,5 +1,6 @@
 """The ``debuglens-api`` command-line entry point."""
 
+import logging
 import socket
 import subprocess
 import sys
@@ -136,3 +137,66 @@ def test_module_entry_point_reports_the_version() -> None:
 
     assert completed.returncode == 0, completed.stderr
     assert completed.stdout.strip() == f"debuglens-api {debuglens_api.__version__}"
+
+
+def test_unknown_variables_are_logged_at_startup_by_name_only(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    uvicorn_calls: list[tuple[str, dict[str, Any]]],
+) -> None:
+    monkeypatch.setenv("DEBUGLENS_API_RULES_IR", "examples/rules")
+    monkeypatch.setenv("DEBUGLENS_API_AI_ANTHROPIC_KEY", "secret-looking-value")
+
+    with caplog.at_level(logging.WARNING, logger="debuglens_api.cli"):
+        assert main([]) == 0
+
+    [warning] = [r for r in caplog.records if r.name == "debuglens_api.cli"]
+    assert warning.getMessage() == (
+        "unknown DEBUGLENS_API_* variables are ignored; check their spelling"
+    )
+    assert warning.__dict__["variables"] == [
+        "DEBUGLENS_API_AI_ANTHROPIC_KEY",
+        "DEBUGLENS_API_RULES_IR",
+    ]
+    assert "secret-looking-value" not in str([r.__dict__ for r in caplog.records])
+    assert len(uvicorn_calls) == 1
+
+
+@pytest.mark.usefixtures("uvicorn_calls")
+def test_no_warning_without_unknown_variables(caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level(logging.WARNING, logger="debuglens_api.cli"):
+        assert main([]) == 0
+
+    assert [r for r in caplog.records if r.levelno >= logging.WARNING] == []
+
+
+def test_commands_warn_about_unknown_variables_on_stderr(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("DEBUGLENS_API_DATA_DIRECTORY", "elsewhere")
+
+    assert main(["devices", "list"]) == 0
+
+    err = capsys.readouterr().err
+    assert (
+        "warning: unknown variables are ignored; check their spelling (.env.example lists "
+        "every setting): DEBUGLENS_API_DATA_DIRECTORY\n"
+    ) in err
+    assert "elsewhere" not in err
+
+
+def test_a_misspelled_name_is_named_next_to_the_configuration_error(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    uvicorn_calls: list[tuple[str, dict[str, Any]]],
+) -> None:
+    monkeypatch.setenv("DEBUGLENS_API_AI_MODEL", "llama3.2")
+    monkeypatch.setenv("DEBUGLENS_API_AI_PROVIDR", "ollama")
+
+    assert main([]) == 2
+
+    err = capsys.readouterr().err
+    assert "Invalid DebugLens API configuration:" in err
+    assert "check their spelling" in err
+    assert err.rstrip().endswith("DEBUGLENS_API_AI_PROVIDR")
+    assert uvicorn_calls == []

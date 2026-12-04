@@ -219,7 +219,10 @@ async def _start_analyses(
 
 def _log_rules(rules: RuleSet) -> None:
     if rules.directory is None:
-        logger.info("detection rules not configured; no rules are evaluated")
+        logger.info(
+            "detection rules not configured; no rules are evaluated. Set "
+            "DEBUGLENS_API_RULES_DIR to a directory of rule files, for example examples/rules"
+        )
         return
     logger.info(
         "detection rules loaded",

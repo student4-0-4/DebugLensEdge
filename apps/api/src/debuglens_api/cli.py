@@ -25,7 +25,12 @@ from debuglens_api.access import ROLES
 from debuglens_api.ai.factory import ProviderConfigurationError, open_provider
 from debuglens_api.audit import clean_name, details_text, entry_json
 from debuglens_api.capsule.verify import CapsuleCheck, verify_capsule
-from debuglens_api.config import Settings, format_validation_error, get_settings
+from debuglens_api.config import (
+    Settings,
+    format_validation_error,
+    get_settings,
+    unknown_variables,
+)
 from debuglens_api.devices import (
     delete_device,
     register_device,
@@ -351,23 +356,39 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "capsule":
         return _verify_capsule(args.file)  # needs no settings: it reads only the file
 
+    unknown = unknown_variables()
     try:
         settings = get_settings()
     except ValidationError as error:
         sys.stderr.write(format_validation_error(error) + "\n")
+        _warn_about_unknown_variables(unknown)  # a misspelled name may explain the error
         return 2
 
     if args.command is not None:
+        _warn_about_unknown_variables(unknown)
         if args.host is not None or args.port is not None or args.reload:
             parser.error("--host, --port, and --reload only apply when running the server")
         if args.command == "rules":
             directory: Path | None = args.directory or settings.rules_dir
             return _check_rules(directory)
         return _run_store_command(args, settings)
-    return _serve(parser, args, settings)
+    return _serve(parser, args, settings, unknown)
 
 
-def _serve(parser: argparse.ArgumentParser, args: argparse.Namespace, settings: Settings) -> int:
+def _warn_about_unknown_variables(names: Sequence[str]) -> None:
+    if names:
+        sys.stderr.write(
+            "warning: unknown variables are ignored; check their spelling (.env.example lists "
+            f"every setting): {', '.join(names)}\n"
+        )
+
+
+def _serve(
+    parser: argparse.ArgumentParser,
+    args: argparse.Namespace,
+    settings: Settings,
+    unknown: Sequence[str],
+) -> int:
     if args.reload and settings.environment != "development":
         parser.error("--reload is only allowed when DEBUGLENS_API_ENVIRONMENT=development")
     port: int = settings.port if args.port is None else args.port
@@ -391,6 +412,11 @@ def _serve(parser: argparse.ArgumentParser, args: argparse.Namespace, settings: 
         return 1
 
     configure_logging(level=settings.log_level, log_format=settings.log_format)
+    if unknown:
+        logger.warning(
+            "unknown DEBUGLENS_API_* variables are ignored; check their spelling",
+            extra={"variables": list(unknown)},
+        )
     logger.info(
         "starting API server",
         extra={
@@ -551,7 +577,8 @@ def _check_rules(directory: Path | None) -> int:
     if directory is None:
         sys.stderr.write(
             "No rules directory is configured (DEBUGLENS_API_RULES_DIR): the API evaluates "
-            "no rules.\n"
+            "no rules. Set DEBUGLENS_API_RULES_DIR to a directory of rule files, for example "
+            "examples/rules.\n"
         )
         return 0
     sys.stderr.write(f"Rules directory: {directory.resolve()}\n")

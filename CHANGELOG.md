@@ -388,6 +388,14 @@ are always listed here). Nothing has been released yet.
   unreachable API, and every page on a phone and a desktop. Locally they use
   the installed Microsoft Edge; the new `CI (end-to-end)` workflow runs them
   with Playwright's Chromium.
+- `debuglens-api` warns about `DEBUGLENS_API_*` variables, in the environment
+  or in `.env`, that are not settings of the API: Settings ignores them, so a
+  misspelled name (for example `DEBUGLENS_API_RULES_IR`) silently kept the
+  default. The server logs the names at startup, and the management commands
+  print them, also next to a configuration error; values are never shown.
+  `DEBUGLENS_API_URL`, read by the simulator and the examples, is not reported.
+  The log record "detection rules not configured" and `rules check` without a
+  directory say how to load the example rules (`examples/rules`).
 
 ### Fixed
 

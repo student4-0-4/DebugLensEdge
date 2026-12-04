@@ -55,6 +55,21 @@ reserved the port (`netsh interface ipv4 show excludedportrange protocol=tcp`
 lists the reserved ranges) or that another program uses it exclusively;
 `permission denied for port ...` on Linux and macOS means a port below 1024.
 
+**`unknown DEBUGLENS_API_* variables are ignored; check their spelling`.** A
+variable in the environment or in `.env` has the API's prefix but is not one
+of its settings, so the API ignores it and keeps that setting's default. The
+warning names the variables (never their values): compare them with
+`.env.example`. For example, `DEBUGLENS_API_RULES_IR` instead of
+`DEBUGLENS_API_RULES_DIR` leaves the detection rules unloaded. The management
+commands (`devices`, `operators`, `audit`, `rules`) print the same warning.
+`DEBUGLENS_API_URL` belongs to the simulator and the examples and is not
+reported.
+
+**`detection rules not configured; no rules are evaluated`.** Not an error:
+without `DEBUGLENS_API_RULES_DIR`, the API stores events but records no
+findings or incidents. Set it to a directory of rule files, for example
+`examples/rules`, and restart the API.
+
 **The API does not start: `cannot open the database` or `schema version`.**
 The data directory must be writable (`DEBUGLENS_API_DATA_DIR`). A database
 created by a newer version of `debuglens-api` is refused rather than changed:
@@ -196,7 +211,10 @@ register it with `uv run debuglens-api devices add gateway-01` and put its
 token in `$env:DEBUGLENS_TOKEN` (or pass `--tokens-file`).
 
 **No incident appears after the story.** The API needs the example rules:
-start it with `DEBUGLENS_API_RULES_DIR=examples/rules`.
+start it with `DEBUGLENS_API_RULES_DIR=examples/rules`. Its log at startup
+says `detection rules loaded` with the number of rules, or `detection rules
+not configured`; a warning about unknown `DEBUGLENS_API_*` variables points
+at a misspelled name.
 
 ## End-to-end tests
 

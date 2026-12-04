@@ -445,7 +445,13 @@ All settings come from environment variables prefixed with `DEBUGLENS_API_`
 | `DEBUGLENS_API_AI_ALLOW_INSECURE`    | `false`: provider URLs on other machines need HTTPS |
 
 Invalid configuration stops the server at startup with a message naming the
-offending variable. Wildcard CORS origins are always rejected.
+offending variable. Wildcard CORS origins are always rejected. Variables with
+the `DEBUGLENS_API_` prefix that are not settings, usually misspellings such as
+`DEBUGLENS_API_RULES_IR`, are ignored: the server's log and every command name
+them in a warning, without their values. `DEBUGLENS_API_URL`, which the
+simulator and the examples read, is not reported. A port that another program
+already uses stops `debuglens-api` before the server starts, with exit code `1`
+and the command that finds that program.
 
 ## Logging
 

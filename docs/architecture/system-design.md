@@ -56,7 +56,7 @@ evidence, run analysis, and serve results to the dashboard.
 | Module                     | Purpose                                                                                     |
 | -------------------------- | ------------------------------------------------------------------------------------------- |
 | `app.py`                   | `create_app(settings)` factory: routers, CORS, request logging, problem details, telemetry opt-out; loads the rule files, opens the store and the AI provider at startup, starts rule evaluation, correlation, retention, and the AI analysis worker, and creates the rate limiter. |
-| `config.py`                | `Settings` (pydantic-settings): `DEBUGLENS_API_*` variables, validation, CORS rules.        |
+| `config.py`                | `Settings` (pydantic-settings): `DEBUGLENS_API_*` variables, validation, CORS rules; the names of prefixed variables that are not settings, for a warning. |
 | `logging_config.py`        | Structured logging (JSON or console) to stdout; routes uvicorn logs; disables access log.   |
 | `middleware.py`            | `RequestLoggingMiddleware`: one record per request without addresses or query strings; `ApiCorsMiddleware`: `GET` everywhere, `POST` only where AI analyses are requested. |
 | `problems.py`              | RFC 9457 problem details for every error; never echoes input or internals.                  |

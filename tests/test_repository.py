@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from debuglens_api.config import ENV_PREFIX, Settings
+from debuglens_api.config import CLIENT_VARIABLES, ENV_PREFIX, Settings
 from debuglens_mqtt_bridge.config import ENV_PREFIX as BRIDGE_ENV_PREFIX
 from debuglens_mqtt_bridge.config import BridgeSettings
 
@@ -38,6 +38,30 @@ def test_every_bridge_setting_is_documented_in_env_example() -> None:
 
 def test_env_example_documents_the_dashboard_api_base_url() -> None:
     assert "VITE_DEBUGLENS_API_BASE_URL" in _documented_variables()
+
+
+_API_VARIABLE = re.compile(r"(?<![A-Za-z0-9_])DEBUGLENS_API_[A-Z0-9_]*[A-Z0-9](?![A-Za-z0-9_])")
+_MISSPELLED_EXAMPLES = frozenset({"DEBUGLENS_API_RULES_IR"})
+"""Names that the documentation shows as misspellings, on purpose."""
+
+
+def test_api_variables_in_the_documentation_are_known_to_the_api() -> None:
+    # debuglens-api warns about DEBUGLENS_API_* variables that are not its
+    # settings (config.unknown_variables), so no name that the documentation
+    # tells people to set may cause that warning.
+    known = {f"{ENV_PREFIX}{name.upper()}" for name in Settings.model_fields}
+    known |= CLIENT_VARIABLES | _MISSPELLED_EXAMPLES
+    documents = [path for path in _tracked_files() if path.endswith((".md", ".env.example"))]
+
+    mentioned = {
+        (path, name)
+        for path in documents
+        for name in _API_VARIABLE.findall((REPOSITORY_ROOT / path).read_text(encoding="utf-8"))
+    }
+
+    assert ("docs/development.md", "DEBUGLENS_API_RULES_DIR") in mentioned
+    assert ("README.md", "VITE_DEBUGLENS_API_BASE_URL") not in mentioned
+    assert {f"{path}: {name}" for path, name in mentioned if name not in known} == set()
 
 
 @pytest.mark.parametrize(

@@ -6,10 +6,12 @@ import pytest
 from pydantic import ValidationError
 
 from debuglens_api.config import (
+    CLIENT_VARIABLES,
     DEVELOPMENT_CORS_ALLOWED_ORIGINS,
     Settings,
     format_validation_error,
     normalize_cors_origin,
+    unknown_variables,
 )
 
 
@@ -229,3 +231,29 @@ def test_postgresql_options_need_a_postgresql_url(field: str, value: object) -> 
     assert "only apply together with DEBUGLENS_API_POSTGRESQL_URL" in message
     assert message.splitlines()[1].startswith("  settings: ")
     assert "password-canary" not in message
+
+
+def test_misspelled_variables_are_named_from_the_environment_and_env_file(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("DEBUGLENS_API_RULES_IR", "examples/rules")
+    lines = ["DEBUGLENS_API_PORT=8001", "debuglens_api_data_dri=data", "OTHER=1"]
+    (tmp_path / ".env").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    assert unknown_variables() == ["DEBUGLENS_API_DATA_DRI", "DEBUGLENS_API_RULES_IR"]
+
+
+def test_settings_and_variables_of_other_programs_are_not_reported(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DEBUGLENS_API_PORT", "8001")
+    monkeypatch.setenv("DEBUGLENS_API_AI_ANTHROPIC_API_KEY", "not-a-real-key")
+    monkeypatch.setenv("DEBUGLENS_API_URL", "http://127.0.0.1:8001")  # the simulator's
+    monkeypatch.setenv("VITE_DEBUGLENS_API_BASE_URL", "http://127.0.0.1:8001")
+    monkeypatch.setenv("DEBUGLENS_BRIDGE_TOKENS_FILE", "tokens.toml")
+
+    assert unknown_variables() == []
+    assert set(CLIENT_VARIABLES).isdisjoint(
+        f"DEBUGLENS_API_{name.upper()}" for name in Settings.model_fields
+    )

@@ -1,11 +1,15 @@
 """``debuglens-api rules check``, and refusing to serve with invalid rule files (ADR-012)."""
 
+import logging
 from pathlib import Path
 
 import pytest
 import uvicorn
+from fastapi.testclient import TestClient
 
+from debuglens_api.app import create_app
 from debuglens_api.cli import main
+from debuglens_api.config import Settings
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
 EXAMPLE_RULES = REPOSITORY_ROOT / "examples" / "rules"
@@ -113,6 +117,7 @@ def test_without_a_rules_directory_there_is_nothing_to_check(
 
     assert (code, out) == (0, "")
     assert "No rules directory is configured (DEBUGLENS_API_RULES_DIR)" in err
+    assert "for example examples/rules" in err
 
 
 def test_an_empty_directory_has_no_rules(
@@ -160,4 +165,20 @@ def test_the_server_refuses_to_start_with_invalid_rules(
     assert (
         "bad.toml: rules: must hold at least one [[rules]], [[hypotheses]], or [[anomalies]] table"
         in err
+    )
+
+
+def test_the_api_says_how_to_load_rules_when_none_are_configured(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with (
+        caplog.at_level(logging.INFO, logger="debuglens_api.app"),
+        TestClient(create_app(Settings())),
+    ):
+        pass
+
+    [record] = [r for r in caplog.records if "detection rules not configured" in r.getMessage()]
+    assert record.getMessage() == (
+        "detection rules not configured; no rules are evaluated. Set DEBUGLENS_API_RULES_DIR "
+        "to a directory of rule files, for example examples/rules"
     )

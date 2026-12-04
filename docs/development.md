@@ -309,6 +309,9 @@ use the workspace's own `pnpm` installation.
 The API reads `.env` from its working directory; the dashboard reads the
 repository-root `.env` (Vite `envDir`). Starting both from the repository root
 lets one file configure both.
+The API ignores `DEBUGLENS_API_*` variables that are not its settings and
+warns about them by name at startup, so check a misspelled name first when a
+setting seems to have no effect.
 
 Setting a variable for one command:
 

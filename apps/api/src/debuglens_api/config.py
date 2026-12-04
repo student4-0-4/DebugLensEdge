@@ -12,11 +12,24 @@ from typing import Annotated, Final, Literal, Self
 from urllib.parse import parse_qsl, urlsplit
 
 from pydantic import Field, SecretStr, ValidationError, field_validator, model_validator
-from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+from pydantic_settings import (
+    BaseSettings,
+    DotEnvSettingsSource,
+    EnvSettingsSource,
+    NoDecode,
+    SettingsConfigDict,
+)
 
 from debuglens import EventKind
 
 ENV_PREFIX: Final = "DEBUGLENS_API_"
+
+CLIENT_VARIABLES: Final = frozenset({"DEBUGLENS_API_URL"})
+"""Variables with the API's prefix that other programs read, not the API.
+
+The simulator and the examples find the API through ``DEBUGLENS_API_URL``, so
+it is often set in the shell that starts the API too.
+"""
 
 Environment = Literal["development", "production"]
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
@@ -451,3 +464,25 @@ def format_validation_error(error: ValidationError) -> str:
 def get_settings() -> Settings:
     """Load settings from the environment once per process."""
     return Settings()
+
+
+def unknown_variables() -> list[str]:
+    """Name the ``DEBUGLENS_API_*`` variables that are not settings of the API.
+
+    Settings ignores variables it does not know, in the environment and in
+    ``.env`` alike, so a misspelled name leaves its setting at the default
+    without a word. The names are read through the same pydantic-settings
+    sources as Settings, compared without regard to case as Settings compares
+    them, and :data:`CLIENT_VARIABLES` are not reported.
+
+    Returns:
+        The unknown names in capitals, sorted; never their values, which may be
+        secrets.
+    """
+    known = {f"{ENV_PREFIX}{name}".lower() for name in Settings.model_fields}
+    known.update(name.lower() for name in CLIENT_VARIABLES)
+    prefix = ENV_PREFIX.lower()
+    names: set[str] = set()
+    for source in (EnvSettingsSource(Settings), DotEnvSettingsSource(Settings)):
+        names.update(name.lower() for name in source.env_vars)
+    return sorted(name.upper() for name in names if name.startswith(prefix) and name not in known)
