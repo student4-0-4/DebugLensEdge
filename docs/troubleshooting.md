@@ -1,8 +1,8 @@
 # Troubleshooting
 
 Problems that come up when installing, running, and using DebugLens Edge, with
-their usual causes. Commands are for PowerShell and run from the repository
-root. If a problem is not listed here, the API's log (the window where
+their usual causes. Commands run from the repository root; where PowerShell
+(Windows) and bash (Linux, macOS) differ, both are shown. If a problem is not listed here, the API's log (the window where
 `uv run debuglens-api` runs) usually names the cause; it never contains
 tokens or event content, so it can be shared when asking for help
 ([SUPPORT.md](../SUPPORT.md)).
@@ -35,6 +35,14 @@ process, or run the dashboard on another port and add that origin to
 Get-NetTCPConnection -LocalPort 8000 -State Listen | Select-Object LocalAddress, LocalPort, OwningProcess
 Get-Process -Id (Get-NetTCPConnection -LocalPort 8000 -State Listen).OwningProcess
 ```
+
+```bash
+ss -ltnp | grep ':8000 '                  # Linux; sudo shows other users' programs
+lsof -nP -iTCP:8000 -sTCP:LISTEN          # macOS (and Linux with lsof)
+```
+
+The bash commands are not tested here: this guide was checked on Windows,
+which has neither `ss` nor `lsof`.
 
 ## Starting the API
 
@@ -216,7 +224,9 @@ register others with `--prefix`, or delete the old ones with
 
 **`story` asks for `DEBUGLENS_TOKEN`.** The story is told by `gateway-01`:
 register it with `uv run debuglens-api devices add gateway-01` and put its
-token in `$env:DEBUGLENS_TOKEN` (or pass `--tokens-file`).
+token in `DEBUGLENS_TOKEN`: `$env:DEBUGLENS_TOKEN = uv run debuglens-api
+devices add gateway-01` in PowerShell, `export DEBUGLENS_TOKEN="$(uv run
+debuglens-api devices add gateway-01)"` in bash (or pass `--tokens-file`).
 
 **No incident appears after the story.** The API needs the example rules:
 start it with `DEBUGLENS_API_RULES_DIR=examples/rules`. Its log at startup
@@ -230,7 +240,8 @@ at a misspelled name.
 Microsoft Edge unless `DEBUGLENS_E2E_BROWSER=chromium`. Without Edge, install
 Playwright's Chromium once
 (`pnpm --filter @debuglens/dashboard exec playwright install chromium`) and set
-`$env:DEBUGLENS_E2E_BROWSER = 'chromium'`.
+`DEBUGLENS_E2E_BROWSER=chromium` (`$env:DEBUGLENS_E2E_BROWSER = 'chromium'` in
+PowerShell, `export DEBUGLENS_E2E_BROWSER=chromium` in bash).
 
 **A server of the tests does not start, or a port is in use.** The tests start
 their own API on port 8787 and dashboard on 5187, and never reuse running

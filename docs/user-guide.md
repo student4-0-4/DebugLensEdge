@@ -3,14 +3,16 @@
 This guide walks through DebugLens Edge from a first run to daily use: running
 the API and the dashboard, managing operators and devices, sending events,
 investigating incidents, sharing them as Incident Capsules, and keeping the
-installation healthy. Commands are written for PowerShell (Windows PowerShell
-5.1 and PowerShell 7) and run from the repository root. On Linux and macOS,
-the `uv` and `pnpm` commands are the same; replace `$env:NAME = 'value'` with
-`export NAME=value`.
+installation healthy. Commands run from the repository root. Where PowerShell
+(Windows PowerShell 5.1 and PowerShell 7) and bash (Linux and macOS; zsh works
+the same) differ, a PowerShell block is followed by its bash block; commands
+that are the same in both shells are shown once.
 
 Every PowerShell command in this guide was run against a real API on Windows
 before the release, except where a section says otherwise (for example, the
-AI providers and PostgreSQL, which need software that was not installed).
+AI providers and PostgreSQL, which need software that was not installed). The
+bash blocks were run the same way in Git Bash on Windows, with curl, Python,
+`sha256sum`, and `unzip`; they were not run on Linux or macOS.
 
 **Contents**
 
@@ -24,7 +26,7 @@ AI providers and PostgreSQL, which need software that was not installed).
 8. [Sending events](#sending-events)
 9. [Detection rules and anomaly detectors](#detection-rules-and-anomaly-detectors)
 10. [Investigating in the dashboard](#investigating-in-the-dashboard)
-11. [Using the API from PowerShell](#using-the-api-from-powershell)
+11. [Using the API from PowerShell or bash](#using-the-api-from-powershell-or-bash)
 12. [Incident Capsules](#incident-capsules)
 13. [AI analysis (optional)](#ai-analysis-optional)
 14. [The audit log](#the-audit-log)
@@ -54,7 +56,7 @@ You need Git, [uv](https://docs.astral.sh/uv/) 0.13 or later, Node.js 24 LTS
 by itself. On Windows, the [Windows guide](windows.md) shows how to install
 them.
 
-```powershell
+```shell
 git clone https://github.com/student4-0-4/DebugLensEdge.git debuglens-edge
 cd debuglens-edge
 uv sync --all-packages
@@ -67,37 +69,62 @@ run while testing this guide.)
 
 ## Quick start: from nothing to an incident
 
-This takes about ten minutes and uses three PowerShell windows, all in the
-repository root. The simulator plays the devices, so no hardware is needed.
+This takes about ten minutes and uses three terminal windows (PowerShell on
+Windows, bash or another shell on Linux and macOS), all in the repository
+root. The simulator plays the devices, so no hardware is needed.
 
 **Window 1: the API.** Start it with the example detection rules:
 
 ```powershell
+# PowerShell (Windows)
 $env:DEBUGLENS_API_RULES_DIR = 'examples/rules'
 uv run debuglens-api
 ```
 
+```bash
+# bash (Linux, macOS)
+export DEBUGLENS_API_RULES_DIR=examples/rules
+uv run debuglens-api
+```
+
 It listens on `http://127.0.0.1:8000`, on this machine only, and keeps its
-database in `data\`. Leave it running; `Ctrl+C` stops it.
+database in the `data` directory. Leave it running; `Ctrl+C` stops it.
 
 **Window 2: an operator.** Check that the API answers, then register an
 administrator. The command prints the operator's token once: copy it.
 
 ```powershell
+# PowerShell (Windows)
 Invoke-RestMethod http://127.0.0.1:8000/api/v1/health/ready
 uv run debuglens-api operators add alice --role admin
 ```
 
-The first command answers `status: ready` when the API and its database work.
-Keep the token in this window for the API calls later in this guide:
+```bash
+# bash (Linux, macOS)
+curl -sS http://127.0.0.1:8000/api/v1/health/ready
+uv run debuglens-api operators add alice --role admin
+```
+
+The first command answers `status: ready` (`"status":"ready"` in bash) when
+the API and its database work. Keep the token in this window for the API calls
+later in this guide:
 
 ```powershell
+# PowerShell (Windows)
 $env:DEBUGLENS_OPERATOR_TOKEN = '<the token printed above>'
 ```
 
+```bash
+# bash (Linux, macOS)
+read -rs DEBUGLENS_OPERATOR_TOKEN && export DEBUGLENS_OPERATOR_TOKEN
+```
+
+In bash, `read -rs` waits for you to paste the token and press Enter; it shows
+the token nowhere and keeps it out of the shell's history.
+
 **Window 3: the dashboard.**
 
-```powershell
+```shell
 pnpm dev
 ```
 
@@ -107,7 +134,7 @@ dashboard keeps it in this browser tab only.
 **Window 2 again: simulated devices.** Register three simulated devices and let
 them send readings, logs, logins, and the occasional problem for a minute:
 
-```powershell
+```shell
 uv run debuglens-simulator register --devices 3
 uv run debuglens-simulator run --devices 3 --duration 60
 ```
@@ -117,12 +144,19 @@ file private; Git ignores it). Then let one gateway tell a short incident: its
 cooling fan stalls, it overheats, and its application starts failing.
 
 ```powershell
+# PowerShell (Windows)
 $env:DEBUGLENS_TOKEN = uv run debuglens-api devices add gateway-01
 uv run debuglens-simulator story
 ```
 
-The first line registers `gateway-01` and keeps its token in
-`$env:DEBUGLENS_TOKEN` without showing it. If `gateway-01` is registered
+```bash
+# bash (Linux, macOS)
+export DEBUGLENS_TOKEN="$(uv run debuglens-api devices add gateway-01)"
+uv run debuglens-simulator story
+```
+
+The first line registers `gateway-01` and keeps its token in the variable
+`DEBUGLENS_TOKEN` without showing it. If `gateway-01` is registered
 already, from an earlier run, the command refuses and names
 `devices rotate gateway-01`: run `uv run debuglens-api devices rotate
 gateway-01` in its place to issue a new token. Within a few seconds the example
@@ -171,12 +205,21 @@ documents every setting. The most common ones:
 For example, to keep the database elsewhere and listen on another port:
 
 ```powershell
+# PowerShell (Windows)
 $env:DEBUGLENS_API_DATA_DIR = "$HOME\debuglens-data"
 $env:DEBUGLENS_API_PORT = '8100'
 uv run debuglens-api
 ```
 
-Variables set with `$env:` last until the PowerShell window closes. The
+```bash
+# bash (Linux, macOS)
+export DEBUGLENS_API_DATA_DIR="$HOME/debuglens-data"
+export DEBUGLENS_API_PORT=8100
+uv run debuglens-api
+```
+
+Variables set with `$env:` (PowerShell) or `export` (bash) last until the
+window closes. The
 commands that manage devices and operators read the same settings: run them
 with the same `DEBUGLENS_API_DATA_DIR` (or from the same directory) as the
 server, or they work on another database.
@@ -187,8 +230,16 @@ support in a repository checkout; an installation from the wheel needs
 `debuglens-api[postgresql]`.
 
 ```powershell
+# PowerShell (Windows)
 $env:DEBUGLENS_API_POSTGRESQL_URL = 'postgresql://debuglens@db.example.internal/debuglens'
 $env:DEBUGLENS_API_POSTGRESQL_PASSWORD = '<password>'
+uv run debuglens-api
+```
+
+```bash
+# bash (Linux, macOS)
+export DEBUGLENS_API_POSTGRESQL_URL='postgresql://debuglens@db.example.internal/debuglens'
+export DEBUGLENS_API_POSTGRESQL_PASSWORD='<password>'
 uv run debuglens-api
 ```
 
@@ -210,7 +261,7 @@ describes.
 
 Every role reads all stored data. Operators are managed on the API host only:
 
-```powershell
+```shell
 uv run debuglens-api operators add bob                   # a viewer
 uv run debuglens-api operators set-role bob responder
 uv run debuglens-api operators list
@@ -225,7 +276,7 @@ rotated or revoked, the dashboard signs the operator out at its next request.
 
 ## Devices and their tokens
 
-```powershell
+```shell
 uv run debuglens-api devices add greenhouse-node-07      # prints the device's token once
 uv run debuglens-api devices list
 uv run debuglens-api devices rotate greenhouse-node-07   # a new token; the old one stops working
@@ -247,13 +298,21 @@ addresses), buffers, and delivers events with retries. The example sends a few
 events from one device:
 
 ```powershell
+# PowerShell (Windows)
 $env:DEBUGLENS_DEVICE_ID = 'greenhouse-node-07'
 $env:DEBUGLENS_TOKEN = uv run debuglens-api devices add greenhouse-node-07
 uv run python examples/sdk/send_events.py
 ```
 
-With `$env:DEBUGLENS_BUFFER_FILE = 'buffer.sqlite3'`, undelivered events wait in
-that file across restarts. The [SDK guide](../packages/python-sdk/README.md)
+```bash
+# bash (Linux, macOS)
+export DEBUGLENS_DEVICE_ID=greenhouse-node-07
+export DEBUGLENS_TOKEN="$(uv run debuglens-api devices add greenhouse-node-07)"
+uv run python examples/sdk/send_events.py
+```
+
+With `DEBUGLENS_BUFFER_FILE` set to a file name, for example `buffer.sqlite3`,
+undelivered events wait in that file across restarts. The [SDK guide](../packages/python-sdk/README.md)
 covers the API in detail.
 
 **Over HTTP, without the SDK.** Any HTTP client can send a batch of 1 to 100
@@ -262,6 +321,7 @@ events to `POST /api/v1/events`. Every event needs a UUID as `event_id`
 UTC offset:
 
 ```powershell
+# PowerShell (Windows)
 $deviceToken = uv run debuglens-api devices add lab-sensor-01
 $event = @{
     schema_version = '1.0'
@@ -276,6 +336,21 @@ $event = @{
 $body = @{ events = @($event) } | ConvertTo-Json -Depth 5
 Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:8000/api/v1/events' `
     -ContentType 'application/json' -Headers @{ Authorization = "Bearer $deviceToken" } -Body $body
+```
+
+```bash
+# bash (Linux, macOS)
+device_token="$(uv run debuglens-api devices add lab-sensor-01)"
+event_id="$(uv run python -c 'import uuid; print(uuid.uuid4())')"
+occurred_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+curl -sS -X POST http://127.0.0.1:8000/api/v1/events \
+  -H 'Content-Type: application/json' -H "Authorization: Bearer $device_token" \
+  --data @- <<EOF
+{"events": [{"schema_version": "1.0", "event_id": "$event_id", "kind": "telemetry",
+  "name": "sensor.temperature", "occurred_at": "$occurred_at", "severity": "info",
+  "source": {"device_id": "lab-sensor-01"},
+  "payload": {"metric": "temperature", "value": 21.5, "unit": "Cel"}}]}
+EOF
 ```
 
 The answer lists each event with `stored`, `duplicate`, `rejected` (with the
@@ -303,7 +378,7 @@ Rules live in TOML files in the directory named by `DEBUGLENS_API_RULES_DIR`.
 device health, security events, hypotheses, and anomalies. Check rule files
 before starting the API with them:
 
-```powershell
+```shell
 uv run debuglens-api rules check examples/rules
 ```
 
@@ -332,12 +407,13 @@ Empty lists say what they do and do not mean: no incidents does not mean that
 the devices are healthy, only that the loaded rules found nothing in the events
 that devices sent. The dashboard never shows sample data.
 
-## Using the API from PowerShell
+## Using the API from PowerShell or bash
 
 Every dashboard page reads the [HTTP API](api/contracts.md), which operators
 can call themselves with their token:
 
 ```powershell
+# PowerShell (Windows)
 $headers = @{ Authorization = "Bearer $env:DEBUGLENS_OPERATOR_TOKEN" }
 Invoke-RestMethod -Uri 'http://127.0.0.1:8000/api/v1/devices' -Headers $headers |
     Select-Object -ExpandProperty devices | Format-Table device_id, status, event_count
@@ -345,6 +421,15 @@ Invoke-RestMethod -Uri 'http://127.0.0.1:8000/api/v1/events?kind=log&min_severit
     Select-Object -ExpandProperty events | Format-Table occurred_at, name, severity
 Invoke-RestMethod -Uri 'http://127.0.0.1:8000/api/v1/incidents' -Headers $headers |
     Select-Object -ExpandProperty incidents | Format-Table incident_id, severity, finding_count, hypothesis_count
+```
+
+```bash
+# bash (Linux, macOS)
+auth="Authorization: Bearer $DEBUGLENS_OPERATOR_TOKEN"
+curl -sS -H "$auth" http://127.0.0.1:8000/api/v1/devices | python3 -m json.tool
+curl -sS -H "$auth" 'http://127.0.0.1:8000/api/v1/events?kind=log&min_severity=warning' |
+  python3 -m json.tool
+curl -sS -H "$auth" http://127.0.0.1:8000/api/v1/incidents | python3 -m json.tool
 ```
 
 Lists come in pages: when an answer has a `next_cursor`, pass it as
@@ -356,16 +441,25 @@ A responder or admin exports an incident from its page in the dashboard
 (**Export capsule**) or over the API:
 
 ```powershell
+# PowerShell (Windows)
 $incident = (Invoke-RestMethod -Uri 'http://127.0.0.1:8000/api/v1/incidents' -Headers $headers).incidents[0].incident_id
 Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:8000/api/v1/incidents/$incident/capsule" `
     -Headers $headers -OutFile "debuglens-capsule-$incident.zip"
+```
+
+```bash
+# bash (Linux, macOS)
+incident="$(curl -sS -H "$auth" http://127.0.0.1:8000/api/v1/incidents |
+  python3 -c 'import json, sys; print(json.load(sys.stdin)["incidents"][0]["incident_id"])')"
+curl -fsS -H "$auth" -o "debuglens-capsule-$incident.zip" \
+  "http://127.0.0.1:8000/api/v1/incidents/$incident/capsule"
 ```
 
 **A capsule contains the incident's event content as stored. Share it only
 with people who may see that content.** Every export is recorded in the audit
 log. Whoever receives a capsule can check that it is intact before opening it:
 
-```powershell
+```shell
 uv run debuglens-api capsule verify "debuglens-capsule-$incident.zip"
 ```
 
@@ -375,17 +469,25 @@ matching checksums show that the files were not changed after the export (or
 were changed together with their checksums), not who exported them.
 
 To read a capsule, extract it and open `report.html` in a browser; it works
-offline and contains no scripts. Without DebugLens installed, PowerShell can
-compare the files with `SHA256SUMS` after extracting:
+offline and contains no scripts. Without DebugLens installed, PowerShell or
+bash can compare the files with `SHA256SUMS` after extracting:
 
 ```powershell
+# PowerShell (Windows)
 Expand-Archive "debuglens-capsule-$incident.zip" -DestinationPath capsule
 Get-ChildItem capsule\*\* -Exclude SHA256SUMS | Get-FileHash -Algorithm SHA256 |
     Format-Table @{ Label = 'SHA256'; Expression = { $_.Hash.ToLower() } }, @{ Label = 'File'; Expression = { Split-Path $_.Path -Leaf } }
 Get-Content capsule\*\SHA256SUMS
 ```
 
-The two lists must name the same digests.
+```bash
+# bash (Linux, macOS)
+unzip -q "debuglens-capsule-$incident.zip" -d capsule
+(cd capsule/*/ && sha256sum -c SHA256SUMS)
+```
+
+In PowerShell, the two lists must name the same digests; `sha256sum -c` checks
+them itself and says `OK` for each file (on macOS, use `shasum -a 256 -c`).
 
 ## AI analysis (optional)
 
@@ -403,8 +505,16 @@ started with them and the Integrations page showed AI analysis as
 _Configured_; no analysis ran, because Ollama was not installed.)
 
 ```powershell
+# PowerShell (Windows)
 $env:DEBUGLENS_API_AI_PROVIDER = 'ollama'
 $env:DEBUGLENS_API_AI_MODEL = 'llama3.2'
+uv run debuglens-api
+```
+
+```bash
+# bash (Linux, macOS)
+export DEBUGLENS_API_AI_PROVIDER=ollama
+export DEBUGLENS_API_AI_MODEL=llama3.2
 uv run debuglens-api
 ```
 
@@ -414,8 +524,16 @@ own key. `uv sync --all-packages` installs Anthropic's SDK in a repository
 checkout; an installation from the wheel needs `debuglens-api[anthropic]`.
 
 ```powershell
+# PowerShell (Windows)
 $env:DEBUGLENS_API_AI_PROVIDER = 'anthropic'
 $env:DEBUGLENS_API_AI_ANTHROPIC_API_KEY = '<your Anthropic API key>'
+uv run debuglens-api
+```
+
+```bash
+# bash (Linux, macOS)
+export DEBUGLENS_API_AI_PROVIDER=anthropic
+export DEBUGLENS_API_AI_ANTHROPIC_API_KEY='<your Anthropic API key>'
 uv run debuglens-api
 ```
 
@@ -425,9 +543,17 @@ API guide lists every setting and what is sent.
 ## The audit log
 
 ```powershell
+# PowerShell (Windows)
 uv run debuglens-api audit list
 uv run debuglens-api audit list --outcome denied
 uv run debuglens-api audit list --json | Out-File -Encoding utf8 audit-copy.jsonl
+```
+
+```bash
+# bash (Linux, macOS)
+uv run debuglens-api audit list
+uv run debuglens-api audit list --outcome denied
+uv run debuglens-api audit list --json > audit-copy.jsonl
 ```
 
 Admins also read it on the dashboard's **Audit log** page. Entries are only
@@ -441,8 +567,14 @@ The **Integrations** page (and `GET /api/v1/integrations`) shows how data
 reaches this installation, and whether it does:
 
 ```powershell
+# PowerShell (Windows)
 Invoke-RestMethod -Uri 'http://127.0.0.1:8000/api/v1/integrations' -Headers $headers |
     Select-Object -ExpandProperty integrations | Format-Table integration, state
+```
+
+```bash
+# bash (Linux, macOS)
+curl -sS -H "$auth" http://127.0.0.1:8000/api/v1/integrations | python3 -m json.tool
 ```
 
 | State | Meaning |
@@ -463,7 +595,14 @@ API process since it started, so a restart starts the counts again.
 period is set per event kind, for example 30 days for telemetry:
 
 ```powershell
+# PowerShell (Windows)
 $env:DEBUGLENS_API_RETENTION_DAYS_TELEMETRY = '30'
+uv run debuglens-api
+```
+
+```bash
+# bash (Linux, macOS)
+export DEBUGLENS_API_RETENTION_DAYS_TELEMETRY=30
 uv run debuglens-api
 ```
 
@@ -474,7 +613,13 @@ that deleted something in the audit log.
 database and its `-wal` and `-shm` files belong together):
 
 ```powershell
+# PowerShell (Windows)
 Copy-Item -Recurse data "data-backup-$(Get-Date -Format yyyyMMdd)"
+```
+
+```bash
+# bash (Linux, macOS)
+cp -a data "data-backup-$(date +%Y%m%d)"
 ```
 
 For PostgreSQL, use the database's own tools; the
@@ -483,7 +628,7 @@ For PostgreSQL, use the database's own tools; the
 **Upgrades.** Stop the API, update the code, and install again (`git pull` was
 not run while testing this guide, because the test checkout has no remote):
 
-```powershell
+```shell
 git pull
 uv sync --all-packages
 pnpm install

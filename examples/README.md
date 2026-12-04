@@ -170,7 +170,7 @@ OTLP/HTTP exporter sends log records to the API (see the
 [OpenTelemetry guide](../docs/opentelemetry.md)). With the API running and the
 device's token in `DEBUGLENS_TOKEN`:
 
-```powershell
+```shell
 uv run python examples/otel/send_logs.py
 ```
 
@@ -185,6 +185,12 @@ send the sample OTLP/JSON request:
 Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/api/v1/otlp/v1/logs `
   -Headers @{ Authorization = "Bearer $env:DEBUGLENS_TOKEN" } -ContentType 'application/json' `
   -InFile examples/otel/export-logs-request.json
+```
+
+```bash
+curl -sS -X POST http://127.0.0.1:8000/api/v1/otlp/v1/logs \
+  -H "Authorization: Bearer $DEBUGLENS_TOKEN" -H 'Content-Type: application/json' \
+  --data-binary @examples/otel/export-logs-request.json
 ```
 
 ## Publishing events through MQTT

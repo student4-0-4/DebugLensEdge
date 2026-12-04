@@ -84,6 +84,11 @@ of this repository. The images are built from the repository root.
    uv run python examples/sdk/send_events.py
    ```
 
+   ```bash
+   export DEBUGLENS_TOKEN="$(docker compose exec -T api debuglens-api devices add greenhouse-node-07)"
+   uv run python examples/sdk/send_events.py
+   ```
+
    `-T` keeps the command's messages (on standard error) out of the captured
    token. Other `debuglens-api` commands run the same way, for example
    `docker compose exec api debuglens-api devices list` or

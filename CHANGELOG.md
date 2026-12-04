@@ -396,6 +396,13 @@ are always listed here). Nothing has been released yet.
   `DEBUGLENS_API_URL`, read by the simulator and the examples, is not reported.
   The log record "detection rules not configured" and `rules check` without a
   directory say how to load the example rules (`examples/rules`).
+- Bash equivalents for Linux and macOS next to the PowerShell commands of the
+  user guide, the troubleshooting guide, the OpenTelemetry guide, the examples,
+  and the READMEs of the API, the MQTT bridge, the simulator, and the Docker
+  guide (`export`, `curl` with `python3 -m json.tool`, `sha256sum -c`, `cp -a`,
+  `ss` and `lsof` to find what uses a port); commands that are the same in both
+  shells are shown once. The user guide's bash blocks were run in Git Bash on
+  Windows, not on Linux or macOS.
 - The simulator's guide, the user guide, and the troubleshooting guide say what
   to do when `gateway-01` or the simulated devices are registered already:
   `devices rotate` issues a new token (the message of `devices add` names it),

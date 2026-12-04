@@ -62,9 +62,14 @@ uv run debuglens-api devices add greenhouse-node-07     # prints the token once
 
 Then start the bridge from the repository root:
 
+```powershell
+$env:DEBUGLENS_BRIDGE_TOKENS_FILE = 'mqtt-bridge-tokens.toml'
+uv run debuglens-mqtt-bridge
+```
+
 ```bash
-DEBUGLENS_BRIDGE_TOKENS_FILE=mqtt-bridge-tokens.toml uv run debuglens-mqtt-bridge              # POSIX shells
-$env:DEBUGLENS_BRIDGE_TOKENS_FILE = 'mqtt-bridge-tokens.toml'; uv run debuglens-mqtt-bridge    # PowerShell
+export DEBUGLENS_BRIDGE_TOKENS_FILE=mqtt-bridge-tokens.toml
+uv run debuglens-mqtt-bridge
 ```
 
 `python -m debuglens_mqtt_bridge` is equivalent. The bridge runs until it

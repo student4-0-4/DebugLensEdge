@@ -159,6 +159,11 @@ $env:OTEL_EXPORTER_OTLP_LOGS_ENDPOINT = 'http://127.0.0.1:8000/api/v1/otlp/v1/lo
 $env:OTEL_EXPORTER_OTLP_HEADERS = "Authorization=Bearer%20$env:DEBUGLENS_TOKEN"
 ```
 
+```bash
+export OTEL_EXPORTER_OTLP_LOGS_ENDPOINT=http://127.0.0.1:8000/api/v1/otlp/v1/logs
+export OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer%20$DEBUGLENS_TOKEN"
+```
+
 The [OpenTelemetry guide](../../docs/opentelemetry.md) covers exporters, the
 Collector, the mapping, and troubleshooting, and
 [`examples/otel/send_logs.py`](../../examples/otel/send_logs.py) sends records
@@ -363,6 +368,12 @@ DEBUGLENS_API_AI_PROVIDER=ollama DEBUGLENS_API_AI_MODEL=llama3.2 uv run debuglen
 ```powershell
 ollama pull llama3.2
 $env:DEBUGLENS_API_AI_PROVIDER = 'ollama'; $env:DEBUGLENS_API_AI_MODEL = 'llama3.2'
+uv run debuglens-api
+```
+
+```bash
+ollama pull llama3.2
+export DEBUGLENS_API_AI_PROVIDER=ollama DEBUGLENS_API_AI_MODEL=llama3.2
 uv run debuglens-api
 ```
 

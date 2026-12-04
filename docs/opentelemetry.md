@@ -28,7 +28,7 @@ to switch it off.
 
 On the API host, register the device once; the command prints its token once:
 
-```powershell
+```shell
 uv run debuglens-api devices add greenhouse-node-07
 ```
 
@@ -71,7 +71,7 @@ official OpenTelemetry SDK and OTLP/HTTP exporter (development dependencies of
 this repository) to log a short MQTT outage inside a trace. Start the API in
 one terminal:
 
-```powershell
+```shell
 uv run debuglens-api
 ```
 
@@ -79,6 +79,11 @@ and run the example in another, with the token from step 1:
 
 ```powershell
 $env:DEBUGLENS_TOKEN = '<token>'
+uv run python examples/otel/send_logs.py
+```
+
+```bash
+export DEBUGLENS_TOKEN='<token>'
 uv run python examples/otel/send_logs.py
 ```
 
@@ -97,6 +102,12 @@ To send a request without any OpenTelemetry library, post the sample
 Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/api/v1/otlp/v1/logs `
   -Headers @{ Authorization = "Bearer $env:DEBUGLENS_TOKEN" } -ContentType 'application/json' `
   -InFile examples/otel/export-logs-request.json
+```
+
+```bash
+curl -sS -X POST http://127.0.0.1:8000/api/v1/otlp/v1/logs \
+  -H "Authorization: Bearer $DEBUGLENS_TOKEN" -H 'Content-Type: application/json' \
+  --data-binary @examples/otel/export-logs-request.json
 ```
 
 ## Forwarding through an OpenTelemetry Collector

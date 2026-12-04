@@ -35,7 +35,7 @@ The simulator is part of the development environment (`uv sync
 --all-packages`). On the API host, register the devices; their tokens go into
 `simulator-tokens.toml` (ignored by Git), never to the screen:
 
-```powershell
+```shell
 uv run debuglens-simulator register --devices 3
 ```
 
@@ -51,7 +51,7 @@ prints the token but does not write the token file.
 Then, with the API running, start the devices; stop them with Ctrl+C, which
 lets the current interval finish and delivers what is still buffered:
 
-```powershell
+```shell
 uv run debuglens-simulator run --devices 3
 ```
 
@@ -85,6 +85,11 @@ $env:DEBUGLENS_TOKEN = uv run debuglens-api devices add gateway-01
 uv run debuglens-simulator story
 ```
 
+```bash
+export DEBUGLENS_TOKEN="$(uv run debuglens-api devices add gateway-01)"
+uv run debuglens-simulator story
+```
+
 `gateway-01` is registered only once. To tell the story again, for example
 in a new shell, issue it a new token instead: `devices add` refuses a device
 that exists and names the command (`device 'gateway-01' is already registered;
@@ -95,6 +100,10 @@ token stops working.
 $env:DEBUGLENS_TOKEN = uv run debuglens-api devices rotate gateway-01
 ```
 
+```bash
+export DEBUGLENS_TOKEN="$(uv run debuglens-api devices rotate gateway-01)"
+```
+
 With the example rules loaded (`DEBUGLENS_API_RULES_DIR=examples/rules`), the
 API turns the story into one incident within a few seconds; open it on the
 dashboard's Incidents page. `--device`, `--seed`, `--tokens-file`, and
@@ -102,7 +111,7 @@ dashboard's Incidents page. `--device`, `--seed`, `--tokens-file`, and
 
 ## Development
 
-```powershell
+```shell
 uv run pytest apps/simulator/tests
 uv run --directory apps/simulator mypy
 ```
