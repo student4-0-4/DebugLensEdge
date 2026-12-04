@@ -4,7 +4,7 @@
  */
 import { expect, test } from '@playwright/test'
 
-import { expectIntegration, signIn } from './dashboard'
+import { expectIntegration, integrationCard, signIn } from './dashboard'
 import { addOperator, uniqueName } from './stack'
 
 let token = ''
@@ -27,6 +27,9 @@ test('pages say what is missing instead of showing data', async ({ page }) => {
   await expect(
     page.getByText(/does not mean that your devices are healthy or secure/),
   ).toBeVisible()
+  // The stack loads the example rules, so the page names the simulator's story only.
+  await expect(page.getByText(/To see an example incident/)).toBeVisible()
+  await expect(page.getByText(/No detection rules are loaded/)).toHaveCount(0)
 })
 
 test('integrations are reported as set up or not, never as working', async ({ page }) => {
@@ -41,4 +44,13 @@ test('integrations are reported as set up or not, never as working', async ({ pa
   await expectIntegration(page, 'OpenTelemetry traces and metrics', 'Unsupported')
   await expectIntegration(page, 'AI analysis', 'Disabled')
   await expect(page.getByText('Since the API started:')).toHaveCount(0)
+  await expect(
+    integrationCard(page, 'MQTT bridge').getByText(/^Next step: Optional: to receive events/),
+  ).toBeVisible()
+  await expect(
+    integrationCard(page, 'OpenTelemetry traces and metrics').getByText(
+      /^Next step: Nothing to do: /,
+    ),
+  ).toBeVisible()
+  await expect(integrationCard(page, 'Database (SQLite)').getByText('Next step:')).toHaveCount(0)
 })
