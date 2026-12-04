@@ -790,6 +790,7 @@ process accepted since it started, never on configuration alone:
       "name": "DebugLens SDK",
       "state": "connected",
       "summary": "Batches from the DebugLens SDK arrived within the last 15 minutes.",
+      "next_step": null,
       "last_activity_at": "2026-11-28T11:58:00Z",
       "requests": 2,
       "events": 5,
@@ -817,6 +818,12 @@ process accepted since it started, never on configuration alone:
 | `opentelemetry_logs`           | `POST /api/v1/otlp/v1/logs`.                                                | `disabled` when `DEBUGLENS_API_OTLP_ENABLED=false`; else as `http_ingestion`, counting OTLP exports. |
 | `opentelemetry_traces_metrics` | OpenTelemetry traces and metrics, and OTLP/gRPC.                            | Always `unsupported`. |
 | `ai_analysis`                  | The configured AI provider ([AI analysis](#ai-analysis-of-incidents)).      | `disabled` without a provider; `configured` before any analysis with it finished; `connected` if the provider answered the latest finished analysis, else `disconnected` with the reason. The provider is never contacted to fill this report. |
+
+`summary` says why an integration is in its state, and `next_step` what to do
+next, each in one sentence: for example, how to start an optional channel, what
+to check when traffic stopped, or that `unsupported` is final. `next_step` is
+`null` for `connected` and present for every other state; both are advice for
+people, may change wording between versions, and never change the state.
 
 Traffic makes a channel `connected` when an accepted request arrived within
 the last `window_seconds` (15 minutes), and `disconnected` when one arrived

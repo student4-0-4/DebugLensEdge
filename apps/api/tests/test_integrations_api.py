@@ -330,3 +330,120 @@ def test_the_sdk_names_the_sending_application_first() -> None:
     for invalid in ("my gateway/1.2", "gateway", "a/b\r\nX-Evil: 1", "/1.0"):
         with pytest.raises(ValueError, match="user_agent must be a product"):
             HttpTransport("http://127.0.0.1:8000", "dlt_" + "a" * 43, user_agent=invalid)
+
+
+# -- next steps ---------------------------------------------------------------------
+
+
+def next_steps(items: dict[str, dict[str, object]]) -> dict[str, object]:
+    return {name: item["next_step"] for name, item in items.items()}
+
+
+def test_every_state_but_connected_says_what_to_do_next(
+    api: TestClient, store: SqliteStore, operator: str
+) -> None:
+    fresh = report(api, operator)
+    token = register_device(store, "node-1")
+    send(api, token, SDK_AGENT)
+    busy = report(api, operator)
+
+    for items in (fresh, busy):
+        for name, item in items.items():
+            if item["state"] == "connected":
+                assert item["next_step"] is None, name
+            else:
+                assert isinstance(item["next_step"], str), name
+                assert item["next_step"], name
+
+
+def test_a_fresh_installation_says_where_to_start(api: TestClient, operator: str) -> None:
+    steps = next_steps(report(api, operator))
+
+    assert steps["database"] is None
+    assert steps["http_ingestion"] == (
+        "Once a device is registered, send events with its token, for example simulated "
+        "ones with 'debuglens-simulator run'."
+    )
+    assert str(steps["mqtt_bridge"]).startswith("Optional: ")
+    assert "debuglens-mqtt-bridge" in str(steps["mqtt_bridge"])
+    assert str(steps["opentelemetry_logs"]).startswith("Optional: ")
+    assert str(steps["opentelemetry_traces_metrics"]).startswith("Nothing to do: ")
+    assert "DEBUGLENS_API_AI_PROVIDER" in str(steps["ai_analysis"])
+
+
+def test_registered_devices_are_told_to_send(
+    api: TestClient, store: SqliteStore, operator: str
+) -> None:
+    register_device(store, "node-1")
+
+    steps = next_steps(report(api, operator))
+
+    assert steps["http_ingestion"] == (
+        "Send events with a registered device's token, for example simulated ones with "
+        "'debuglens-simulator run'."
+    )
+    assert "examples/sdk" in str(steps["sdk"])
+    assert "docs/opentelemetry.md" in str(steps["opentelemetry_logs"])
+
+
+def test_a_quiet_channel_is_told_to_check_its_senders(
+    app: FastAPI, api: TestClient, store: SqliteStore, operator: str
+) -> None:
+    register_device(store, "node-1")
+    activity: IngestionActivity = app.state.activity
+    activity.record(Channel.MQTT_BRIDGE, "node-1", 3, datetime.now(UTC) - timedelta(minutes=20))
+
+    steps = next_steps(report(api, operator))
+
+    assert steps["mqtt_bridge"] == (
+        "Read the bridge's log, which says whether it is connected to the broker, and check "
+        "that devices still publish."
+    )
+    assert str(steps["http_ingestion"]).startswith("Check that the devices still run")
+
+
+def test_a_switched_off_receiver_says_how_to_switch_it_on(operator: str) -> None:
+    with TestClient(create_app(Settings(otlp_enabled=False))) as client:
+        steps = next_steps(report(client, operator))
+
+    assert steps["opentelemetry_logs"] == (
+        "Optional: to receive OpenTelemetry logs, set DEBUGLENS_API_OTLP_ENABLED=true and "
+        "restart the API."
+    )
+
+
+def test_a_failing_database_points_to_the_log_and_the_data_directory(
+    app: FastAPI, api: TestClient, operator: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken() -> None:
+        raise StoreError("database error: disk I/O error")
+
+    monkeypatch.setattr(app.state.store, "check", broken)
+
+    step = str(report(api, operator)["database"]["next_step"])
+
+    assert step.startswith("Read the API's log for the database error")
+    assert "DEBUGLENS_API_DATA_DIR" in step
+
+
+def test_ai_next_steps_name_the_provider_and_its_model() -> None:
+    ollama = cast("AnalysisProvider", FakeProvider())
+    anthropic = cast("AnalysisProvider", AnthropicProvider())
+    unreachable = analysis(answered_by=None, error="The provider could not be reached.")
+
+    assert _ai(ollama, None).next_step == (
+        "Before requesting an analysis on an incident's page, check on the Ollama host that "
+        "Ollama runs and has the model: 'ollama list' lists llama3.2."
+    )
+    assert "'ollama pull llama3.2'" in str(_ai(ollama, unreachable).next_step)
+    assert _ai(anthropic, None).next_step == (
+        "Request an analysis on an incident's page; the state changes when it finishes."
+    )
+    assert "the API key" in str(_ai(anthropic, unreachable).next_step)
+    assert _ai(ollama, analysis(answered_by="llama3.2:latest")).next_step is None
+
+
+class AnthropicProvider:
+    name = "anthropic"
+    model = "claude-opus-5-5"
+    url = "https://api.anthropic.com"

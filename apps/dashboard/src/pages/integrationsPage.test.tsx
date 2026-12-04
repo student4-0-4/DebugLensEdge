@@ -17,6 +17,7 @@ function integration(
     name,
     state,
     summary,
+    next_step: null,
     last_activity_at: null,
     requests: null,
     events: null,
@@ -42,7 +43,13 @@ const REPORT = {
       'HTTP ingestion (POST /api/v1/events)',
       'configured',
       'One device is registered, but none has sent events since the API started.',
-      { requests: 0, events: 0, devices: 0 },
+      {
+        next_step:
+          "Send events with a registered device's token, for example simulated ones with 'debuglens-simulator run'.",
+        requests: 0,
+        events: 0,
+        devices: 0,
+      },
     ),
     integration(
       'sdk',
@@ -56,26 +63,46 @@ const REPORT = {
       'MQTT bridge',
       'not_configured',
       'No events from an MQTT bridge since the API started.',
-      { requests: 0, events: 0, devices: 0 },
+      {
+        next_step:
+          "Optional: to receive events that devices publish to an MQTT broker, run 'debuglens-mqtt-bridge' with their tokens (apps/mqtt-bridge/README.md).",
+        requests: 0,
+        events: 0,
+        devices: 0,
+      },
     ),
     integration(
       'opentelemetry_logs',
       'OpenTelemetry logs (OTLP/HTTP)',
       'disconnected',
       'OTLP log exports arrived since the API started, but none within the last 15 minutes.',
-      { last_activity_at: '2026-11-28T10:00:00Z', requests: 1, events: 1, devices: 1 },
+      {
+        next_step: 'Check that the exporter or Collector still runs and can reach this API.',
+        last_activity_at: '2026-11-28T10:00:00Z',
+        requests: 1,
+        events: 1,
+        devices: 1,
+      },
     ),
     integration(
       'opentelemetry_traces_metrics',
       'OpenTelemetry traces and metrics',
       'unsupported',
       'The API receives OpenTelemetry logs only, over OTLP/HTTP.',
+      {
+        next_step:
+          'Nothing to do: this version cannot receive them, and no setting changes that; export logs over OTLP/HTTP instead.',
+      },
     ),
     integration(
       'ai_analysis',
       'AI analysis',
       'disabled',
       'AI analysis is off (DEBUGLENS_API_AI_PROVIDER is not set); everything else works without it.',
+      {
+        next_step:
+          'Optional: to switch it on, set DEBUGLENS_API_AI_PROVIDER (ollama or anthropic) and its settings, and restart the API.',
+      },
     ),
   ],
 }
@@ -152,6 +179,68 @@ describe('integrations', () => {
     expect(card('MQTT bridge')).not.toHaveTextContent('Since the API started')
     expect(card('MQTT bridge')).not.toHaveTextContent('Latest activity')
     expect(card('AI analysis')).not.toHaveTextContent('Since the API started')
+  })
+
+  it('says what to do next for every state but connected', async () => {
+    renderApp({ path: '/integrations', apiFetch: integrationsApi(), session: TEST_SESSION })
+    await screen.findByRole('list', { name: 'Integrations' })
+
+    for (const name of ['Database (SQLite)', 'DebugLens SDK']) {
+      expect(within(card(name)).queryByText('Next step:')).not.toBeInTheDocument()
+    }
+    expect(card('MQTT bridge')).toHaveTextContent(
+      "Next step: Optional: to receive events that devices publish to an MQTT broker, run 'debuglens-mqtt-bridge' with their tokens",
+    )
+    expect(card('OpenTelemetry traces and metrics')).toHaveTextContent(
+      'Next step: Nothing to do: this version cannot receive them',
+    )
+    expect(card('OpenTelemetry logs (OTLP/HTTP)')).toHaveTextContent(
+      'Next step: Check that the exporter or Collector still runs and can reach this API.',
+    )
+    expect(card('AI analysis')).toHaveTextContent('Next step: Optional: to switch it on')
+    expect(card('HTTP ingestion (POST /api/v1/events)')).toHaveTextContent(
+      "Next step: Send events with a registered device's token",
+    )
+  })
+
+  it('shows a report without next steps from an older API', async () => {
+    const older = {
+      ...REPORT,
+      integrations: REPORT.integrations.map((item) => {
+        const withoutNextStep: Record<string, unknown> = { ...item }
+        delete withoutNextStep.next_step
+        return withoutNextStep
+      }),
+    }
+    renderApp({
+      path: '/integrations',
+      apiFetch: integrationsApi(() => jsonResponse(older)),
+      session: TEST_SESSION,
+    })
+
+    expect(await screen.findByRole('list', { name: 'Integrations' })).toBeInTheDocument()
+    expect(cards()).toHaveLength(7)
+    expect(screen.queryByText('Next step:')).not.toBeInTheDocument()
+  })
+
+  it('refuses a next step that is not text', async () => {
+    const broken = {
+      ...REPORT,
+      integrations: [
+        integration('mqtt_bridge', 'MQTT bridge', 'not_configured', 'None.', {
+          next_step: 42,
+        }),
+      ],
+    }
+    renderApp({
+      path: '/integrations',
+      apiFetch: integrationsApi(() => jsonResponse(broken)),
+      session: TEST_SESSION,
+    })
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'The response does not match the DebugLens API contract.',
+    )
   })
 
   it('is open to viewers too', async () => {

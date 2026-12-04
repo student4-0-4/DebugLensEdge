@@ -522,12 +522,17 @@ function isOptionalCount(value: unknown): value is number | null {
 }
 
 function parseIntegration(value: unknown): IntegrationStatus | null {
+  if (!isRecord(value)) {
+    return null
+  }
+  // An API from before next steps sends none.
+  const nextStep: unknown = value.next_step ?? null
   if (
-    !isRecord(value) ||
     !isNonEmptyString(value.integration) ||
     !isNonEmptyString(value.name) ||
     !isIntegrationState(value.state) ||
     !isNonEmptyString(value.summary) ||
+    !isOptionalString(nextStep) ||
     !isOptionalString(value.last_activity_at) ||
     !isOptionalCount(value.requests) ||
     !isOptionalCount(value.events) ||
@@ -540,6 +545,7 @@ function parseIntegration(value: unknown): IntegrationStatus | null {
     name: value.name,
     state: value.state,
     summary: value.summary,
+    nextStep,
     lastActivityAt: value.last_activity_at,
     requests: value.requests,
     events: value.events,

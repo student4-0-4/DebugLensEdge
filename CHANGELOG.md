@@ -409,6 +409,13 @@ are always listed here). Nothing has been released yet.
   for example `examples/rules`), or that no rule or anomaly detector is
   enabled; without filters it also names `debuglens-simulator story` for an
   example incident. The HTTP contract is unchanged.
+- `GET /api/v1/integrations` gives each integration a `next_step`: one sentence
+  on what to do next (how to start an optional channel, what to check when
+  traffic stopped or the database fails, how to switch on AI analysis or check
+  Ollama before a request, or that `unsupported` is final), `null` when it is
+  connected. It is a new response field, compatible within `/api/v1`, and the
+  states keep their meaning. The dashboard's Integrations page shows it on each
+  card that is not connected.
 - The troubleshooting guide has a section on Mosquitto on Fedora: a failing
   `systemctl start mosquitto` (`journalctl -xeu mosquitto`, file permissions
   and SELinux labels), port 1883 in use, and a minimal configuration with an

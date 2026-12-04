@@ -107,6 +107,11 @@ function IntegrationCard({ integration }: { readonly integration: IntegrationSta
         </StatusBadge>
       </div>
       <p className="mt-2 text-sm text-fg-muted">{integration.summary}</p>
+      {integration.nextStep === null || integration.state === 'connected' ? null : (
+        <p className="mt-2 text-sm text-fg-muted">
+          <span className="font-medium text-fg">Next step:</span> {integration.nextStep}
+        </p>
+      )}
       {integration.lastActivityAt === null ? null : (
         <p className="mt-2 text-xs text-fg-subtle">
           Latest activity{' '}

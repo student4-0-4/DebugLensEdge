@@ -589,7 +589,9 @@ curl -sS -H "$auth" http://127.0.0.1:8000/api/v1/integrations | python3 -m json.
 | Unsupported | Not available in this version (OpenTelemetry traces and metrics). |
 
 A state never rests on configuration alone. Traffic is counted by the running
-API process since it started, so a restart starts the counts again.
+API process since it started, so a restart starts the counts again. Every
+state but Connected comes with a next step: what to start or check, which
+channels are optional, or, for Unsupported, that no setting changes it.
 
 ## Retention, backups, and upgrades
 

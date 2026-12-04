@@ -188,6 +188,8 @@ export interface IntegrationStatus {
   readonly name: string
   readonly state: IntegrationState
   readonly summary: string
+  /** What to do next, in one sentence; `null` when connected (or from an older API). */
+  readonly nextStep: string | null
   readonly lastActivityAt: string | null
   /** For ingestion channels: accepted requests since the API started. */
   readonly requests: number | null

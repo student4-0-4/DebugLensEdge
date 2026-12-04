@@ -72,6 +72,10 @@ class IntegrationStatus(BaseModel):
     name: str = Field(description="The integration's name.")
     state: IntegrationState
     summary: str = Field(description="Why the integration is in this state, in one sentence.")
+    next_step: str | None = Field(
+        default=None,
+        description="What to do next, in one sentence; null when the integration is connected.",
+    )
     last_activity_at: datetime | None = Field(
         default=None, description="The latest observed activity; null if there was none."
     )
@@ -137,6 +141,8 @@ async def list_integrations(request: Request, operator: SignedInOperator) -> Int
                 state=IntegrationState.UNSUPPORTED,
                 summary="The API receives OpenTelemetry logs only, over OTLP/HTTP; traces, "
                 "metrics, and OTLP/gRPC are not supported.",
+                next_step="Nothing to do: this version cannot receive them, and no setting "
+                "changes that; export logs over OTLP/HTTP instead.",
             ),
             _ai(provider, latest),
         ],
@@ -155,6 +161,13 @@ async def _database(request: Request, settings: Settings) -> IntegrationStatus:
             state=IntegrationState.DISCONNECTED,
             summary="The database did not answer a check just now; stored data cannot be read "
             "or written.",
+            next_step=(
+                "Read the API's log for the database error, and check that the data directory "
+                "(DEBUGLENS_API_DATA_DIR) is writable and its disk is not full."
+                if settings.postgresql_url is None
+                else "Read the API's log for the database error, and check that the PostgreSQL "
+                "server runs and that the API host can reach it."
+            ),
         )
     return IntegrationStatus(
         integration="database",
@@ -171,32 +184,38 @@ def _traffic(
     seen: ChannelActivity,
     now: datetime,
     *,
-    idle: tuple[IntegrationState, str],
+    idle: tuple[IntegrationState, str, str],
     what: str,
+    when_disconnected: str,
 ) -> IntegrationStatus:
-    """A channel's state from its traffic; ``idle`` when there was none."""
+    """A channel's state from its traffic; ``idle`` (state, summary, next step) when none."""
     if seen.last_at is None:
-        state, summary = idle
+        state, summary, next_step = idle
         return IntegrationStatus(
             integration=integration,
             name=name,
             state=state,
             summary=summary,
+            next_step=next_step,
             requests=seen.requests,
             events=seen.events,
             devices=seen.devices,
         )
+    next_step_now: str | None
     if now - seen.last_at <= WINDOW:
         state = IntegrationState.CONNECTED
         summary = f"{what} arrived within the last 15 minutes."
+        next_step_now = None
     else:
         state = IntegrationState.DISCONNECTED
         summary = f"{what} arrived since the API started, but none within the last 15 minutes."
+        next_step_now = when_disconnected
     return IntegrationStatus(
         integration=integration,
         name=name,
         state=state,
         summary=summary,
+        next_step=next_step_now,
         last_activity_at=seen.last_at,
         requests=seen.requests,
         events=seen.events,
@@ -204,17 +223,29 @@ def _traffic(
     )
 
 
-def _devices_registered(registered: int, how: str) -> tuple[IntegrationState, str]:
+def _devices_registered(
+    registered: int, how: str, *, send: str, register_first: str
+) -> tuple[IntegrationState, str, str]:
+    """The idle state of a channel that registered devices use.
+
+    Args:
+        registered: The number of active devices.
+        how: What the devices send, for the summary.
+        send: The next step when devices are registered.
+        register_first: The next step when no device is registered.
+    """
     if registered:
         devices = "One device is" if registered == 1 else f"{registered} devices are"
         return (
             IntegrationState.CONFIGURED,
             f"{devices} registered, but none has sent {how} since the API started.",
+            send,
         )
     return (
         IntegrationState.NOT_CONFIGURED,
         "No device is registered: register one on the API host with "
         "'debuglens-api devices add <device-id>'.",
+        register_first,
     )
 
 
@@ -226,8 +257,17 @@ def _http_ingestion(
         "HTTP ingestion (POST /api/v1/events)",
         activity.of(Channel.SDK, Channel.MQTT_BRIDGE, Channel.HTTP),
         now,
-        idle=_devices_registered(registered, "events"),
+        idle=_devices_registered(
+            registered,
+            "events",
+            send="Send events with a registered device's token, for example simulated ones "
+            "with 'debuglens-simulator run'.",
+            register_first="Once a device is registered, send events with its token, for "
+            "example simulated ones with 'debuglens-simulator run'.",
+        ),
         what="Event batches",
+        when_disconnected="Check that the devices still run and can reach this API's "
+        "address; traffic is counted again from each restart of the API.",
     )
 
 
@@ -237,8 +277,18 @@ def _sdk(activity: IngestionActivity, registered: int, now: datetime) -> Integra
         "DebugLens SDK",
         activity.of(Channel.SDK),
         now,
-        idle=_devices_registered(registered, "events with the DebugLens SDK"),
+        idle=_devices_registered(
+            registered,
+            "events with the DebugLens SDK",
+            send="Send events with the DebugLens SDK and a registered device's token "
+            "(examples/sdk), or simulate devices with 'debuglens-simulator run'.",
+            register_first="Once a device is registered, send events with the DebugLens "
+            "SDK and its token (examples/sdk), or simulate devices with "
+            "'debuglens-simulator run'.",
+        ),
         what="Batches from the DebugLens SDK",
+        when_disconnected="Check that the applications that use the SDK still run and can "
+        "reach this API; the SDK keeps undelivered events and retries.",
     )
 
 
@@ -253,8 +303,12 @@ def _mqtt_bridge(activity: IngestionActivity, now: datetime) -> IntegrationStatu
             "No events from an MQTT bridge since the API started. The API sees a bridge only "
             "through the events it forwards, so a bridge with nothing to forward looks the "
             "same.",
+            "Optional: to receive events that devices publish to an MQTT broker, run "
+            "'debuglens-mqtt-bridge' with their tokens (apps/mqtt-bridge/README.md).",
         ),
         what="Batches forwarded by the MQTT bridge",
+        when_disconnected="Read the bridge's log, which says whether it is connected to the "
+        "broker, and check that devices still publish.",
     )
 
 
@@ -268,8 +322,17 @@ def _otlp(
             name=name,
             state=IntegrationState.DISABLED,
             summary="The receiver is switched off (DEBUGLENS_API_OTLP_ENABLED=false).",
+            next_step="Optional: to receive OpenTelemetry logs, set "
+            "DEBUGLENS_API_OTLP_ENABLED=true and restart the API.",
         )
-    state, summary = _devices_registered(registered, "OpenTelemetry logs")
+    state, summary, next_step = _devices_registered(
+        registered,
+        "OpenTelemetry logs",
+        send="Optional: point an OTLP/HTTP log exporter at this API with a registered "
+        "device's token (docs/opentelemetry.md).",
+        register_first="Optional: once a device is registered, point an OTLP/HTTP log "
+        "exporter at this API with its token (docs/opentelemetry.md).",
+    )
     if state is IntegrationState.CONFIGURED:
         summary += " Exporters send to /api/v1/otlp/v1/logs."
     return _traffic(
@@ -277,8 +340,9 @@ def _otlp(
         name,
         activity.of(Channel.OTLP),
         now,
-        idle=(state, summary),
+        idle=(state, summary, next_step),
         what="OTLP log exports",
+        when_disconnected="Check that the exporter or Collector still runs and can reach this API.",
     )
 
 
@@ -291,8 +355,11 @@ def _ai(provider: AnalysisProvider | None, latest: Analysis | None) -> Integrati
             state=IntegrationState.DISABLED,
             summary="AI analysis is off (DEBUGLENS_API_AI_PROVIDER is not set); everything "
             "else works without it.",
+            next_step="Optional: to switch it on, set DEBUGLENS_API_AI_PROVIDER (ollama or "
+            "anthropic) and its settings, and restart the API.",
         )
     name = f"AI analysis ({provider.name}, {provider.model})"
+    ollama = provider.name == "ollama"
     if latest is None:
         return IntegrationStatus(
             integration="ai_analysis",
@@ -300,6 +367,13 @@ def _ai(provider: AnalysisProvider | None, latest: Analysis | None) -> Integrati
             state=IntegrationState.CONFIGURED,
             summary="Configured, but no analysis has finished yet: the API contacts the "
             "provider only when an operator requests an analysis.",
+            next_step=(
+                "Before requesting an analysis on an incident's page, check on the Ollama "
+                f"host that Ollama runs and has the model: 'ollama list' lists {provider.model}."
+                if ollama
+                else "Request an analysis on an incident's page; the state changes when it "
+                "finishes."
+            ),
         )
     if latest.answered_by is not None:
         return IntegrationStatus(
@@ -314,5 +388,12 @@ def _ai(provider: AnalysisProvider | None, latest: Analysis | None) -> Integrati
         name=name,
         state=IntegrationState.DISCONNECTED,
         summary=f"The provider did not answer the latest finished analysis: {latest.error}",
+        next_step=(
+            "Start Ollama ('ollama serve') or check its URL, pull the model if it is missing "
+            f"('ollama pull {provider.model}'), then request a new analysis."
+            if ollama
+            else "Fix what the summary names (the API key, the account, or the network), then "
+            "request a new analysis."
+        ),
         last_activity_at=latest.completed_at,
     )
