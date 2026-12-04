@@ -172,11 +172,13 @@ only when its acceptance criteria are met and documented.
   and MAD, or EWMA), with a cold start, thresholds, and directions; anomalous
   readings become findings of kind `anomaly` with their numbers and an
   explanation, never more severe than warning.
-- Container images and Docker Compose, written: images for the API, the
+- Container images and Docker Compose, done: images for the API, the
   dashboard (nginx, forwarding `/api/`), and the MQTT bridge, as unprivileged
   users with read-only file systems; `docker-compose.yml` with PostgreSQL,
   volumes, health checks, loopback-only ports, and an optional `mqtt` profile;
-  `docs/docker.md`. Building and running them with Docker is not yet verified.
+  `docs/docker.md`. The `CI (containers)` workflow builds the images and starts
+  the stack with PostgreSQL on every push; the `mqtt` profile is built but not
+  started there.
 - A device simulator, done: `debuglens-simulator` (`apps/simulator`) runs
   seeded simulated devices with heartbeats, temperature, CPU and memory,
   network outages with late delivery, application errors, logins and guessing
@@ -195,8 +197,9 @@ only when its acceptance criteria are met and documented.
 - Security review and CI, done: dependency audits, a secrets scan against a
   reviewed baseline, CodeQL, and a workflow that builds the container images and
   starts the Compose stack; `debuglens-api capsule verify` checks handed-over
-  capsules; `docs/security/release-review.md` records the review. The new
-  workflows have not run on GitHub yet.
+  capsules; `docs/security/release-review.md` records the review. All five
+  workflows run on GitHub on every push, and they passed for `main` (last
+  checked on 2026-12-04).
 - Documentation for users, done: a user guide whose PowerShell commands were
   run before the release, a Windows guide, troubleshooting, and the release
   process with SBOMs.
@@ -208,9 +211,8 @@ only when its acceptance criteria are met and documented.
   deployment guide for a Linux server with systemd and a TLS proxy (not tested
   on Linux), and a README that explains the purpose and every installation
   option on Windows and Linux.
-- Still open before 0.1.0 is released: the first runs of the CI workflows on
-  GitHub (including building and running the container images, which could not
-  be done locally), and the publication steps in `docs/releasing.md`.
+- Still open before 0.1.0 is released: the publication steps in
+  `docs/releasing.md`.
 
 ## Cross-cutting work
 

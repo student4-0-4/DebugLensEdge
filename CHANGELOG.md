@@ -295,8 +295,9 @@ are always listed here). Nothing has been released yet.
   Mosquitto (users and a per-device ACL, `deploy/mosquitto/`) and the bridge.
   The images install the exact versions and hashes of `uv.lock` and pin their
   base images by digest; `.env.docker.example` and `docs/docker.md` describe
-  the setup, TLS through a reverse proxy, backups, and upgrades. Building and
-  running them with Docker has not been verified for this release.
+  the setup, TLS through a reverse proxy, backups, and upgrades. The
+  `CI (containers)` workflow builds the images and starts the stack on every
+  push; the `mqtt` profile is built but not started there.
 - A device simulator, `debuglens-simulator` (`apps/simulator`, a new
   workspace member that depends on the SDK only). `run` simulates 1 to 1000
   devices (`--devices`, `--prefix`) every `--interval` seconds, for a

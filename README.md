@@ -11,10 +11,12 @@ unless you configure it. AI assistance is optional and never required.
 
 > **Project status: Phase 11, release readiness (in progress).** Nothing has
 > been released yet and the packages are not on PyPI: you install DebugLens
-> Edge from this repository. Windows is where it was developed and tested; the
-> Linux instructions follow the first run on Fedora, and parts of them that
-> could not be run are marked as not tested. See [Current status](#current-status)
-> and the [roadmap](ROADMAP.md).
+> Edge from this repository. It is developed on Windows, and CI on GitHub
+> tests every push on Ubuntu (Python 3.11 to 3.14, PostgreSQL 15 and 19, the
+> dashboard in Chromium, the containers with Docker Compose), and the Python
+> tests also on Windows. The Linux server instructions follow the first run on
+> Fedora; the parts that could not be run anywhere are marked as not tested.
+> See [Current status](#current-status) and the [roadmap](ROADMAP.md).
 
 ## What it is for
 
@@ -209,7 +211,7 @@ documents every one.
 | AI analysis with Ollama (local) | A summary of an incident and a ranking of its hypotheses by a model on your machine | Install [Ollama](https://ollama.com), download a model yourself (`ollama pull llama3.2`, several gigabytes), and set `DEBUGLENS_API_AI_PROVIDER=ollama` and `DEBUGLENS_API_AI_MODEL=llama3.2` | [User guide](docs/user-guide.md#ai-analysis-optional) |
 | AI analysis with Claude (remote) | The same analysis by Anthropic's Claude; the redacted brief leaves your installation | Only if your organization allows it: set `DEBUGLENS_API_AI_PROVIDER=anthropic` and `DEBUGLENS_API_AI_ANTHROPIC_API_KEY` | [User guide](docs/user-guide.md#ai-analysis-optional) |
 | Retention | Deleting old events per kind | `DEBUGLENS_API_RETENTION_DAYS_TELEMETRY` (also `_LOG`, `_SECURITY`) | [User guide](docs/user-guide.md#retention-backups-and-upgrades) |
-| Docker Compose | The API on PostgreSQL with the dashboard, optionally a broker and the bridge, in containers | `docker compose up --build --detach` after copying `.env.docker.example` to `.env` (not yet verified with Docker) | [Docker guide](docs/docker.md) |
+| Docker Compose | The API on PostgreSQL with the dashboard, optionally a broker and the bridge, in containers | `docker compose up --build --detach` after copying `.env.docker.example` to `.env`; CI builds and starts it on every push, without the `mqtt` profile's broker and bridge | [Docker guide](docs/docker.md) |
 | A Linux server | The API and the bridge as systemd services, behind Caddy or nginx with TLS | See the guide (not tested here: written without a Linux machine) | [Deployment guide](docs/deployment.md) |
 
 AI analysis is off unless you set a provider. Nothing is sent to a provider

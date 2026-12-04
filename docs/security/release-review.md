@@ -42,10 +42,12 @@ images and the Compose file, the CI workflows, and the Git history.
   longer depends on `minimatch`; adopt it once it is a week old, as Dependabot's
   cooldown does. The `Security` workflow fails on high and critical advisories
   only, so these do not block it.
-- **Container images not run.** Docker was not available when the images and
-  the Compose file were written. Build and run them before relying on them
-  ([docs/docker.md](../docker.md)); the `CI (containers)` workflow builds the
-  images and starts the stack on every push.
+- **Container images run in CI only.** Docker was not available where the
+  images and the Compose file were written. The `CI (containers)` workflow
+  builds the images and starts the stack on every push, and it has passed for
+  `main` since 2026-11-29; the `mqtt` profile, events through the stack, and
+  TLS in front of it were not run. Check them before relying on them
+  ([docs/docker.md](../docker.md)).
 - **Known gaps of the design**, listed under
   [Not implemented yet](baseline.md#not-implemented-yet-known-gaps): no
   built-in TLS, roles that do not limit which devices an operator reads,

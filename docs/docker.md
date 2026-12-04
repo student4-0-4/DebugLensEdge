@@ -4,12 +4,16 @@ The repository holds container images and a Docker Compose file that run the
 API on PostgreSQL with the dashboard in front of it, and, optionally, an MQTT
 broker with the MQTT bridge.
 
-> **Verification status.** These files were written for this release and
-> reviewed, and the API image's build and run steps (locked dependencies with
-> hashes, the workspace's wheels, the production settings, and the health
-> check command) were reproduced without Docker. Docker itself was not
-> available where this release was prepared: building the images and running
-> the Compose file have not been verified yet. Check them with the steps in
+> **Verification status.** Docker was not available where these files were
+> written, but the `CI (containers)` workflow checks them on GitHub on every
+> push, and it has passed for every commit on `main` since 2026-11-29: it
+> validates the Compose file (with the `mqtt` profile), builds the API,
+> dashboard, and MQTT bridge images, starts the API, the dashboard, and
+> PostgreSQL and waits for their health checks, checks the API's readiness,
+> the dashboard's page, and the API through the dashboard's proxy, and runs
+> `debuglens-api devices list` in the API's container. Not run anywhere: the
+> `mqtt` profile's broker and bridge, events sent through the stack, TLS in
+> front of it, backups, and upgrades. Check those with the steps in
 > [Verifying a deployment](#verifying-a-deployment) before relying on them.
 
 ## What runs
