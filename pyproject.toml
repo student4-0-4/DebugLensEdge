@@ -29,13 +29,13 @@ dev = [
   # and tested (against a local stand-in for the Anthropic API, no network).
   "debuglens-api[anthropic]",
   # Starlette's TestClient (used by the API tests) is built on httpx2.
-  "httpx2>=2.16.2",
+  "httpx2>=2.18.0",
   "jsonschema>=4.26.0",
   "mypy>=2.4.1",
   # OpenTelemetry's official Protobuf bindings, SDK, and OTLP/HTTP exporter:
   # the OTLP ingestion tests compare the API against them, and examples/otel
   # uses them. The API itself reads OTLP with the standard library (ADR-018).
-  "opentelemetry-exporter-otlp-proto-http>=1.45.2",
+  "opentelemetry-exporter-otlp-proto-http>=1.46.1",
   "opentelemetry-proto>=1.45.2",
   "opentelemetry-sdk>=1.45.2",
   "pytest>=9.2.0",
