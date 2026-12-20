@@ -27,7 +27,7 @@ classifiers = [
 dependencies = [
   # The SDK is the reference implementation of the event contract (ADR-002).
   "debuglens>=0.1.0",
-  "fastapi>=0.165.0",
+  "fastapi>=0.168.0",
   "pydantic>=2.14.0,<3",
   "pydantic-settings>=2.16.0",
   "uvicorn>=0.54.0",
